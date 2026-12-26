@@ -1,0 +1,129 @@
+/// Keys and the mouse, as a window hears of them.
+namespace ichor
+
+/// A key, by where it is and not by what it types: each has the name of what is there on an American keyboard. So `W`, `A`,
+/// `S` and `D` are in the same places on every keyboard. What was typed comes as `Event.Text`.
+///
+/// `Delete` deletes forwards, and `Backspace` backwards. `Section` is the key that European keyboards have next to the left
+/// shift key or below escape. Those that start with `Pad` are on the number pad, and `Shift`, `Control`, `Option` and
+/// `Command` are the left ones. Caps Lock and fn aren't reported. Any other key comes with macOS's own number for it.
+@derive(Copy, Eq, Show)
+pub enum Key {
+    A, B, C, D, E, F, G, H, I, J, K, L, M,
+    N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+    Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10,
+    F11, F12, F13, F14, F15, F16, F17, F18, F19, F20,
+    Up, Down, Left, Right, Home, End, PageUp, PageDown,
+    Space, Return, Tab, Escape, Backspace, Delete, Help,
+    Minus, Equal, LeftBracket, RightBracket, Backslash, Semicolon, Quote, Comma, Period, Slash, Grave, Section,
+    Shift, Control, Option, Command, RightShift, RightControl, RightOption, RightCommand,
+    Pad0, Pad1, Pad2, Pad3, Pad4, Pad5, Pad6, Pad7, Pad8, Pad9,
+    PadPeriod, PadPlus, PadMinus, PadTimes, PadSlash, PadEqual, PadEnter, PadClear,
+    Other { code: u64 },
+}
+
+/// A button of the mouse. Those after the first three have macOS's numbers, from 3 on.
+@derive(Copy, Eq, Show)
+pub enum Button { Left, Right, Middle, Other { number: u64 } }
+
+/// Something that was done with the keys or the mouse. Places are in pixels from the top left, as in `Window.size`.
+@derive(Eq, Show)
+pub enum Event {
+    /// A key went down or up. While it's held, macOS says so `again` and again, as fast as the person has set.
+    Key { key: Key, down: bool, again: bool },
+    /// What the keys typed, on the keyboard that the person has set. There is none for keys like the arrows, or with
+    /// control or command.
+    Text { text: str },
+    /// A button went down inside the window, or up again anywhere.
+    Button { button: Button, down: bool, x: f32, y: f32 },
+    /// The mouse is somewhere else now. While a button is held, that can be outside of the window.
+    Moved { x: f32, y: f32 },
+    /// The wheel turned, in its own steps: up and to the left are above 0. A trackpad gives small parts of a step.
+    Wheel { x: f32, y: f32 },
+}
+
+/// What has happened since the last look, and what is held.
+priv struct Input { events: Vec<Event>, keys: Vec<Key>, buttons: Vec<Button> }
+
+priv fn new_input() -> Input { Input { events: Vec.new(), keys: Vec.new(), buttons: Vec.new() } }
+
+priv fn note_key(mut i: Input, key: Key, down: bool, again: bool) {
+    let held: bool = i.keys.contains(key)
+    // It went down where this didn't hear of it, such as in another program.
+    if !down && !held { return }
+    if !down { i.keys.retain { k => k != key } } else if !held { i.keys.push(key) }
+    i.events.push(.Key { key, down, again })
+}
+
+priv fn note_button(mut i: Input, button: Button, down: bool, x: f32, y: f32) {
+    let held: bool = i.buttons.contains(button)
+    if !down && !held { return }
+    if !down { i.buttons.retain { b => b != button } } else if !held { i.buttons.push(button) }
+    i.events.push(.Button { button, down, x, y })
+}
+
+/// A fast mouse moves many times for each picture. Only the last of those that follow each other matters.
+priv fn note_move(mut i: Input, x: f32, y: f32) {
+    let n: u64 = i.events.len()
+    if n > 0 && i.events[n - 1] is .Moved { .. } { i.events.truncate(n - 1) }
+    i.events.push(.Moved { x, y })
+}
+
+/// Lets go of everything. Once another window has the keys, nobody says when they go up.
+priv fn note_leaving(mut i: Input, x: f32, y: f32) {
+    while i.keys.len() > 0 { let key: Key = i.keys[0]; note_key(mut i, key, false, false) }
+    note_no_buttons(mut i, x, y)
+}
+
+priv fn note_no_buttons(mut i: Input, x: f32, y: f32) {
+    while i.buttons.len() > 0 { let button: Button = i.buttons[0]; note_button(mut i, button, false, x, y) }
+}
+
+/// Which keys that change others are held, from `flags`, macOS's number for all of them. `code` is the one that made macOS
+/// say so. A bit says that there is a shift key down, and others which of the two; what sends keys without a keyboard can
+/// leave those out.
+priv fn note_flags(mut i: Input, flags: u64, code: u64) {
+    for (key, number, either, this, both) in [
+        (Key.Shift, 0x38u64, 0x2_0000u64, 0x2u64, 0x6u64), (Key.RightShift, 0x3c, 0x2_0000, 0x4, 0x6),
+        (Key.Control, 0x3b, 0x4_0000, 0x1, 0x2001), (Key.RightControl, 0x3e, 0x4_0000, 0x2000, 0x2001),
+        (Key.Option, 0x3a, 0x8_0000, 0x20, 0x60), (Key.RightOption, 0x3d, 0x8_0000, 0x40, 0x60),
+        (Key.Command, 0x37, COMMAND, 0x8, 0x18), (Key.RightCommand, 0x36, COMMAND, 0x10, 0x18),
+    ] {
+        let held: bool = i.keys.contains(key)
+        let down: bool = if (flags & either) == 0 { false } else if (flags & both) != 0 { (flags & this) != 0 } else { held || code == number }
+        if down != held { note_key(mut i, key, down, false) }
+    }
+}
+
+/// Whether `text` is something to write. macOS also has characters for return, escape, the arrows and the like.
+priv fn is_typed(text: str) -> bool {
+    for c in text.chars() { if c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0xf700 && c <= 0xf8ff) { return false } }
+    !text.is_empty()
+}
+
+/// The button of an event. macOS has kinds of them for the left and the right one, and one for all others, with a number.
+priv fn button_of(kind: u64, number: u64) -> Button {
+    match kind { 1 | 2 => .Left, 3 | 4 => .Right, _ => if number == 2 { .Middle } else { .Other { number } } }
+}
+
+/// The key with macOS's number `code`.
+priv fn key_of(code: u64) -> Key {
+    match code {
+        0x00 => .A, 0x01 => .S, 0x02 => .D, 0x03 => .F, 0x04 => .H, 0x05 => .G, 0x06 => .Z, 0x07 => .X,
+        0x08 => .C, 0x09 => .V, 0x0a => .Section, 0x0b => .B, 0x0c => .Q, 0x0d => .W, 0x0e => .E, 0x0f => .R,
+        0x10 => .Y, 0x11 => .T, 0x12 => .Digit1, 0x13 => .Digit2, 0x14 => .Digit3, 0x15 => .Digit4, 0x16 => .Digit6, 0x17 => .Digit5,
+        0x18 => .Equal, 0x19 => .Digit9, 0x1a => .Digit7, 0x1b => .Minus, 0x1c => .Digit8, 0x1d => .Digit0, 0x1e => .RightBracket, 0x1f => .O,
+        0x20 => .U, 0x21 => .LeftBracket, 0x22 => .I, 0x23 => .P, 0x24 => .Return, 0x25 => .L, 0x26 => .J, 0x27 => .Quote,
+        0x28 => .K, 0x29 => .Semicolon, 0x2a => .Backslash, 0x2b => .Comma, 0x2c => .Slash, 0x2d => .N, 0x2e => .M, 0x2f => .Period,
+        0x30 => .Tab, 0x31 => .Space, 0x32 => .Grave, 0x33 => .Backspace, 0x35 => .Escape, 0x36 => .RightCommand, 0x37 => .Command, 0x38 => .Shift,
+        0x3a => .Option, 0x3b => .Control, 0x3c => .RightShift, 0x3d => .RightOption, 0x3e => .RightControl, 0x40 => .F17, 0x41 => .PadPeriod, 0x43 => .PadTimes,
+        0x45 => .PadPlus, 0x47 => .PadClear, 0x4b => .PadSlash, 0x4c => .PadEnter, 0x4e => .PadMinus, 0x4f => .F18, 0x50 => .F19, 0x51 => .PadEqual,
+        0x52 => .Pad0, 0x53 => .Pad1, 0x54 => .Pad2, 0x55 => .Pad3, 0x56 => .Pad4, 0x57 => .Pad5, 0x58 => .Pad6, 0x59 => .Pad7,
+        0x5a => .F20, 0x5b => .Pad8, 0x5c => .Pad9, 0x60 => .F5, 0x61 => .F6, 0x62 => .F7, 0x63 => .F3, 0x64 => .F8,
+        0x65 => .F9, 0x67 => .F11, 0x69 => .F13, 0x6a => .F16, 0x6b => .F14, 0x6d => .F10, 0x6f => .F12, 0x71 => .F15,
+        0x72 => .Help, 0x73 => .Home, 0x74 => .PageUp, 0x75 => .Delete, 0x76 => .F4, 0x77 => .End, 0x78 => .F2, 0x79 => .PageDown,
+        0x7a => .F1, 0x7b => .Left, 0x7c => .Right, 0x7d => .Down, 0x7e => .Up,
+        _ => .Other { code },
+    }
+}

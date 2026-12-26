@@ -6,5 +6,6 @@
 - Textures of one, two or four bytes a pixel, which can be replaced for each frame, whole or in part.
 - Buffers for what is too big to hand over with each draw, which can be replaced for each frame, whole or in part, and triangles that share corners.
 - Depth, so that what's behind something else stays hidden.
+- Keys and the mouse: what was done with them, in order, and what is held.
 - Other threads than the first can draw, and what they draw shows without more work. Only windows are for the first.
-- Examples: a triangle that turns, two cubes that go through each other, and fire in 256 colours.
+- Examples: a triangle that turns, two cubes that go through each other and can be turned, and fire in 256 colours.

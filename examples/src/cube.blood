@@ -1,12 +1,15 @@
-/// Two cubes that turn, one through the other, in a window. `ICHOR_SECONDS=3` closes it after that long.
+/// Two cubes that turn, one through the other, in a window. Drag them or hold the arrow keys to look from elsewhere, turn
+/// the wheel to come nearer, and press space to stop them. Escape closes the window, and so does `ICHOR_SECONDS=3` after that
+/// long.
 namespace ichor.examples.cube
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float3 color; };
-// How far they have turned, how wide the picture is for its height, how big this one is, and which way it turns.
-struct Look { float turn, wide, size, way; };
+// How far they have turned, how wide the picture is for its height, how big this one is, which way it turns, and from where
+// and how far away someone looks.
+struct Look { float turn, wide, size, way, around, above, away; };
 
 vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *corners [[buffer(0)]], constant Look &look [[buffer(1)]]) {
     float3 p = float3(corners[i]);
@@ -15,8 +18,10 @@ vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *corners [
     float a = look.turn * look.way, b = look.turn * 0.6;
     p = float3(p.x * cos(a) + p.z * sin(a), p.y, p.z * cos(a) - p.x * sin(a));
     p = float3(p.x, p.y * cos(b) - p.z * sin(b), p.y * sin(b) + p.z * cos(b));
-    // Four away from whoever looks, who sees what is from one to ten away.
-    p.z += 4;
+    p = float3(p.x * cos(look.around) + p.z * sin(look.around), p.y, p.z * cos(look.around) - p.x * sin(look.around));
+    p = float3(p.x, p.y * cos(look.above) - p.z * sin(look.above), p.y * sin(look.above) + p.z * cos(look.above));
+    // Who looks sees what is from one to ten away.
+    p.z += look.away;
     const float near = 1, far = 10, zoom = 2;
     float2 at = p.xy * zoom;
     if (look.wide > 1) at.x /= look.wide; else at.y *= look.wide;
@@ -66,17 +71,20 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     let start: u64 = std.sys.Clock.now()
     let frames: u64 = 0
     let passed: f64 = 0.0
+    let view: View = View {}
     std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
-    while window.poll() && (limit <= 0.0 || passed < limit) {
-        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+    while window.poll() && !view.done && (limit <= 0.0 || passed < limit) {
+        let now: f64 = (std.sys.Clock.now() - start).to_f64() / 1e9
+        look_around(mut view, mut window, (now - passed).to_f32())
+        passed = now
         let (w, h) = window.size()
         surface.resize(w, h)
         if surface.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
-            let (turn, wide) = (passed.to_f32(), w.to_f32() / h.to_f32())
+            let wide: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(pipeline)
             frame.set_buffer(0, corners, 0)
             for (size, way) in [(0.8f32, 1.0f32), (0.7f32, -1.0f32)] {
-                frame.set_floats(1, [turn, wide, size, way])
+                frame.set_floats(1, [view.turn, wide, size, way, view.around, view.above, view.away])
                 frame.draw_indexed(sides, 0, SIDES.len())
             }
             frame.finish()?
@@ -85,6 +93,43 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     }
     let (w, h) = window.size()
     std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How far the cubes have turned, and from where and how far away someone looks at them.
+@derive(Copy)
+priv struct View {
+    turn: f32 = 0.0f32
+    around: f32 = 0.0f32
+    above: f32 = 0.0f32
+    away: f32 = 4.0f32
+    stopped: bool = false
+    done: bool = false
+    /// Where the mouse was.
+    x: f32 = 0.0f32
+    y: f32 = 0.0f32
+}
+
+/// Goes by what was done with the keys and the mouse, `passed` seconds after the last time.
+priv fn look_around(mut v: View, mut window: ichor.Window, passed: f32) {
+    for event in window.take_events() {
+        match event {
+            .Key { key: .Escape, down: true, .. } => v.done = true,
+            .Key { key: .Space, down: true, again: false } => v.stopped = !v.stopped,
+            .Button { x, y, .. } => { v.x = x; v.y = y },
+            .Moved { x, y } => {
+                if window.is_pressed(.Left) { v.around -= (x - v.x) * 0.005f32; v.above -= (y - v.y) * 0.005f32 }
+                v.x = x
+                v.y = y
+            },
+            .Wheel { y, .. } => v.away = std.num.min(std.num.max(v.away - y * 0.1f32, 3.0f32), 8.0f32),
+            _ => {}
+        }
+    }
+    if window.is_down(.Left) { v.around += passed }
+    if window.is_down(.Right) { v.around -= passed }
+    if window.is_down(.Up) { v.above += passed }
+    if window.is_down(.Down) { v.above -= passed }
+    if !v.stopped { v.turn += passed }
 }
 
 /// How long to stay open, or 0 for as long as nobody closes it.

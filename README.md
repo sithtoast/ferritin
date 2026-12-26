@@ -2,7 +2,7 @@
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to macOS. Shaders are written in Metal's own language.
 
-It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, or draws in a picture in memory that can be read back. macOS only, on Apple silicon.
+It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, hears the keys and the mouse, or draws in a picture in memory that can be read back. macOS only, on Apple silicon.
 
 ## Try it
 
@@ -17,7 +17,7 @@ blood build ichor.examples.fire.main -o fire
 ./fire
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window.
 
 ## Use it
 
@@ -63,6 +63,30 @@ while window.poll() {
 - If your program has a window of its own, put `surface.layer()` in that instead. It's a `CAMetalLayer`.
 - Other threads than the first can draw. There, `begin` also sends what the thread has changed about layers to the display, such as the size.
 - `device.target(w, h, .Bgra8)` is a picture in memory. Draw on it the same way, and `read` gives its pixels.
+
+### Keys and the mouse
+
+`poll` collects what was done, and then there are two ways to go by it: what happened, in order, and what is held now.
+
+```blood
+for event in window.take_events() {
+    match event {
+        .Key { key: .Escape, down: true, .. } => done = true,
+        .Text { text } => name.push(text),
+        .Button { button: .Left, down: true, x, y } => shoot(x, y),
+        .Wheel { y, .. } => zoom += y,
+        _ => {}
+    }
+}
+if window.is_down(.W) { ahead += passed }
+if window.is_pressed(.Right) { look(window.mouse()) }
+```
+
+- Take the events after each `poll`. The next one drops those that are left.
+- A key goes by its place, with the name that it has on an American keyboard, so `W`, `A`, `S` and `D` are together on all of them. For what someone writes, use `Text`.
+- Places are in pixels from the top left, as in `window.size()`.
+- When another window gets the keys, all that was held comes as let go. A click that brings the window to the front does only that.
+- Keys with Command go to the menu first, and those that mean something there don't come here.
 
 ### Textures
 
@@ -116,7 +140,9 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 
 - Draw many of the same thing at once, or read a buffer or the depth back.
 - Textures with more than 8 bits for a colour, with smaller copies of themselves for the distance, or that were drawn on.
-- Keys and the mouse.
+- Text that takes more than one key, such as accents after a dead key, or Japanese.
+- Hold the mouse in the window or hide it, as games do that look around with it.
+- Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
 - Any system but macOS. A program that uses it compiles for Linux, and `open` fails there. Vulkan may come later.
 

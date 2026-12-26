@@ -472,3 +472,96 @@ test "a surface with depth has frames, also after its size changes" {
         }
     }
 }
+
+priv fn told(mut i: Input) -> Vec<Event> { std.mem.take(mut i.events) }
+
+test "keys that are held are known, and only those go up" {
+    let i = new_input()
+    note_key(mut i, .W, true, false)
+    note_key(mut i, .W, true, true)
+    note_key(mut i, .Up, true, false)
+    assert i.keys.contains(.W)
+    note_key(mut i, .W, false, false)
+    // These went down somewhere else, or are up already.
+    note_key(mut i, .W, false, false)
+    note_key(mut i, .Q, false, false)
+    assert !i.keys.contains(.W)
+    assert i.keys.contains(.Up)
+    let want: [Event; 4] = [.Key { key: .W, down: true, again: false }, .Key { key: .W, down: true, again: true },
+        .Key { key: .Up, down: true, again: false }, .Key { key: .W, down: false, again: false }]
+    assert told(mut i) == want
+}
+
+test "of moves that follow each other, the last one stays" {
+    let i = new_input()
+    note_move(mut i, 1.0f32, 1.0f32)
+    note_move(mut i, 2.0f32, 3.0f32)
+    note_button(mut i, .Left, true, 2.0f32, 3.0f32)
+    note_move(mut i, 4.0f32, 5.0f32)
+    note_button(mut i, .Left, false, 4.0f32, 5.0f32)
+    // Nothing had pressed this one.
+    note_button(mut i, .Right, false, 4.0f32, 5.0f32)
+    let want: [Event; 4] = [.Moved { x: 2.0f32, y: 3.0f32 }, .Button { button: .Left, down: true, x: 2.0f32, y: 3.0f32 },
+        .Moved { x: 4.0f32, y: 5.0f32 }, .Button { button: .Left, down: false, x: 4.0f32, y: 5.0f32 }]
+    assert told(mut i) == want
+}
+
+test "all is let go when the keys go to another window" {
+    let i = new_input()
+    note_key(mut i, .A, true, false)
+    note_key(mut i, .Shift, true, false)
+    note_button(mut i, .Right, true, 1.0f32, 1.0f32)
+    i.events.clear()
+    note_leaving(mut i, 7.0f32, 8.0f32)
+    assert i.keys.is_empty() && i.buttons.is_empty()
+    let all = told(mut i)
+    assert all.len() == 3
+    assert all.contains(.Key { key: .A, down: false, again: false })
+    assert all.contains(.Key { key: .Shift, down: false, again: false })
+    assert all.contains(.Button { button: .Right, down: false, x: 7.0f32, y: 8.0f32 })
+    note_leaving(mut i, 7.0f32, 8.0f32)
+    assert i.events.is_empty()
+}
+
+test "tells the two shift keys apart, and does without" {
+    let i = new_input()
+    note_flags(mut i, 0x2_0102, 0x38)
+    assert i.keys == [Key.Shift]
+    note_flags(mut i, 0x2_0106, 0x3c)
+    assert i.keys == [Key.Shift, Key.RightShift]
+    // The left one goes up, and the right one stays.
+    note_flags(mut i, 0x2_0104, 0x38)
+    assert i.keys == [Key.RightShift]
+    // It went up unheard, and command is held now.
+    note_flags(mut i, 0x10_0108, 0x37)
+    assert i.keys == [Key.Command]
+    note_flags(mut i, 0, 0x37)
+    assert i.keys.is_empty()
+    // Without word on which of the two, it's the one that the number says, also when another follows.
+    note_flags(mut i, 0x2_0000, 0x3c)
+    note_flags(mut i, 0xa_0000, 0x3a)
+    assert i.keys == [Key.RightShift, Key.Option]
+    // Caps lock is no key here.
+    note_flags(mut i, 0x1_0000, 0x39)
+    assert i.keys.is_empty()
+}
+
+test "knows what is text, and which key is which" {
+    for text in ["a", "É", "日本", " ", "👍"] { assert is_typed(text) }
+    for text in ["", "\r", "\t", "\u{1b}", "\u{7f}", "\u{f700}", "\u{f728}"] { assert !is_typed(text) }
+    assert key_of(0x0d) == .W
+    assert key_of(0x33) == .Backspace
+    assert key_of(0x7e) == .Up
+    assert key_of(0x5c) == .Pad9
+    assert key_of(0x68) == .Other { code: 0x68 }
+}
+
+test "tells the buttons of the mouse apart" {
+    assert button_of(1, 0) == .Left
+    assert button_of(2, 0) == .Left
+    // An event that a program made can have no number.
+    assert button_of(3, 0) == .Right
+    assert button_of(4, 1) == .Right
+    assert button_of(25, 2) == .Middle
+    assert button_of(26, 3) == .Other { number: 3 }
+}

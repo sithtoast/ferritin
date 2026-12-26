@@ -4,6 +4,8 @@ namespace ichor
 @repr(C) @derive(Copy)
 pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @repr(C) @derive(Copy)
+priv struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy)
 priv struct Size { w: f64, h: f64 }
 @repr(C) @derive(Copy)
 priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
@@ -68,6 +70,8 @@ pub shareable extern service Mac {
     priv fn send_f64(to: u64, s: u64, a: f64) -> u64 = "objc_msgSend"
     @target(os: "macos")
     priv fn ask_f64(to: u64, s: u64) -> f64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn ask_point(to: u64, s: u64) -> Point = "objc_msgSend"
     @target(os: "macos")
     priv fn ask_rect(to: u64, s: u64) -> Rect = "objc_msgSend"
     @target(os: "macos")
