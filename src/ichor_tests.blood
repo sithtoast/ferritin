@@ -315,3 +315,160 @@ test "many writes in a row, of different sizes, all arrive in turn" {
         }
     }
 }
+
+priv const BUFFER_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 at [[position]]; float4 color [[flat]]; };
+// Six numbers for each corner: where it is, how far away, and its red, green and blue.
+vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *all [[buffer(1)]]) {
+    return { float4(all[i * 2], 1), float4(all[i * 2 + 1], 1) };
+}
+fragment float4 paint(Corner in [[stage_in]]) { return in.color; }
+"
+
+/// Four corners around the columns from `left` to `right`, each from -1 to 1, so far away and in one colour.
+priv fn block(left: f32, right: f32, far: f32, r: f32, g: f32, b: f32) -> [f32; 24] {
+    [left, -1.0f32, far, r, g, b, right, -1.0f32, far, r, g, b, left, 1.0f32, far, r, g, b, right, 1.0f32, far, r, g, b]
+}
+
+test "draws corners from a buffer, in the order that another says" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(BUFFER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(4, 2, .Bgra8)?
+        defer t.close()
+        // The left half in red, then the right half in blue.
+        let corners = d.buffer(2 * 24 * 4)?
+        defer corners.close()
+        assert corners.size() == 192
+        corners.write_floats(0, block(-1.0f32, 0.0f32, 0.5f32, 1.0f32, 0.0f32, 0.0f32))?
+        corners.write_floats(96, block(0.0f32, 1.0f32, 0.5f32, 0.0f32, 0.0f32, 1.0f32))?
+        let order = d.buffer(12 * 4)?
+        defer order.close()
+        order.write_indices(0, [0u32, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7])?
+
+        // All of it, the second half of the numbers, and the first half with the corners from byte 96 on.
+        for (first, count, start, left, right) in [(0u64, 12u64, 0u64, (0u8, 0u8, 255u8, 255u8), (255u8, 0u8, 0u8, 255u8)),
+            (6, 6, 0, (0, 0, 0, 255), (255, 0, 0, 255)), (0, 6, 96, (0, 0, 0, 255), (255, 0, 0, 255)), (12, 0, 0, (0, 0, 0, 255), (0, 0, 0, 255))] {
+            let .Some(f) = t.begin(Color {}) else { assert false; return }
+            f.use_pipeline(p)
+            f.set_buffer(1, corners, start)
+            f.draw_indexed(order, first, count)
+            f.finish()?
+            let all = t.read()
+            assert pixel(all, 4, 0, 0) == left
+            assert pixel(all, 4, 1, 1) == left
+            assert pixel(all, 4, 2, 0) == right
+            assert pixel(all, 4, 3, 1) == right
+        }
+    }
+}
+
+test "part of a buffer is replaced, and only that" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(BUFFER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(1, 1, .Bgra8)?
+        defer t.close()
+        let b = d.buffer(96)?
+        defer b.close()
+        b.write_floats(0, block(-1.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32))?
+        let order = d.buffer(24)?
+        defer order.close()
+        order.write_indices(0, [0u32, 1, 2, 2, 1, 3])?
+        let .Some(f) = t.begin(Color {}) else { assert false; return }
+        f.use_pipeline(p)
+        f.set_buffer(1, b, 0)
+        f.draw_indexed(order, 0, 6)
+        // The green of each corner, more often than there is memory to wait in. 1.0 is 0x3f800000, lowest byte first.
+        let written = try { for _ in 0u64..8 { for i in 0u64..4 { b.write(i * 24 + 16, [0u8, 0, 0x80, 0x3f])? } } }
+        f.finish()?
+        written?
+        assert pixel(t.read(), 1, 0, 0) == (0, 255, 255, 255)
+    }
+}
+
+test "refuses buffers and writes that don't fit" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        for size in [0u64, 6, MOST_BUFFER + 4, std.u64.MAX] {
+            assert (try { d.buffer(size)?.close(); "" } catch { e => e.what }) == "a buffer can't be $size bytes"
+        }
+        let b = d.buffer(8)?
+        defer b.close()
+        assert (try { b.write(0, [0u8; 3])?; "" } catch { e => e.what }).contains("multiples of 4")
+        assert (try { b.write(2, [0u8; 4])?; "" } catch { e => e.what }).contains("multiples of 4")
+        assert (try { b.write_floats(0, [0.0f32; 3])?; "" } catch { e => e.what }) == "12 bytes at 0 don't fit in a buffer of 8"
+        assert (try { b.write_indices(8, [0u32])?; "" } catch { e => e.what }) == "4 bytes at 8 don't fit in a buffer of 8"
+        assert (try { b.write(std.u64.MAX - 3, [0u8; 4])?; "" } catch { e => e.what }).contains("don't fit")
+        // Nothing fits anywhere in it, also at its end.
+        b.write(8, Vec.filled(0, 0u8))?
+    }
+}
+
+/// The colour that's left when something near and red is drawn first, and then something blue, further away, as `second` says.
+priv fn red_then_blue(d: Device, first: Depth, second: Depth) -> (u8, u8, u8, u8) needs { Mac } fails { Error } {
+    let s = d.compile(BUFFER_SHADERS)?
+    defer s.close()
+    let p = d.pipeline_with_depth(s, "corner", "paint", .Bgra8, first)?
+    defer p.close()
+    let q = d.pipeline_with_depth(s, "corner", "paint", .Bgra8, second)?
+    defer q.close()
+    let t = d.target_with_depth(1, 1, .Bgra8)?
+    defer t.close()
+    let b = d.buffer(192)?
+    defer b.close()
+    // Wide enough for one triangle to cover the middle of the pixel.
+    b.write_floats(0, block(-1.0f32, 3.0f32, 0.25f32, 1.0f32, 0.0f32, 0.0f32))?
+    b.write_floats(96, block(-1.0f32, 3.0f32, 0.75f32, 0.0f32, 0.0f32, 1.0f32))?
+    // The second time shows that the first left nothing behind.
+    for _ in 0u64..2 {
+        if t.begin(Color {}) is .Some(f) {
+            f.use_pipeline(p)
+            f.set_buffer(1, b, 0)
+            f.draw(0, 3)
+            f.use_pipeline(q)
+            f.draw(4, 3)
+            f.finish()?
+        }
+    }
+    pixel(t.read(), 1, 0, 0)
+}
+
+test "what's further away stays hidden, unless the pipeline says otherwise" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let red: (u8, u8, u8, u8) = (0, 0, 255, 255)
+        let blue: (u8, u8, u8, u8) = (255, 0, 0, 255)
+        assert red_then_blue(d, Depth {}, Depth {})? == red
+        assert red_then_blue(d, Depth {}, Depth { hide: false })? == blue
+        assert red_then_blue(d, Depth { keep: false }, Depth {})? == blue
+    }
+}
+
+test "a surface with depth has frames, also after its size changes" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.surface_with_depth(.Bgra8)?
+        defer s.close()
+        let none: bool = if s.begin(Color {}) is .Some(f) { f.finish()?; false } else { true }
+        assert none
+        for (w, h) in [(32u32, 32u32), (64, 16), (0, 0), (64, 16)] {
+            s.resize(w, h)
+            let some: bool = if s.begin(Color {}) is .Some(f) { f.finish()?; true } else { false }
+            assert some == (w > 0)
+        }
+    }
+}

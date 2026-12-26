@@ -21,20 +21,11 @@ pub struct Part { pub x: u32 = 0, pub y: u32 = 0, pub w: u32, pub h: u32 }
 /// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
 pub linear struct Texture {
     priv raw: u64
-    priv device: u64
-    priv queue: u64
     priv w: u32
     priv h: u32
     priv format: TextureFormat
-    /// Memory that pixels wait in until the chip has copied them, how much each is, and the commands that last used it.
-    /// New memory for each write would take longer than copying the pixels.
-    priv rooms: [u64; 3]
-    priv sizes: [u64; 3]
-    priv users: [u64; 3]
+    priv rooms: Rooms
 }
-
-/// How many, as in the arrays above. A surface has as many pictures: one that shows, one that comes next and one being drawn.
-priv const ROOMS: u64 = 3
 
 /// The longest row that Metal copies from, in pixels.
 priv const LONGEST_ROW: u64 = 32767
@@ -45,15 +36,13 @@ pub fn Device.texture(d: Device, w: u32, h: u32, format: TextureFormat) -> Textu
     // Shaders read it, and it's in the chip's own memory.
     let raw: u64 = new_texture(d.raw, texture_number(format), w, h, 1, 2)
     if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
-    Texture { raw, device: retain(d.raw), queue: retain(d.queue), w, h, format, rooms: [0; 3], sizes: [0; 3], users: [0; 3] }
+    Texture { raw, w, h, format, rooms: new_rooms(d) }
 }
 
 pub fn Texture.close(move t: Texture) needs { Mac } {
-    let Texture { raw, device, queue, rooms, users, .. } = move t
-    for i in 0u64..ROOMS { release(rooms[i]); release(users[i]) }
+    let Texture { raw, rooms, .. } = move t
+    close_rooms(move rooms)
     release(raw)
-    release(device)
-    release(queue)
 }
 
 pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
@@ -70,8 +59,8 @@ pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Mac } fails { Error }
 pub fn Texture.write_part(mut t: Texture, part: Part, pixels: [u8], row: u64) needs { Mac } fails { Error } {
     let size: u64 = t.needed(part, pixels.len(), row)?
     if !(std.os.target() is .MacOs) { return }
-    let room: u64 = t.room(size)?
-    let _ = Mac.put_bytes(ask(t.rooms[room], c"contents"), pixels, size)
+    let room: u64 = find_room(mut t.rooms, size)?
+    let _ = Mac.put_bytes(room_address(t.rooms, room), pixels, size)
     t.take(room, part, row)?
 }
 
@@ -86,8 +75,8 @@ pub fn Texture.write_colors_part(mut t: Texture, part: Part, pixels: [u32], row:
     if row > LONGEST_ROW { fail Error { what: "a row of $row pixels is too long" } }
     let size: u64 = t.needed(part, pixels.len() * 4, row * 4)?
     if !(std.os.target() is .MacOs) { return }
-    let room: u64 = t.room(size)?
-    let _ = Mac.put_colors(ask(t.rooms[room], c"contents"), pixels, size)
+    let room: u64 = find_room(mut t.rooms, size)?
+    let _ = Mac.put_colors(room_address(t.rooms, room), pixels, size)
     t.take(room, part, row * 4)?
 }
 
@@ -105,40 +94,16 @@ priv fn Texture.needed(t: Texture, part: Part, given: u64, row: u64) -> u64 fail
     size
 }
 
-/// Finds memory for `size` bytes that the chip isn't still copying from.
-priv fn Texture.room(mut t: Texture, size: u64) -> u64 needs { Mac } fails { Error } {
-    let best: u64 = 0
-    for i in 0u64..ROOMS {
-        // From 4 on the commands are done, or have failed.
-        if t.users[i] == 0 || ask(t.users[i], c"status") >= 4 {
-            if t.sizes[i] >= size { return i }
-            best = i
-        }
-    }
-    // None is free and big enough. What the chip still copies from, its commands keep.
-    let new: u64 = tell_4(t.device, c"newBufferWithLength:options:", size, 0, 0, 0)
-    if new == 0 { fail Error { what: "there was no memory to copy the pixels" } }
-    release(t.rooms[best])
-    release(t.users[best])
-    t.rooms[best] = new
-    t.sizes[best] = size
-    t.users[best] = 0
-    best
-}
-
 /// Has the chip copy the pixels in a room, in turn with what it draws.
 priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Mac } fails { Error } {
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = open_pool()
-    let commands: u64 = ask(t.queue, c"commandBuffer")
+    let commands: u64 = ask(t.rooms.queue, c"commandBuffer")
     let encoder: u64 = ask(commands, c"blitCommandEncoder")
     if encoder != 0 {
         Mac.copy_to_texture(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"),
-            t.rooms[room], 0, row, 0, Three { a: part.w.to_u64(), b: part.h.to_u64(), c: 1 }, t.raw, 0, 0, Three { a: part.x.to_u64(), b: part.y.to_u64(), c: 0 })
-        let _ = ask(encoder, c"endEncoding")
-        release(t.users[room])
-        t.users[room] = retain(commands)
-        let _ = ask(commands, c"commit")
+            t.rooms.raw[room], 0, row, 0, Three { a: part.w.to_u64(), b: part.h.to_u64(), c: 1 }, t.raw, 0, 0, Three { a: part.x.to_u64(), b: part.y.to_u64(), c: 0 })
+        send_room(mut t.rooms, room, commands, encoder)
     }
     close_pool(pool)
     if encoder == 0 { fail Error { what: "Metal didn't take the pixels" } }

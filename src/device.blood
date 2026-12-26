@@ -11,12 +11,24 @@ pub enum Format { Bgra8, Bgra8Srgb }
 
 priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81 } }
 
+/// How a pipeline goes by depth: how far away things are, which is the `z` that the vertex shader gives, divided by its
+/// `w`, from 0 for near to 1 for far.
+@derive(Copy, Eq, Show)
+pub struct Depth {
+    /// Leave out what is behind something that was drawn before it, or as far away.
+    pub hide: bool = true
+    /// Keep how near it is, for what is drawn after it.
+    pub keep: bool = true
+}
+
 /// The graphics chip. Release it with `close`.
 pub linear struct Device { priv raw: u64, priv queue: u64 }
 /// Compiled shaders. Release them with `close`; the pipelines made from them go on working.
 pub linear struct Shaders { priv raw: u64 }
 /// How to draw: a vertex and a fragment shader, for one format. Release it with `close`.
-pub linear struct Pipeline { priv raw: u64 }
+///
+/// `depth` is Metal's object for that, or 0 if it's for frames without depth.
+pub linear struct Pipeline { priv raw: u64, priv depth: u64 }
 
 /// Finds the graphics chip.
 pub fn open() -> Device needs { Mac } fails { Error } {
@@ -61,6 +73,16 @@ pub fn Shaders.close(move s: Shaders) needs { Mac } { let Shaders { raw } = move
 
 /// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`.
 pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: Format) -> Pipeline needs { Mac } fails { Error } {
+    make_pipeline(d, s, vertex, fragment, format, .None)?
+}
+
+/// The same for frames with depth, of `surface_with_depth` and `target_with_depth`. Those take no other pipelines, and
+/// other frames don't take these.
+pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, depth: Depth) -> Pipeline needs { Mac } fails { Error } {
+    make_pipeline(d, s, vertex, fragment, format, .Some(depth))?
+}
+
+priv fn make_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, depth: Option<Depth>) -> Pipeline needs { Mac } fails { Error } {
     if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
     let v: u64 = function(s, vertex)
     if v == 0 { fail Error { what: "there is no shader called $vertex" } }
@@ -71,6 +93,7 @@ pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format
     let _ = tell(about, c"setVertexFunction:", v)
     let _ = tell(about, c"setFragmentFunction:", f)
     let _ = tell(tell(ask(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0), c"setPixelFormat:", format_number(format))
+    if depth is .Some(_) { let _ = tell(about, c"setDepthAttachmentPixelFormat:", DEPTH_FORMAT) }
     let error: u64 = 0
     let raw: u64 = Mac.send_error(d.raw, Mac.selector(c"newRenderPipelineStateWithDescriptor:error:"), about, mut error)
     let why: str = if raw == 0 { reason(error) } else { "" }
@@ -79,10 +102,25 @@ pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format
     release(f)
     close_pool(pool)
     if raw == 0 { fail Error { what: "Metal refused the pipeline: $why" } }
-    Pipeline { raw }
+    let how: u64 = if depth is .Some(by) { depth_state(d, by) } else { 0 }
+    if depth is .Some(_) && how == 0 { release(raw); fail Error { what: "Metal didn't take how to go by depth" } }
+    Pipeline { raw, depth: how }
 }
 
-pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw } = move p; release(raw) }
+pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw, depth } = move p; release(raw); release(depth) }
+
+/// Metal's number for a depth of 32 bits.
+priv const DEPTH_FORMAT: u64 = 252
+
+priv fn depth_state(d: Device, by: Depth) -> u64 needs { Mac } {
+    let about: u64 = make(c"MTLDepthStencilDescriptor")
+    // 1 is nearer, and 7 is always.
+    let _ = tell(about, c"setDepthCompareFunction:", if by.hide { 1 } else { 7 })
+    let _ = tell(about, c"setDepthWriteEnabled:", if by.keep { 1 } else { 0 })
+    let state: u64 = tell(d.raw, c"newDepthStencilStateWithDescriptor:", about)
+    release(about)
+    state
+}
 
 priv fn function(s: Shaders, name: str) -> u64 needs { Mac } {
     let text: u64 = mac_text(name)

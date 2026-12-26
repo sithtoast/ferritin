@@ -1,0 +1,58 @@
+/// Memory that what a program writes waits in, until the chip has copied it to where it goes.
+namespace ichor
+
+/// How many, as in the arrays below. A surface has as many pictures: one that shows, one that comes next and one being drawn.
+priv const ROOMS: u64 = 3
+
+/// The memory, how much each is, and the commands that last used it. New memory for each write would take longer than
+/// copying does.
+priv linear struct Rooms {
+    device: u64
+    queue: u64
+    raw: [u64; 3]
+    sizes: [u64; 3]
+    users: [u64; 3]
+}
+
+priv fn new_rooms(d: Device) -> Rooms needs { Mac } {
+    Rooms { device: retain(d.raw), queue: retain(d.queue), raw: [0; 3], sizes: [0; 3], users: [0; 3] }
+}
+
+priv fn close_rooms(move r: Rooms) needs { Mac } {
+    let Rooms { device, queue, raw, users, .. } = move r
+    for i in 0u64..ROOMS { release(raw[i]); release(users[i]) }
+    release(device)
+    release(queue)
+}
+
+/// Finds memory for `size` bytes that the chip isn't still copying from.
+priv fn find_room(mut r: Rooms, size: u64) -> u64 needs { Mac } fails { Error } {
+    let best: u64 = 0
+    for i in 0u64..ROOMS {
+        // From 4 on the commands are done, or have failed.
+        if r.users[i] == 0 || ask(r.users[i], c"status") >= 4 {
+            if r.sizes[i] >= size { return i }
+            best = i
+        }
+    }
+    // None is free and big enough. What the chip still copies from, its commands keep.
+    let new: u64 = tell_4(r.device, c"newBufferWithLength:options:", size, 0, 0, 0)
+    if new == 0 { fail Error { what: "there was no memory to copy from" } }
+    release(r.raw[best])
+    release(r.users[best])
+    r.raw[best] = new
+    r.sizes[best] = size
+    r.users[best] = 0
+    best
+}
+
+/// Where to put what waits in a room.
+priv fn room_address(r: Rooms, room: u64) -> u64 needs { Mac } { ask(r.raw[room], c"contents") }
+
+/// Has the chip copy what `encoder` was told to from a room, in turn with what it draws.
+priv fn send_room(mut r: Rooms, room: u64, commands: u64, encoder: u64) needs { Mac } {
+    let _ = ask(encoder, c"endEncoding")
+    release(r.users[room])
+    r.users[room] = retain(commands)
+    let _ = ask(commands, c"commit")
+}

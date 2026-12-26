@@ -2,11 +2,13 @@
 namespace ichor
 
 /// What a window shows: a layer that hands out pictures to draw on, in step with the display. Release it with `close`.
-pub linear struct Surface { priv layer: u64, priv queue: u64, priv w: u32, priv h: u32 }
+///
+/// `device` is only there if it has depth, and `depth` once it has a size too.
+pub linear struct Surface { priv layer: u64, priv queue: u64, priv device: u64, priv depth: u64, priv w: u32, priv h: u32 }
 /// A picture in memory, which can be read back. Release it with `close`.
-pub linear struct Target { priv texture: u64, priv queue: u64, priv w: u32, priv h: u32 }
+pub linear struct Target { priv texture: u64, priv queue: u64, priv depth: u64, priv w: u32, priv h: u32 }
 /// One picture while it's being drawn. It has to end with `finish`.
-pub linear struct Frame { priv commands: u64, priv encoder: u64, priv drawable: u64 }
+pub linear struct Frame { priv commands: u64, priv encoder: u64, priv drawable: u64, priv deep: bool }
 
 /// The most that `set_bytes` and `set_floats` take, in bytes. It's Metal's own limit.
 pub const MOST_BYTES: u64 = 4096
@@ -19,13 +21,23 @@ pub fn Device.surface(d: Device, format: Format) -> Surface needs { Mac } fails 
     let _ = tell(layer, c"setDevice:", d.raw)
     let _ = tell(layer, c"setPixelFormat:", format_number(format))
     let _ = tell(layer, c"setOpaque:", 1)
-    Surface { layer, queue: retain(d.queue), w: 0, h: 0 }
+    Surface { layer, queue: retain(d.queue), device: 0, depth: 0, w: 0, h: 0 }
+}
+
+/// The same, with frames that know how near everything on them is, so that what's behind something else stays hidden
+/// whichever is drawn first. It takes pipelines of `pipeline_with_depth`.
+pub fn Device.surface_with_depth(d: Device, format: Format) -> Surface needs { Mac } fails { Error } {
+    let s = d.surface(format)?
+    s.device = retain(d.raw)
+    move s
 }
 
 pub fn Surface.close(move s: Surface) needs { Mac } {
-    let Surface { layer, queue, .. } = move s
+    let Surface { layer, queue, device, depth, .. } = move s
     release(layer)
     release(queue)
+    release(device)
+    release(depth)
 }
 
 /// The `CAMetalLayer`, for a program that has a window of its own to put it in. It lasts as long as the surface, or
@@ -41,7 +53,13 @@ pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Mac } {
     if s.w == wide && s.h == high { return }
     s.w = wide
     s.h = high
-    if wide > 0 && high > 0 { Mac.send_size(s.layer, Mac.selector(c"setDrawableSize:"), Size { w: wide.to_f64(), h: high.to_f64() }) }
+    if wide == 0 || high == 0 { return }
+    Mac.send_size(s.layer, Mac.selector(c"setDrawableSize:"), Size { w: wide.to_f64(), h: high.to_f64() })
+    if s.device != 0 {
+        // Frames that the chip still draws keep the old one.
+        release(s.depth)
+        s.depth = new_depth(s.device, wide, high)
+    }
 }
 
 /// Starts the next picture, all in the colour `clear`. It waits until the display is ready for one. There is none if the
@@ -50,11 +68,11 @@ pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Mac } {
 /// In a thread that isn't the program's first, this also sends what the thread has changed about layers to the display,
 /// such as the size, and the scale if the program sets that.
 pub fn Surface.begin(s: Surface, clear: Color) -> Option<Frame> needs { Mac } {
-    if s.w == 0 || s.h == 0 { return .None }
+    if s.w == 0 || s.h == 0 || (s.device != 0 && s.depth == 0) { return .None }
     let pool: u64 = open_pool()
     send_layers()
     let drawable: u64 = ask(s.layer, c"nextDrawable")
-    let frame: Option<Frame> = if drawable == 0 { .None } else { start(s.queue, ask(drawable, c"texture"), drawable, clear) }
+    let frame: Option<Frame> = if drawable == 0 { .None } else { start(s.queue, ask(drawable, c"texture"), drawable, s.depth, clear) }
     close_pool(pool)
     move frame
 }
@@ -71,19 +89,31 @@ pub fn Device.target(d: Device, w: u32, h: u32, format: Format) -> Target needs 
     // It's drawn on, and the processor can read it.
     let texture: u64 = new_texture(d.raw, format_number(format), w, h, 4, 0)
     if texture == 0 { fail Error { what: "there was no memory for a picture of $w by $h pixels" } }
-    Target { texture, queue: retain(d.queue), w, h }
+    Target { texture, queue: retain(d.queue), depth: 0, w, h }
 }
 
+/// The same with depth, as `surface_with_depth` has it. Only the colours can be read back.
+pub fn Device.target_with_depth(d: Device, w: u32, h: u32, format: Format) -> Target needs { Mac } fails { Error } {
+    let t = d.target(w, h, format)?
+    t.depth = new_depth(d.raw, w, h)
+    if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
+    move t
+}
+
+/// How near each pixel is. It's drawn on, and only there while the chip draws: that takes no memory outside of it.
+priv fn new_depth(device: u64, w: u32, h: u32) -> u64 needs { Mac } { new_texture(device, DEPTH_FORMAT, w, h, 4, 3) }
+
 pub fn Target.close(move t: Target) needs { Mac } {
-    let Target { texture, queue, .. } = move t
+    let Target { texture, queue, depth, .. } = move t
     release(texture)
+    release(depth)
     release(queue)
 }
 
 /// Starts drawing on the picture again, all in the colour `clear`.
 pub fn Target.begin(mut t: Target, clear: Color) -> Option<Frame> needs { Mac } {
     let pool: u64 = open_pool()
-    let frame: Option<Frame> = start(t.queue, t.texture, 0, clear)
+    let frame: Option<Frame> = start(t.queue, t.texture, 0, t.depth, clear)
     close_pool(pool)
     move frame
 }
@@ -98,7 +128,7 @@ pub fn Target.read(t: Target) -> Vec<u8> needs { Mac } {
 }
 
 /// Whoever calls this has a pool open. What the frame keeps, it holds itself, so no pool stays open while a program draws.
-priv fn start(queue: u64, texture: u64, drawable: u64, clear: Color) -> Option<Frame> needs { Mac } {
+priv fn start(queue: u64, texture: u64, drawable: u64, depth: u64, clear: Color) -> Option<Frame> needs { Mac } {
     if !(std.os.target() is .MacOs) { return .None }
     let pass: u64 = ask(class(c"MTLRenderPassDescriptor"), c"renderPassDescriptor")
     let part: u64 = tell(ask(pass, c"colorAttachments"), c"objectAtIndexedSubscript:", 0)
@@ -107,14 +137,24 @@ priv fn start(queue: u64, texture: u64, drawable: u64, clear: Color) -> Option<F
     let _ = tell(part, c"setLoadAction:", 2)
     let _ = tell(part, c"setStoreAction:", 1)
     Mac.send_color(part, Mac.selector(c"setClearColor:"), clear)
+    if depth != 0 {
+        // All of it starts as far away as can be, which is what Metal does by itself, and isn't kept.
+        let far: u64 = ask(pass, c"depthAttachment")
+        let _ = tell(far, c"setTexture:", depth)
+        let _ = tell(far, c"setLoadAction:", 2)
+        let _ = tell(far, c"setStoreAction:", 0)
+    }
     let commands: u64 = ask(queue, c"commandBuffer")
     let encoder: u64 = tell(commands, c"renderCommandEncoderWithDescriptor:", pass)
     if encoder == 0 { return .None }
-    .Some(Frame { commands: retain(commands), encoder: retain(encoder), drawable: retain(drawable) })
+    .Some(Frame { commands: retain(commands), encoder: retain(encoder), drawable: retain(drawable), deep: depth != 0 })
 }
 
-/// What follows is drawn this way.
-pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Mac } { let _ = tell(f.encoder, c"setRenderPipelineState:", p.raw) }
+/// What follows is drawn this way. A frame with depth takes pipelines with depth, and any other those without.
+pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Mac } requires f.deep == (p.depth != 0) {
+    let _ = tell(f.encoder, c"setRenderPipelineState:", p.raw)
+    if p.depth != 0 { let _ = tell(f.encoder, c"setDepthStencilState:", p.depth) }
+}
 
 /// Hands `bytes` to both shaders, as `[[buffer(index)]]`. They are copied, and there can be `MOST_BYTES` of them.
 pub fn Frame.set_bytes(mut f: Frame, index: u64, bytes: [u8]) needs { Mac } requires bytes.len() > 0 && bytes.len() <= MOST_BYTES && index < 31 {
@@ -139,7 +179,7 @@ pub fn Frame.draw(mut f: Frame, first: u64, count: u64) needs { Mac } {
 /// Ends the picture. One of a surface goes to the display when it's drawn, and this doesn't wait for that. One in memory
 /// can be read after this.
 pub fn Frame.finish(move f: Frame) needs { Mac } fails { Error } {
-    let Frame { commands, encoder, drawable } = move f
+    let Frame { commands, encoder, drawable, .. } = move f
     let pool: u64 = open_pool()
     let _ = ask(encoder, c"endEncoding")
     if drawable != 0 { let _ = tell(commands, c"presentDrawable:", drawable) }

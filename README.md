@@ -2,7 +2,7 @@
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to macOS. Shaders are written in Metal's own language.
 
-It's at the start. It opens a window and draws triangles in it, with textures, or draws in a picture in memory that can be read back. macOS only, on Apple silicon.
+It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, or draws in a picture in memory that can be read back. macOS only, on Apple silicon.
 
 ## Try it
 
@@ -11,11 +11,13 @@ It needs macOS 15 or later, Blood 0.0.22 and Apple's Command Line Tools.
 ```sh
 blood build ichor.examples.triangle.main -o triangle
 ./triangle
+blood build ichor.examples.cube.main -o cube
+./cube
 blood build ichor.examples.fire.main -o fire
 ./fire
 ```
 
-The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window.
 
 ## Use it
 
@@ -77,9 +79,42 @@ frame.set_texture(0, picture)
 - Write as often as you like: the pixels are copied, and frames that the chip still draws keep the old ones. On an M5 Pro that takes about 0.2 ms for 1280 by 400 colours, 0.4 ms for 1920 by 1080 and 2 ms for 3840 by 2160.
 - How a texture is read is up to the shader, with a `constexpr sampler`.
 
+### Buffers
+
+`set_floats` and `set_bytes` hand a shader up to 4 KB for each draw. What's bigger, or stays the same, goes in a buffer:
+
+```blood
+let corners = device.buffer(8 * 3 * 4)?
+defer corners.close()
+corners.write_floats(0, CORNERS)?
+let sides = device.buffer(36 * 4)?
+defer sides.close()
+sides.write_indices(0, SIDES)?
+// ... and in a frame:
+frame.set_buffer(0, corners, 0)
+frame.draw_indexed(sides, 0, 36)
+```
+
+- Sizes and places are in bytes, and multiples of 4. `write` takes bytes.
+- The shader reads the corners itself, such as from a `const device packed_float3 *`, with its `[[vertex_id]]`. There, `draw_indexed` puts the numbers from the other buffer.
+- Writing goes as with textures: what's written is copied, and frames that the chip still draws keep the old.
+
+### Depth
+
+With depth, what's behind something else stays hidden, whichever is drawn first:
+
+```blood
+let surface = device.surface_with_depth(.Bgra8)?
+let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+```
+
+- How far away something is, is the `z` that the vertex shader gives, after it's divided by `w`: from 0 for near to 1 for far.
+- `Depth { hide: false }` draws over everything, and `Depth { keep: false }` hides nothing that's drawn later.
+- Frames with depth only take pipelines with depth, and others only those without. `target_with_depth` is the same for pictures in memory.
+
 ## What it can't do yet
 
-- Buffers and depth. Besides textures, a shader gets up to 4 KB for each draw, with `set_floats` or `set_bytes`.
+- Draw many of the same thing at once, or read a buffer or the depth back.
 - Textures with more than 8 bits for a colour, with smaller copies of themselves for the distance, or that were drawn on.
 - Keys and the mouse.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
@@ -94,7 +129,7 @@ MTL_DEBUG_LAYER=1 blood test
 blood lint
 ```
 
-The tests draw with the real graphics chip and look at the pixels, but don't open a window. `ICHOR_SECONDS=3 ./triangle` opens one and closes it by itself, and so does the fire.
+The tests draw with the real graphics chip and look at the pixels, but don't open a window. `ICHOR_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
 
 ## Versions
 

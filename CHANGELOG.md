@@ -4,5 +4,7 @@
 
 - Draws triangles with Metal, in a window or in a picture in memory.
 - Textures of one, two or four bytes a pixel, which can be replaced for each frame, whole or in part.
+- Buffers for what is too big to hand over with each draw, which can be replaced for each frame, whole or in part, and triangles that share corners.
+- Depth, so that what's behind something else stays hidden.
 - Other threads than the first can draw, and what they draw shows without more work. Only windows are for the first.
-- Examples: a triangle that turns, and fire in 256 colours.
+- Examples: a triangle that turns, two cubes that go through each other, and fire in 256 colours.

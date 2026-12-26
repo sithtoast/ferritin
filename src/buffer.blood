@@ -1,0 +1,91 @@
+/// Numbers that shaders read: corners, places, and which corners make a triangle.
+namespace ichor
+
+/// Memory that shaders read. Release it with `close`, also while the chip still draws with it.
+pub linear struct Buffer { priv raw: u64, priv size: u64, priv rooms: Rooms }
+
+/// The most that one can have: 256 MB, which every chip this package runs on takes.
+priv const MOST_BUFFER: u64 = 0x1000_0000
+
+/// Makes a buffer of `size` bytes, which is a multiple of 4. What's in it is not defined until it has been written.
+pub fn Device.buffer(d: Device, size: u64) -> Buffer needs { Mac } fails { Error } {
+    if size == 0 || size > MOST_BUFFER || size % 4 != 0 { fail Error { what: "a buffer can't be $size bytes" } }
+    // 2 << 4: it's in the chip's own memory.
+    let raw: u64 = tell_4(d.raw, c"newBufferWithLength:options:", size, 2 << 4, 0, 0)
+    if raw == 0 { fail Error { what: "there was no memory for a buffer of $size bytes" } }
+    Buffer { raw, size, rooms: new_rooms(d) }
+}
+
+pub fn Buffer.close(move b: Buffer) needs { Mac } {
+    let Buffer { raw, rooms, .. } = move b
+    close_rooms(move rooms)
+    release(raw)
+}
+
+/// How many bytes it has.
+pub fn Buffer.size(b: Buffer) -> u64 { b.size }
+
+/// Replaces what is there from the byte `at` on. Metal wants `at` and the number of bytes to be multiples of 4.
+///
+/// The bytes are copied, and this doesn't wait for the chip. Frames that were finished before still use the old ones, and
+/// those that are finished after it the new ones, also if they had begun.
+pub fn Buffer.write(mut b: Buffer, at: u64, bytes: [u8]) needs { Mac } fails { Error } {
+    b.check(at, bytes.len())?
+    if !(std.os.target() is .MacOs) || bytes.len() == 0 { return }
+    let room: u64 = find_room(mut b.rooms, bytes.len())?
+    let _ = Mac.put_bytes(room_address(b.rooms, room), bytes, bytes.len())
+    b.take(room, at, bytes.len())?
+}
+
+/// The same with numbers. `at` is still in bytes, and a number takes 4.
+pub fn Buffer.write_floats(mut b: Buffer, at: u64, floats: [f32]) needs { Mac } fails { Error } {
+    let size: u64 = floats.len() * 4
+    b.check(at, size)?
+    if !(std.os.target() is .MacOs) || size == 0 { return }
+    let room: u64 = find_room(mut b.rooms, size)?
+    let _ = Mac.put_floats(room_address(b.rooms, room), floats, size)
+    b.take(room, at, size)?
+}
+
+/// The same with whole numbers, such as those that `Frame.draw_indexed` takes.
+pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Mac } fails { Error } {
+    let size: u64 = indices.len() * 4
+    b.check(at, size)?
+    if !(std.os.target() is .MacOs) || size == 0 { return }
+    let room: u64 = find_room(mut b.rooms, size)?
+    let _ = Mac.put_colors(room_address(b.rooms, room), indices, size)
+    b.take(room, at, size)?
+}
+
+priv fn Buffer.check(b: Buffer, at: u64, size: u64) fails { Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+    if at > b.size || size > b.size - at { fail Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
+}
+
+/// Has the chip copy what waits in a room.
+priv fn Buffer.take(mut b: Buffer, room: u64, at: u64, size: u64) needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = open_pool()
+    let commands: u64 = ask(b.rooms.queue, c"commandBuffer")
+    let encoder: u64 = ask(commands, c"blitCommandEncoder")
+    if encoder != 0 {
+        let _ = Mac.send_6(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), b.rooms.raw[room], 0, b.raw, at, size, 0)
+        send_room(mut b.rooms, room, commands, encoder)
+    }
+    close_pool(pool)
+    if encoder == 0 { fail Error { what: "Metal didn't take what was written" } }
+}
+
+/// Hands a buffer to both shaders, as `[[buffer(index)]]`, from its byte `start` on. That's a multiple of 4.
+pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer, start: u64) needs { Mac } requires index < 31 && start < b.size && start % 4 == 0 {
+    let _ = tell_4(f.encoder, c"setVertexBuffer:offset:atIndex:", b.raw, start, index, 0)
+    let _ = tell_4(f.encoder, c"setFragmentBuffer:offset:atIndex:", b.raw, start, index, 0)
+}
+
+/// Draws triangles from corners that can be shared: `indices` has a `u32` for each, which the vertex shader gets as its
+/// `[[vertex_id]]`. It draws one for each three of `count`, from number `first` on. Needs a pipeline.
+pub fn Frame.draw_indexed(mut f: Frame, indices: Buffer, first: u64, count: u64) needs { Mac } requires first <= indices.size / 4 && count <= indices.size / 4 - first {
+    if !(std.os.target() is .MacOs) || count == 0 { return }
+    // 3 is triangles, and 1 is `u32`.
+    let _ = Mac.send_6(f.encoder, Mac.selector(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"), 3, count, 1, indices.raw, first * 4, 0)
+}

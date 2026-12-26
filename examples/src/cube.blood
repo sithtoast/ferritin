@@ -1,0 +1,94 @@
+/// Two cubes that turn, one through the other, in a window. `ICHOR_SECONDS=3` closes it after that long.
+namespace ichor.examples.cube
+
+priv const SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 at [[position]]; float3 color; };
+// How far they have turned, how wide the picture is for its height, how big this one is, and which way it turns.
+struct Look { float turn, wide, size, way; };
+
+vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *corners [[buffer(0)]], constant Look &look [[buffer(1)]]) {
+    float3 p = float3(corners[i]);
+    float3 color = mix(float3(0.35, 0.03, 0.12), look.way > 0 ? float3(1.0, 0.6, 0.2) : float3(0.5, 0.75, 0.95), p * 0.5 + 0.5);
+    p *= look.size;
+    float a = look.turn * look.way, b = look.turn * 0.6;
+    p = float3(p.x * cos(a) + p.z * sin(a), p.y, p.z * cos(a) - p.x * sin(a));
+    p = float3(p.x, p.y * cos(b) - p.z * sin(b), p.y * sin(b) + p.z * cos(b));
+    // Four away from whoever looks, who sees what is from one to ten away.
+    p.z += 4;
+    const float near = 1, far = 10, zoom = 2;
+    float2 at = p.xy * zoom;
+    if (look.wide > 1) at.x /= look.wide; else at.y *= look.wide;
+    return { float4(at, (p.z - near) * far / (far - near), p.z), color };
+}
+
+fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
+"
+
+/// The eight corners. Bit 0 of the number of each is its x, bit 1 its y and bit 2 its z.
+priv const CORNERS: [f32; 24] = [
+    -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32,
+    -1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32,
+]
+/// Two triangles for each of the six sides.
+priv const SIDES: [u32; 36] = [
+    0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7,
+    0, 1, 4, 4, 1, 5, 2, 3, 6, 6, 3, 7,
+    0, 2, 4, 4, 2, 6, 1, 3, 5, 5, 3, 7,
+]
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { ichor.Mac } {
+        try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("cube: ${e.what}"); 1 } }
+    }
+}
+
+priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
+    let device = ichor.open()?
+    defer device.close()
+    let shaders = device.compile(SHADERS)?
+    defer shaders.close()
+    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+    defer pipeline.close()
+    let corners = device.buffer(CORNERS.len() * 4)?
+    defer corners.close()
+    corners.write_floats(0, CORNERS)?
+    let sides = device.buffer(SIDES.len() * 4)?
+    defer sides.close()
+    sides.write_indices(0, SIDES)?
+    let surface = device.surface_with_depth(.Bgra8)?
+    defer surface.close()
+    let window = ichor.open_window(surface, "Cube", 640, 480)?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let passed: f64 = 0.0
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while window.poll() && (limit <= 0.0 || passed < limit) {
+        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+        let (w, h) = window.size()
+        surface.resize(w, h)
+        if surface.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
+            let (turn, wide) = (passed.to_f32(), w.to_f32() / h.to_f32())
+            frame.use_pipeline(pipeline)
+            frame.set_buffer(0, corners, 0)
+            for (size, way) in [(0.8f32, 1.0f32), (0.7f32, -1.0f32)] {
+                frame.set_floats(1, [turn, wide, size, way])
+                frame.draw_indexed(sides, 0, SIDES.len())
+            }
+            frame.finish()?
+            frames += 1
+        }
+    }
+    let (w, h) = window.size()
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}
