@@ -121,6 +121,51 @@ test "a surface without a size has no frame, and one without a window has" {
     }
 }
 
+/// Resizes a surface and draws on it, in the thread that this is called in. Says whether that's the program's first, whether
+/// there was a picture to draw on, and whether what the thread had changed about layers was sent to the display by then.
+/// macOS keeps such changes together until they're sent, with whatever a program adds to them, and that's how this sees it.
+priv fn resize_and_draw() -> (bool, bool, bool) needs { Mac } fails { Error } {
+    let d = open()?
+    defer d.close()
+    let s = d.surface(.Bgra8)?
+    defer s.close()
+    let mark: u64 = mac_text("ichor's test")
+    defer release(mark)
+    let changes: u64 = class(c"CATransaction")
+    s.resize(32, 32)
+    let _ = tell_4(changes, c"setValue:forKey:", mark, mark, 0, 0)
+    if tell(changes, c"valueForKey:", mark) == 0 { fail Error { what: "macOS didn't keep the mark" } }
+    let drew: bool = if s.begin(Color {}) is .Some(f) { f.finish()?; true } else { false }
+    let sent: bool = tell(changes, c"valueForKey:", mark) == 0
+    let _ = tell_4(changes, c"setValue:forKey:", 0, mark, 0, 0)
+    (Mac.on_main() != 0, drew, sent)
+}
+
+test "a thread that isn't the first sends its new size to the display by itself" {
+    provide { Mac, std.tasks.PoolTasks } {
+        let started = std.sync.WaitFlag.new()
+        defer started.close()
+        scope {
+            let t = fork { started.notify_all(); resize_and_draw()? }
+            // A `join` of one that no other thread has taken yet would do it in this thread.
+            assert started.wait_timeout(10_000_000_000)
+            let (first, drew, sent) = t.join()?
+            assert !first
+            assert drew
+            assert sent
+        }
+    }
+}
+
+test "the first thread leaves that to macOS" {
+    provide { Mac } {
+        let (first, drew, sent) = resize_and_draw()?
+        assert first
+        assert drew
+        assert !sent
+    }
+}
+
 priv const TEXTURE_SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;

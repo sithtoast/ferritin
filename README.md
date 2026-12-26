@@ -59,7 +59,7 @@ while window.poll() {
 - `begin` waits for the display, so the loop runs at its rate.
 - What has to be released is `linear`: the compiler refuses a program that forgets to.
 - If your program has a window of its own, put `surface.layer()` in that instead. It's a `CAMetalLayer`.
-- Other threads than the first can draw. If one doesn't handle events, it has to send `flush` to macOS's `CATransaction` class after the first `resize` and each that changes the size, or the window shows nothing.
+- Other threads than the first can draw. There, `begin` also sends what the thread has changed about layers to the display, such as the size.
 - `device.target(w, h, .Bgra8)` is a picture in memory. Draw on it the same way, and `read` gives its pixels.
 
 ### Textures

@@ -46,13 +46,24 @@ pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Mac } {
 
 /// Starts the next picture, all in the colour `clear`. It waits until the display is ready for one. There is none if the
 /// surface has no size yet, or if macOS has had none free for a second.
+///
+/// In a thread that isn't the program's first, this also sends what the thread has changed about layers to the display,
+/// such as the size, and the scale if the program sets that.
 pub fn Surface.begin(s: Surface, clear: Color) -> Option<Frame> needs { Mac } {
     if s.w == 0 || s.h == 0 { return .None }
     let pool: u64 = open_pool()
+    send_layers()
     let drawable: u64 = ask(s.layer, c"nextDrawable")
     let frame: Option<Frame> = if drawable == 0 { .None } else { start(s.queue, ask(drawable, c"texture"), drawable, clear) }
     close_pool(pool)
     move frame
+}
+
+/// macOS keeps a thread's changes to layers together, and sends them when the thread has handled its events. The first
+/// thread does that, and another may never do. The window would then show nothing that was drawn.
+priv fn send_layers() needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    if Mac.on_main() == 0 { let _ = ask(class(c"CATransaction"), c"flush") }
 }
 
 pub fn Device.target(d: Device, w: u32, h: u32, format: Format) -> Target needs { Mac } fails { Error } {

@@ -3,6 +3,7 @@ Package {
     name: "ichor"
     version: "0.1.0"
     caps: []
+    test_caps: [.Scheduler]
     ffi: Ffi {
         symbols: [
             "MTLCreateSystemDefaultDevice",
