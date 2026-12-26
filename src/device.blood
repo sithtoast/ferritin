@@ -28,7 +28,7 @@ pub linear struct Shaders { priv raw: u64 }
 /// How to draw: a vertex and a fragment shader, for one format. Release it with `close`.
 ///
 /// `depth` is Metal's object for that, or 0 if it's for frames without depth.
-pub linear struct Pipeline { priv raw: u64, priv depth: u64 }
+pub linear struct Pipeline { priv raw: u64, priv depth: u64, priv format: u64 }
 
 /// Finds the graphics chip.
 pub fn open() -> Device needs { Mac } fails { Error } {
@@ -104,10 +104,10 @@ priv fn make_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format:
     if raw == 0 { fail Error { what: "Metal refused the pipeline: $why" } }
     let how: u64 = if depth is .Some(by) { depth_state(d, by) } else { 0 }
     if depth is .Some(_) && how == 0 { release(raw); fail Error { what: "Metal didn't take how to go by depth" } }
-    Pipeline { raw, depth: how }
+    Pipeline { raw, depth: how, format: format_number(format) }
 }
 
-pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw, depth } = move p; release(raw); release(depth) }
+pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw, depth, .. } = move p; release(raw); release(depth) }
 
 /// Metal's number for a depth of 32 bits.
 priv const DEPTH_FORMAT: u64 = 252

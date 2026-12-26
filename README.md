@@ -15,11 +15,13 @@ blood build ichor.examples.cube.main -o cube
 ./cube
 blood build ichor.examples.fire.main -o fire
 ./fire
+blood build ichor.examples.glow.main -o glow
+./glow
 blood build ichor.examples.writing.main -o writing
 ./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The last one shows in the terminal what you write in its window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -125,6 +127,24 @@ frame.set_texture(0, picture)
 - Write as often as you like: the pixels are copied, and frames that the chip still draws keep the old ones. On an M5 Pro that takes about 0.2 ms for 1280 by 400 colours, 0.4 ms for 1920 by 1080 and 2 ms for 3840 by 2160.
 - How a texture is read is up to the shader, with a `constexpr sampler`.
 
+Those of `Bgra8` and `Bgra8Srgb` can also be drawn on, for a glow, a mirror, or a game that's drawn small and made larger:
+
+```blood
+let small = device.texture(320, 200, .Bgra8)?
+defer small.close()
+// ... and for each picture, before the frame of the window is finished:
+if small.begin(ichor.Color {}) is .Some(f) {
+    f.use_pipeline(game)
+    f.draw(0, count)
+    f.finish()?
+}
+frame.set_texture(0, small)
+```
+
+- `finish` doesn't wait for the chip here. Frames that are finished later show what was drawn, as with `write`.
+- `begin` clears all of it. What's written after that stays on top.
+- A frame can't read the texture that it draws on. To go over a picture again, as a blur does, draw from one texture on another and back.
+
 ### Buffers
 
 `set_floats` and `set_bytes` hand a shader up to 4 KB for each draw. What's bigger, or stays the same, goes in a buffer:
@@ -156,12 +176,12 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 
 - How far away something is, is the `z` that the vertex shader gives, after it's divided by `w`: from 0 for near to 1 for far.
 - `Depth { hide: false }` draws over everything, and `Depth { keep: false }` hides nothing that's drawn later.
-- Frames with depth only take pipelines with depth, and others only those without. `target_with_depth` is the same for pictures in memory.
+- Frames with depth only take pipelines with depth, and others only those without. `target_with_depth` is the same for pictures in memory, and `texture_with_depth` for textures that are drawn on.
 
 ## What it can't do yet
 
 - Draw many of the same thing at once, or read a buffer or the depth back.
-- Textures with more than 8 bits for a colour, with smaller copies of themselves for the distance, or that were drawn on.
+- Textures with more than 8 bits for a colour, or with smaller copies of themselves for the distance.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
