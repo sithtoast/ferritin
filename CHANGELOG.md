@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-26
+
+The first release, for macOS.
 
 - Draws triangles with Metal, in a window or in a picture in memory.
 - Textures of one, two or four bytes a pixel, which can be replaced for each frame, whole or in part.

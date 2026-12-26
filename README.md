@@ -30,13 +30,13 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 ```blood
 deps: [Dep {
     name: "ichor"
-    source: .Git { url: "https://github.com/sithtoast/ichor", rev: "5cc6324d6d1e87fca99e60511ee082c72630a76a" }
+    source: .Git { url: "https://github.com/sithtoast/ichor", tag: "v0.1.0" }
     allow_ffi: true
     allow_callbacks: ["ichor_window_closing"]
 }]
 ```
 
-There's no release yet, so that names a commit. Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
+Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
 
 ```blood
 let device = ichor.open()?
@@ -203,7 +203,7 @@ The tests draw with the real graphics chip and look at the pixels, but don't ope
 
 ## Versions
 
-[CHANGELOG.md](CHANGELOG.md) says what changed. The version is in `package.blood`, and each release will have a tag, such as `v0.1.0`. There are no build numbers: a program that uses this has the exact commit in its `package.lock`. Until 1.0, a new middle number can mean that something has to be called differently.
+[CHANGELOG.md](CHANGELOG.md) says what changed. The version is in `package.blood`, and each release has a tag, such as `v0.1.0`. There are no build numbers: a program that uses this has the exact commit in its `package.lock`. Until 1.0, a new middle number can mean that something has to be called differently.
 
 ## Licence
 
