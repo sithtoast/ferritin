@@ -15,9 +15,11 @@ blood build ichor.examples.cube.main -o cube
 ./cube
 blood build ichor.examples.fire.main -o fire
 ./fire
+blood build ichor.examples.writing.main -o writing
+./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -88,6 +90,22 @@ if window.is_pressed(.Right) { look(window.mouse()) }
 - When another window gets the keys, all that was held comes as let go. A click that brings the window to the front does only that.
 - Keys with Command go to the menu first, and those that mean something there don't come here.
 
+Accents that take two keys, and languages like Japanese, need to know where someone writes. Call `write_at` when they begin and whenever that place moves, and `stop_writing` when they're done:
+
+```blood
+window.write_at(x, y, 48.0f32)
+for event in window.take_events() {
+    match event {
+        .Text { text } => line.push(text),
+        .Draft { text } => draft = text.clone(),
+        .Key { key: .Backspace, down: true, .. } => drop_last(mut line),
+        _ => {}
+    }
+}
+```
+
+`.Draft` is what isn't finished yet. Show it after the line, such as underlined: it's all of the draft each time, and empty when there's none. macOS shows what there is to choose from next to the place, and the keys for that don't come as `.Key`. Leave it off while the keys do something else than write: `W` would begin a Japanese word instead of going ahead.
+
 To look around with the mouse, as games do, lock it with `window.lock_mouse(true)`. The pointer is hidden and stays in the middle of the window, and `.MovedBy { x, y }` says how far the mouse went, with no edge of the screen to stop it. `window.lock_mouse(false)` puts the pointer back where it was. `window.hide_mouse(true)` only hides it while it's over the picture, for a program that draws its own.
 
 Neither lasts while another window has the keys, so nobody is left without a pointer: it locks or hides again once yours has them back. `window.is_mouse_locked()` says how it is right now.
@@ -144,7 +162,8 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 
 - Draw many of the same thing at once, or read a buffer or the depth back.
 - Textures with more than 8 bits for a colour, with smaller copies of themselves for the distance, or that were drawn on.
-- Text that takes more than one key, such as accents after a dead key, or Japanese.
+- The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
+- Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
 - Any system but macOS. A program that uses it compiles for Linux, and `open` fails there. Vulkan may come later.

@@ -1,0 +1,142 @@
+/// Text that takes more than one key, such as accents and Japanese. macOS puts it together, in a text view of its own.
+///
+/// That view is behind the picture, so nobody sees it. It gets the keys, and what it has made of them is read from it. An
+/// object of this package's own could do the same, but macOS would have to call that, and then every program that uses
+/// this would have to allow it.
+namespace ichor
+
+/// `view` is the text view, or 0 if there was no need for one yet. `taken` says how much of its text the program has.
+priv struct Writing { view: u64, on: bool, taken: u64, draft: str, x: f32, y: f32, high: f32 }
+
+priv fn no_writing() -> Writing { Writing { view: 0, on: false, taken: 0, draft: "", x: 0.0f32, y: 0.0f32, high: 0.0f32 } }
+
+/// Lets someone write, also with accents and in languages like Japanese, until `stop_writing`. `x`, `y` and `high` say where
+/// the next letter goes and how high it is, in pixels from the top left. macOS shows what there is to choose from next to
+/// that. Call it again when the place changes, which can be for every frame.
+///
+/// What isn't finished yet comes as `Event.Draft`, and the program shows it. Keys that belong to that come as no
+/// `Event.Key`: backspace then takes something from the draft, and not from what was written before.
+pub fn Window.write_at(mut w: Window, x: f32, y: f32, high: f32) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    if w.writing.on && w.writing.x == x && w.writing.y == y && w.writing.high == high { return }
+    let pool: u64 = open_pool()
+    if w.writing.view == 0 { w.writing.view = new_text_view(w.raw) }
+    let scale: f64 = Mac.ask_f64(w.raw, Mac.selector(c"backingScaleFactor"))
+    let all: Rect = Mac.ask_rect(w.view, Mac.selector(c"bounds"))
+    let tall: f64 = std.num.max(high.to_f64() / scale, 1.0)
+    // As narrow as can be, as the pointer changes over a text view, also behind something else. Text goes on past its edge.
+    Mac.send_rect(w.writing.view, Mac.selector(c"setFrame:"), Rect { x: x.to_f64() / scale, y: all.h - y.to_f64() / scale - tall, w: 1.0, h: tall })
+    // A letter with what is above and below it is about a fifth higher than the size of its font.
+    let _ = tell(w.writing.view, c"setFont:", Mac.send_f64(class(c"NSFont"), Mac.selector(c"systemFontOfSize:"), tall / 1.2))
+    if !w.writing.on { let _ = tell(w.raw, c"makeFirstResponder:", w.writing.view) }
+    // Where the choices show has moved too.
+    let _ = ask(ask(w.writing.view, c"inputContext"), c"invalidateCharacterCoordinates")
+    close_pool(pool)
+    w.writing.on = true
+    w.writing.x = x
+    w.writing.y = y
+    w.writing.high = high
+}
+
+/// Goes back to keys that each stand for themselves. A draft is gone.
+pub fn Window.stop_writing(mut w: Window) needs { Mac } {
+    if !(std.os.target() is .MacOs) || !w.writing.on { return }
+    let pool: u64 = open_pool()
+    let _ = ask(ask(w.writing.view, c"inputContext"), c"discardMarkedText")
+    clear_text(w.writing.view)
+    let _ = tell(w.raw, c"makeFirstResponder:", 0)
+    close_pool(pool)
+    w.writing.on = false
+    w.writing.taken = 0
+    note_draft(mut w.input, mut w.writing.draft, "")
+}
+
+/// Whether someone can write, since `write_at`.
+pub fn Window.is_writing(w: Window) -> bool { w.writing.on }
+
+/// Has macOS make text of a key, if it's one for that. It's false if the key only stands for itself.
+priv fn write_key(mut i: Input, mut w: Writing, event: u64, code: u64, again: bool, flags: u64) -> bool needs { Mac } {
+    if !(std.os.target() is .MacOs) || !w.on { return false }
+    let before: bool = is(w.view, c"hasMarkedText")
+    if !before && !makes_text(our_text(ask(event, c"characters")), code, flags) { return false }
+    let _ = tell(w.view, c"interpretKeyEvents:", tell(class(c"NSArray"), c"arrayWithObject:", event))
+    // The key comes before what it wrote.
+    if !before && !is(w.view, c"hasMarkedText") { note_key(mut i, key_of(code), true, again) }
+    read_text(mut i, mut w)
+    true
+}
+
+/// Whether macOS should see a key when there's no draft. It would beep at others, such as the arrows, and do things with them
+/// that nobody sees. The first key of an accent has no text yet. The last two keys choose what is written on Japanese keyboards.
+priv fn makes_text(text: str, code: u64, flags: u64) -> bool {
+    if code == 0x66 || code == 0x68 { return true }
+    (flags & (COMMAND | CONTROL)) == 0 && (text.is_empty() || is_typed(text))
+}
+
+/// Notes what is new in the text view: text that is finished, and the draft. Not all of it comes with a key. Someone can
+/// also choose with the mouse, or speak.
+priv fn read_text(mut i: Input, mut w: Writing) needs { Mac } {
+    if !(std.os.target() is .MacOs) || !w.on { return }
+    let all: u64 = ask(w.view, c"string")
+    let long: u64 = ask(all, c"length")
+    let marked: bool = is(w.view, c"hasMarkedText")
+    if long == 0 && !marked && w.draft.is_empty() { return }
+    // The draft is at the end. Until there's none, the text before it has to stay, as macOS counts from its start.
+    let draft: Range = if marked { Mac.ask_range(w.view, Mac.selector(c"markedRange")) } else { Range { at: long, n: 0 } }
+    let end: u64 = std.num.min(draft.at, long)
+    let start: u64 = std.num.min(w.taken, end)
+    let new: str = only_typed(our_text(tell_4(all, c"substringWithRange:", start, end - start, 0, 0)))
+    let now: str = if marked { only_typed(our_text(tell_4(all, c"substringWithRange:", end, std.num.min(draft.n, long - end), 0, 0))) } else { "" }
+    if marked { w.taken = end } else { w.taken = 0; clear_text(w.view) }
+    if now.is_empty() { note_draft(mut i, mut w.draft, "") }
+    if !new.is_empty() { i.events.push(.Text { text: new }) }
+    note_draft(mut i, mut w.draft, now)
+}
+
+priv fn note_draft(mut i: Input, mut old: str, new: str) {
+    if old == new { return }
+    old = new.clone()
+    i.events.push(.Draft { text: new.clone() })
+}
+
+/// `text` without returns and the like, which some ways to write put in it.
+priv fn only_typed(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() { if is_letter(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+priv fn clear_text(view: u64) needs { Mac } {
+    let none: u64 = mac_text("")
+    let _ = tell(view, c"setString:", none)
+    release(none)
+}
+
+/// A text view behind the picture of a window, which gets no clicks there.
+priv fn new_text_view(window: u64) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    // A key that's held repeats, and macOS shows no accents for it: it would put those in place of what the program has already.
+    let name: u64 = mac_text("ApplePressAndHoldEnabled")
+    let no: u64 = tell(class(c"NSNumber"), c"numberWithBool:", 0)
+    let _ = tell(ask(class(c"NSUserDefaults"), c"standardUserDefaults"), c"registerDefaults:", tell_4(class(c"NSDictionary"), c"dictionaryWithObject:forKey:", no, name, 0, 0))
+    release(name)
+    let view: u64 = make(c"NSTextView")
+    // It changes nothing by itself, such as quotes.
+    for what in [c"setRichText:", c"setAutomaticQuoteSubstitutionEnabled:", c"setAutomaticDashSubstitutionEnabled:", c"setAutomaticTextReplacementEnabled:",
+        c"setAutomaticSpellingCorrectionEnabled:", c"setAutomaticTextCompletionEnabled:", c"setContinuousSpellCheckingEnabled:", c"setDrawsBackground:"] {
+        let _ = tell(view, what, 0)
+    }
+    // 1 is no: it doesn't guess the next words either.
+    let _ = tell(view, c"setInlinePredictionType:", 1)
+    // One long line, so that the place of the choices is right however long the draft is.
+    let room: u64 = ask(view, c"textContainer")
+    let _ = tell(room, c"setWidthTracksTextView:", 0)
+    Mac.send_size(room, Mac.selector(c"setContainerSize:"), Size { w: 1e6, h: 1e6 })
+    let _ = Mac.send_f64(room, Mac.selector(c"setLineFragmentPadding:"), 0.0)
+    let _ = tell(view, c"setVerticallyResizable:", 0)
+    // 1 << 3: it stays as far from the top when the window changes its size.
+    let _ = tell(view, c"setAutoresizingMask:", 1 << 3)
+    // -1 is below, and 0 is everything.
+    let _ = tell_4(ask(window, c"contentView"), c"addSubview:positioned:relativeTo:", view, std.u64.MAX, 0, 0)
+    view
+}

@@ -2,7 +2,7 @@
 namespace ichor
 
 /// A window. Release it with `close`, which also takes it off the screen.
-pub linear struct Window { priv raw: u64, priv view: u64, priv delegate: u64, priv input: Input, priv pointer: Pointer }
+pub linear struct Window { priv raw: u64, priv view: u64, priv delegate: u64, priv input: Input, priv pointer: Pointer, priv writing: Writing }
 
 /// Titled, with the three buttons, and resizable.
 priv const STYLE: u64 = 15
@@ -43,25 +43,33 @@ pub fn open_window(s: Surface, title: str, w: u32, h: u32) -> Window needs { Mac
     let view: u64 = make(c"NSView")
     let _ = tell(view, c"setLayer:", s.layer)
     let _ = tell(view, c"setWantsLayer:", 1)
-    let _ = tell(raw, c"setContentView:", view)
+    // In a view of its own, as AppKit wants nothing else in one that has a layer from someone else.
+    let around: u64 = make(c"NSView")
+    let _ = tell(raw, c"setContentView:", around)
+    Mac.send_rect(view, Mac.selector(c"setFrame:"), Mac.ask_rect(around, Mac.selector(c"bounds")))
+    // 2 and 16: as wide and as high as that.
+    let _ = tell(view, c"setAutoresizingMask:", 18)
+    let _ = tell(around, c"addSubview:", view)
+    release(around)
     let _ = ask(raw, c"center")
     let _ = tell(raw, c"makeKeyAndOrderFront:", 0)
     let _ = tell(app, c"activateIgnoringOtherApps:", 1)
     close_pool(pool)
-    Window { raw, view, delegate, input: new_input(), pointer: Pointer {} }
+    Window { raw, view, delegate, input: new_input(), pointer: Pointer {}, writing: no_writing() }
 }
 
 pub fn Window.close(move w: Window) needs { Mac } {
     w.pointer.lock = false
     w.pointer.hide = false
     w.settle_pointer()
-    let Window { raw, view, delegate, .. } = move w
+    let Window { raw, view, delegate, writing, .. } = move w
     let pool: u64 = open_pool()
     let app: u64 = ask(class(c"NSApplication"), c"sharedApplication")
     let _ = tell(raw, c"setDelegate:", 0)
     if ask(app, c"delegate") == delegate { let _ = tell(app, c"setDelegate:", 0) }
     let _ = ask(raw, c"close")
     release(raw)
+    release(writing.view)
     release(view)
     release(delegate)
     close_pool(pool)
@@ -87,6 +95,7 @@ pub fn Window.poll(mut w: Window) -> bool needs { Mac } {
         w.hear(app, event)
     }
     release(mode)
+    read_text(mut w.input, mut w.writing)
     if !w.has_keys() { let (x, y) = w.mouse(); note_leaving(mut w.input, x, y) }
     w.settle_pointer()
     let closing: u64 = 0
@@ -110,8 +119,11 @@ priv fn Window.hear(mut w: Window, app: u64, event: u64) needs { Mac } {
             if (tell(w.raw, c"performKeyEquivalent:", event) & 0xff) != 0 { return }
         }
         if !ours { return }
-        note_key(mut w.input, key_of(ask(event, c"keyCode") & 0xffff), down, down && is(event, c"isARepeat"))
-        if down && (flags & (COMMAND | CONTROL)) == 0 {
+        let code: u64 = ask(event, c"keyCode") & 0xffff
+        let again: bool = down && is(event, c"isARepeat")
+        if down && write_key(mut w.input, mut w.writing, event, code, again, flags) { return }
+        note_key(mut w.input, key_of(code), down, again)
+        if down && !w.writing.on && (flags & (COMMAND | CONTROL)) == 0 {
             let text: str = our_text(ask(event, c"characters"))
             if is_typed(text) { w.input.events.push(.Text { text }) }
         }

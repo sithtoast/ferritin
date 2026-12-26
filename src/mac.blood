@@ -7,6 +7,9 @@ pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 priv struct Point { x: f64, y: f64 }
 @repr(C) @derive(Copy)
 priv struct Size { w: f64, h: f64 }
+/// macOS's `NSRange`: so many letters from there on, each of 16 bits.
+@repr(C) @derive(Copy)
+priv struct Range { at: u64, n: u64 }
 @repr(C) @derive(Copy)
 priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
 /// Metal's `MTLSize` and `MTLOrigin`.
@@ -80,6 +83,10 @@ pub shareable extern service Mac {
     priv fn ask_point(to: u64, s: u64) -> Point = "objc_msgSend"
     @target(os: "macos")
     priv fn ask_rect(to: u64, s: u64) -> Rect = "objc_msgSend"
+    @target(os: "macos")
+    priv fn ask_range(to: u64, s: u64) -> Range = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_rect(to: u64, s: u64, move a: Rect) = "objc_msgSend"
     @target(os: "macos")
     priv fn send_size(to: u64, s: u64, move a: Size) = "objc_msgSend"
     @target(os: "macos")

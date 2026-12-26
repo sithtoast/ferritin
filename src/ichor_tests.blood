@@ -591,3 +591,73 @@ test "the pointer is only kept from someone who uses the window" {
     assert pointer_wants(hide, true, false, false) == (false, false)
     assert pointer_wants(hide, false, false, true) == (false, false)
 }
+
+/// What an input method does: it shows `draft` in place of the one before, or writes `text` in its place.
+priv fn put_draft(view: u64, draft: str) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let t: u64 = mac_text(draft)
+    let _ = Mac.send_6(view, Mac.selector(c"setMarkedText:selectedRange:replacementRange:"), t, 0, 0, NOWHERE, 0, 0)
+    release(t)
+}
+priv fn put_text(view: u64, text: str) needs { Mac } {
+    let t: u64 = mac_text(text)
+    let _ = tell_4(view, c"insertText:replacementRange:", t, NOWHERE, 0, 0)
+    release(t)
+}
+/// macOS's `NSNotFound`.
+priv const NOWHERE: u64 = 0x7fff_ffff_ffff_ffff
+
+test "a draft changes until it's written" {
+    provide { Mac } {
+        let pool: u64 = open_pool()
+        defer close_pool(pool)
+        let i = new_input()
+        let w = no_writing()
+        w.view = new_text_view(0)
+        defer release(w.view)
+        w.on = true
+        read_text(mut i, mut w)
+        assert i.events.is_empty()
+
+        // Two syllables, turned into a word.
+        for draft in ["に", "にほ", "日本"] { put_draft(w.view, draft); read_text(mut i, mut w); read_text(mut i, mut w) }
+        put_text(w.view, "日本")
+        read_text(mut i, mut w)
+        let want: [Event; 5] = [.Draft { text: "に" }, .Draft { text: "にほ" }, .Draft { text: "日本" }, .Draft { text: "" }, .Text { text: "日本" }]
+        assert told(mut i) == want
+
+        // The next word begins before the program has looked. The one before it isn't told again later.
+        put_text(w.view, "a👍")
+        put_draft(w.view, "ご")
+        read_text(mut i, mut w)
+        let want: [Event; 2] = [.Text { text: "a👍" }, .Draft { text: "ご" }]
+        assert told(mut i) == want
+        put_text(w.view, "語")
+        read_text(mut i, mut w)
+        let want: [Event; 2] = [.Draft { text: "" }, .Text { text: "語" }]
+        assert told(mut i) == want
+
+        // Someone takes all of it back, and nothing is written.
+        put_draft(w.view, "é")
+        read_text(mut i, mut w)
+        put_draft(w.view, "")
+        read_text(mut i, mut w)
+        let want: [Event; 2] = [.Draft { text: "é" }, .Draft { text: "" }]
+        assert told(mut i) == want
+        put_text(w.view, "one\ntwo")
+        read_text(mut i, mut w)
+        assert told(mut i) == [Event.Text { text: "onetwo" }]
+    }
+}
+
+test "only keys that write something go to macOS" {
+    assert makes_text("a", 0, 0)
+    // The first key of an accent, and the two that choose what a Japanese keyboard writes.
+    assert makes_text("", 0x0e, 0x8_0000)
+    assert makes_text("", 0x66, 0)
+    assert !makes_text("\r", 0x24, 0)
+    assert !makes_text("\u{f702}", 0x7b, 0)
+    assert !makes_text("\u{7f}", 0x33, 0)
+    assert !makes_text("s", 1, COMMAND)
+    assert !makes_text("", 1, CONTROL)
+}

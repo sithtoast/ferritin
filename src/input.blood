@@ -35,6 +35,9 @@ pub enum Event {
     /// What the keys typed, on the keyboard that the person has set. There is none for keys like the arrows, or with
     /// control or command.
     Text { text: str },
+    /// What someone is still putting together, between `write_at` and `stop_writing`, and all of it each time. It's empty when
+    /// there is nothing any more, and what became of it comes as `Text`.
+    Draft { text: str },
     /// A button went down inside the window, or up again anywhere.
     Button { button: Button, down: bool, x: f32, y: f32 },
     /// The mouse is somewhere else now. While a button is held, that can be outside of the window.
@@ -130,9 +133,11 @@ priv fn note_flags(mut i: Input, flags: u64, code: u64) {
 
 /// Whether `text` is something to write. macOS also has characters for return, escape, the arrows and the like.
 priv fn is_typed(text: str) -> bool {
-    for c in text.chars() { if c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0xf700 && c <= 0xf8ff) { return false } }
+    for c in text.chars() { if !is_letter(c) { return false } }
     !text.is_empty()
 }
+
+priv fn is_letter(c: u32) -> bool { !(c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0xf700 && c <= 0xf8ff)) }
 
 /// The button of an event. macOS has kinds of them for the left and the right one, and one for all others, with a number.
 priv fn button_of(kind: u64, number: u64) -> Button {
