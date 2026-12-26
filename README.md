@@ -2,7 +2,7 @@
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to the system. Shaders are written in Metal's own language.
 
-It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, hears the keys and the mouse, or draws in a picture in memory that can be read back. macOS only, on Apple silicon, but for an experiment on Windows that draws triangles in a picture in memory, with Vulkan.
+It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, hears the keys and the mouse, or draws in a picture in memory that can be read back. macOS only, on Apple silicon, but for an experiment on Windows that draws triangles with Vulkan.
 
 ## Try it
 
@@ -186,7 +186,7 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles in a picture in memory, with shaders in SPIR-V.
+- Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V. [The example](examples/src/vulkan.blood) is a triangle that turns. The window doesn't hear the keys or the mouse yet.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ichor goes the same way with what it calls things, and may one day stand behind that.
 

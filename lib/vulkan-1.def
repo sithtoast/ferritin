@@ -2,6 +2,7 @@
 ;   llvm-lib /def:vulkan-1.def /machine:x64 /out:vulkan-1.lib
 LIBRARY vulkan-1.dll
 EXPORTS
+    vkAcquireNextImageKHR
     vkAllocateCommandBuffers
     vkAllocateMemory
     vkBeginCommandBuffer
@@ -19,6 +20,7 @@ EXPORTS
     vkCreateBuffer
     vkCreateCommandPool
     vkCreateDevice
+    vkCreateFence
     vkCreateFramebuffer
     vkCreateGraphicsPipelines
     vkCreateImage
@@ -26,10 +28,14 @@ EXPORTS
     vkCreateInstance
     vkCreatePipelineLayout
     vkCreateRenderPass
+    vkCreateSemaphore
     vkCreateShaderModule
+    vkCreateSwapchainKHR
+    vkCreateWin32SurfaceKHR
     vkDestroyBuffer
     vkDestroyCommandPool
     vkDestroyDevice
+    vkDestroyFence
     vkDestroyFramebuffer
     vkDestroyImage
     vkDestroyImageView
@@ -37,7 +43,10 @@ EXPORTS
     vkDestroyPipeline
     vkDestroyPipelineLayout
     vkDestroyRenderPass
+    vkDestroySemaphore
     vkDestroyShaderModule
+    vkDestroySurfaceKHR
+    vkDestroySwapchainKHR
     vkEndCommandBuffer
     vkEnumeratePhysicalDevices
     vkFreeCommandBuffers
@@ -48,6 +57,13 @@ EXPORTS
     vkGetPhysicalDeviceMemoryProperties
     vkGetPhysicalDeviceProperties
     vkGetPhysicalDeviceQueueFamilyProperties
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+    vkGetPhysicalDeviceSurfaceFormatsKHR
+    vkGetPhysicalDeviceSurfaceSupportKHR
+    vkGetSwapchainImagesKHR
     vkMapMemory
+    vkQueuePresentKHR
     vkQueueSubmit
     vkQueueWaitIdle
+    vkResetFences
+    vkWaitForFences
