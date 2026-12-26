@@ -1,0 +1,56 @@
+; The shaders in vulkan_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
+; `corner` covers the top left quarter of the picture, and `paint` gives it the colour that the program hands over.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %corner "corner" %index %out
+OpEntryPoint Fragment %paint "paint" %color
+OpExecutionMode %paint OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %color Location 0
+OpDecorate %Handed Block
+OpMemberDecorate %Handed 0 Offset 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%six = OpConstant %uint 6
+%corners = OpTypeArray %v4 %six
+%Handed = OpTypeStruct %v4
+%in_int = OpTypePointer Input %int
+%out_v4 = OpTypePointer Output %v4
+%push_Handed = OpTypePointer PushConstant %Handed
+%push_v4 = OpTypePointer PushConstant %v4
+%fn_corners = OpTypePointer Function %corners
+%fn_v4 = OpTypePointer Function %v4
+%n1 = OpConstant %float -1
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%i0 = OpConstant %int 0
+%a = OpConstantComposite %v4 %n1 %f0 %f0 %f1
+%b = OpConstantComposite %v4 %f0 %f0 %f0 %f1
+%c = OpConstantComposite %v4 %n1 %f1 %f0 %f1
+%d = OpConstantComposite %v4 %f0 %f1 %f0 %f1
+%all = OpConstantComposite %corners %a %b %c %c %b %d
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%color = OpVariable %out_v4 Output
+%handed = OpVariable %push_Handed PushConstant
+%corner = OpFunction %void None %fn
+%l1 = OpLabel
+%table = OpVariable %fn_corners Function %all
+%i = OpLoad %int %index
+%p = OpAccessChain %fn_v4 %table %i
+%at = OpLoad %v4 %p
+OpStore %out %at
+OpReturn
+OpFunctionEnd
+%paint = OpFunction %void None %fn
+%l2 = OpLabel
+%q = OpAccessChain %push_v4 %handed %i0
+%it = OpLoad %v4 %q
+OpStore %color %it
+OpReturn
+OpFunctionEnd

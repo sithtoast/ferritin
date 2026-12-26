@@ -16,10 +16,16 @@ Package {
             "ichor_window_closing",
             // Only on Windows.
             "LoadLibraryW", "malloc", "free", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkBeginCommandBuffer",
-            "vkBindImageMemory", "vkCmdClearColorImage", "vkCmdPipelineBarrier", "vkCreateCommandPool", "vkCreateDevice",
-            "vkCreateImage", "vkCreateInstance", "vkDestroyCommandPool", "vkDestroyDevice", "vkDestroyImage",
-            "vkDestroyInstance", "vkEndCommandBuffer", "vkEnumeratePhysicalDevices", "vkFreeMemory", "vkGetDeviceQueue",
-            "vkGetImageMemoryRequirements", "vkGetImageSubresourceLayout", "vkGetPhysicalDeviceMemoryProperties",
+            "vkBindBufferMemory", "vkBindImageMemory", "vkCmdBeginRenderPass", "vkCmdBindPipeline",
+            "vkCmdCopyImageToBuffer", "vkCmdDraw", "vkCmdEndRenderPass", "vkCmdPipelineBarrier", "vkCmdPushConstants",
+            "vkCmdSetScissor", "vkCmdSetViewport", "vkCreateBuffer", "vkCreateCommandPool", "vkCreateDevice",
+            "vkCreateFramebuffer", "vkCreateGraphicsPipelines", "vkCreateImage", "vkCreateImageView", "vkCreateInstance",
+            "vkCreatePipelineLayout", "vkCreateRenderPass", "vkCreateShaderModule", "vkDestroyBuffer",
+            "vkDestroyCommandPool", "vkDestroyDevice", "vkDestroyFramebuffer", "vkDestroyImage", "vkDestroyImageView",
+            "vkDestroyInstance", "vkDestroyPipeline", "vkDestroyPipelineLayout", "vkDestroyRenderPass",
+            "vkDestroyShaderModule", "vkEndCommandBuffer", "vkEnumeratePhysicalDevices", "vkFreeCommandBuffers",
+            "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetDeviceQueue", "vkGetImageMemoryRequirements",
+            "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceProperties",
             "vkGetPhysicalDeviceQueueFamilyProperties", "vkMapMemory", "vkQueueSubmit", "vkQueueWaitIdle",
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }

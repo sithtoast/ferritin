@@ -5,24 +5,48 @@ EXPORTS
     vkAllocateCommandBuffers
     vkAllocateMemory
     vkBeginCommandBuffer
+    vkBindBufferMemory
     vkBindImageMemory
-    vkCmdClearColorImage
+    vkCmdBeginRenderPass
+    vkCmdBindPipeline
+    vkCmdCopyImageToBuffer
+    vkCmdDraw
+    vkCmdEndRenderPass
     vkCmdPipelineBarrier
+    vkCmdPushConstants
+    vkCmdSetScissor
+    vkCmdSetViewport
+    vkCreateBuffer
     vkCreateCommandPool
     vkCreateDevice
+    vkCreateFramebuffer
+    vkCreateGraphicsPipelines
     vkCreateImage
+    vkCreateImageView
     vkCreateInstance
+    vkCreatePipelineLayout
+    vkCreateRenderPass
+    vkCreateShaderModule
+    vkDestroyBuffer
     vkDestroyCommandPool
     vkDestroyDevice
+    vkDestroyFramebuffer
     vkDestroyImage
+    vkDestroyImageView
     vkDestroyInstance
+    vkDestroyPipeline
+    vkDestroyPipelineLayout
+    vkDestroyRenderPass
+    vkDestroyShaderModule
     vkEndCommandBuffer
     vkEnumeratePhysicalDevices
+    vkFreeCommandBuffers
     vkFreeMemory
+    vkGetBufferMemoryRequirements
     vkGetDeviceQueue
     vkGetImageMemoryRequirements
-    vkGetImageSubresourceLayout
     vkGetPhysicalDeviceMemoryProperties
+    vkGetPhysicalDeviceProperties
     vkGetPhysicalDeviceQueueFamilyProperties
     vkMapMemory
     vkQueueSubmit

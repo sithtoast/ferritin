@@ -1,42 +1,66 @@
-/// An experiment: Vulkan on Windows, without C. It clears a picture in memory and reads it back, and nothing else yet.
+/// An experiment: Vulkan on Windows, without C. It draws triangles in a picture in memory, which can be read back. There
+/// are no windows, textures, buffers or depth yet.
 ///
 /// Blood keeps `std.Unsafe` from packages that a project fetches, and calls to an address need that. So the functions are
 /// linked by name, from `lib/vulkan-1.lib`. Of Vulkan's extensions, `vulkan-1.dll` only has names for those that show
 /// pictures in windows. The others can't be called.
+///
+/// Vulkan checks nothing by itself: a wrong number in one of these structs is a crash in the driver, or a wrong picture.
 namespace ichor
 
 // What Vulkan reads. `s` says which struct it is, and `next` would add another.
 @repr(C) @derive(Copy)
-priv struct VkInstanceInfo { s: u32 = 1, next: u64 = 0, flags: u32 = 0, app: u64 = 0, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0 }
-@repr(C) @derive(Copy)
-priv struct VkQueueInfo { s: u32 = 2, next: u64 = 0, flags: u32 = 0, family: u32, count: u32 = 1, priorities: u64 }
+priv struct VkInstanceInfo { s: u32 = 1, next: u64 = 0, flags: u32 = 0, app: u64, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0 }
 @repr(C)
 priv struct VkDeviceInfo { s: u32 = 3, next: u64 = 0, flags: u32 = 0, queue_count: u32 = 1, queues: u64, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0, features: u64 = 0 }
 @repr(C)
 priv struct VkSubmitInfo { s: u32 = 4, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, stages: u64 = 0, count: u32 = 1, commands: u64, signal_count: u32 = 0, signals: u64 = 0 }
 @repr(C) @derive(Copy)
 priv struct VkMemoryInfo { s: u32 = 5, next: u64 = 0, size: u64, kind: u32 }
-/// A flat picture that the processor can read (`tiling` 1), of blue, green, red and alpha (44), to be cleared (`usage` 2).
+/// To copy to: `usage` 2.
+@repr(C) @derive(Copy)
+priv struct VkBufferInfo { s: u32 = 12, next: u64 = 0, flags: u32 = 0, size: u64, usage: u32 = 2, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0 }
+/// Flat, to be drawn on (`usage` 16) and copied from (1).
 @repr(C)
-priv struct VkImageInfo { s: u32 = 14, next: u64 = 0, flags: u32 = 0, kind: u32 = 1, format: u32 = 44, w: u32, h: u32, d: u32 = 1, levels: u32 = 1, layers: u32 = 1, samples: u32 = 1, tiling: u32 = 1, usage: u32 = 2, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0, layout: u32 = 0 }
+priv struct VkImageInfo { s: u32 = 14, next: u64 = 0, flags: u32 = 0, kind: u32 = 1, format: u32 = VK_BGRA8, w: u32, h: u32, d: u32 = 1, levels: u32 = 1, layers: u32 = 1, samples: u32 = 1, tiling: u32 = 0, usage: u32 = 17, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0, layout: u32 = 0 }
+@repr(C)
+priv struct VkViewInfo { s: u32 = 15, next: u64 = 0, flags: u32 = 0, image: u64, kind: u32 = 1, format: u32 = VK_BGRA8, r: u32 = 0, g: u32 = 0, b: u32 = 0, a: u32 = 0, aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
+@repr(C) @derive(Copy)
+priv struct VkModuleInfo { s: u32 = 16, next: u64 = 0, flags: u32 = 0, size: u64, code: u64 }
+@repr(C)
+priv struct VkPipelineInfo { s: u32 = 28, next: u64 = 0, flags: u32 = 0, stage_count: u32 = 2, stages: u64, corners: u64, shapes: u64, patches: u64 = 0, view: u64, fill: u64, samples: u64, depth: u64 = 0, blend: u64, changes: u64, layout: u64, pass: u64, part: u32 = 0, base: u64 = 0, index: i32 = -1 }
+@repr(C) @derive(Copy)
+priv struct VkLayoutInfo { s: u32 = 30, next: u64 = 0, flags: u32 = 0, set_count: u32 = 0, sets: u64 = 0, push_count: u32 = 1, pushes: u64 }
+@repr(C) @derive(Copy)
+priv struct VkFramebufferInfo { s: u32 = 37, next: u64 = 0, flags: u32 = 0, pass: u64, count: u32 = 1, views: u64, w: u32, h: u32, layers: u32 = 1 }
+@repr(C) @derive(Copy)
+priv struct VkPassInfo { s: u32 = 38, next: u64 = 0, flags: u32 = 0, count: u32 = 1, pictures: u64, part_count: u32 = 1, parts: u64, order_count: u32 = 1, orders: u64 }
 @repr(C) @derive(Copy)
 priv struct VkPoolInfo { s: u32 = 39, next: u64 = 0, flags: u32 = 0, family: u32 }
 @repr(C) @derive(Copy)
 priv struct VkCommandsInfo { s: u32 = 40, next: u64 = 0, pool: u64, level: u32 = 0, count: u32 = 1 }
 @repr(C) @derive(Copy)
 priv struct VkBeginInfo { s: u32 = 42, next: u64 = 0, flags: u32 = 1, inherits: u64 = 0 }
-/// Layout 1 is for everything, and families of `0xffffffff` leave the picture to the same queue.
-@repr(C)
-priv struct VkImageBarrier { s: u32 = 45, next: u64 = 0, wrote: u32, reads: u32, from: u32, to: u32 = 1, from_family: u32 = 0xffffffff, to_family: u32 = 0xffffffff, image: u64, aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
 @repr(C) @derive(Copy)
-priv struct VkRange { aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
+priv struct VkPassBegin { s: u32 = 43, next: u64 = 0, pass: u64, framebuffer: u64, x: i32 = 0, y: i32 = 0, w: u32, h: u32, clear_count: u32 = 1, clears: u64 }
 @repr(C) @derive(Copy)
-priv struct VkPart { aspect: u32 = 1, level: u32 = 0, layer: u32 = 0 }
+priv struct VkBarrier { s: u32 = 46, next: u64 = 0, wrote: u32, reads: u32 }
+@repr(C) @derive(Copy)
+priv struct VkCopy { offset: u64 = 0, row: u32 = 0, rows: u32 = 0, aspect: u32 = 1, level: u32 = 0, layer: u32 = 0, layers: u32 = 1, x: i32 = 0, y: i32 = 0, z: i32 = 0, w: u32, h: u32, d: u32 = 1 }
 // What it answers.
 @repr(C) @derive(Copy)
 priv struct VkNeeds { size: u64 = 0, align: u64 = 0, kinds: u32 = 0 }
-@repr(C) @derive(Copy)
-priv struct VkPlace { offset: u64 = 0, size: u64 = 0, row: u64 = 0, layer: u64 = 0, depth: u64 = 0 }
+
+/// Blue, green, red and alpha of 8 bits each, from 0 to 1.
+priv const VK_BGRA8: u32 = 44
+/// Version 1.1, where pictures can be drawn from the bottom up.
+priv const VK_1_1: u64 = 0x401000
+/// The widest and highest picture that every chip with Vulkan can draw.
+priv const VK_MOST_PIXELS: u32 = 4096
+/// The most that `VkFrame.set_floats` takes, as every chip with Vulkan does.
+pub const VK_MOST_FLOATS: u64 = 32
+/// How much memory there is for what Vulkan reads through an address.
+priv const VK_ROOM: u64 = 4096
 
 /// Vulkan itself. A program for Windows that uses it puts this in its `provide`.
 ///
@@ -51,9 +75,11 @@ pub shareable extern service Vulkan {
     @target(os: "windows")
     priv fn put_floats(to: u64, @ptr from: [f32], size: u64) -> u64 = "memcpy"
     @target(os: "windows")
+    priv fn put_ints(to: u64, @ptr from: [u32], size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
     priv fn put_words(to: u64, @ptr from: [u64], size: u64) -> u64 = "memcpy"
     @target(os: "windows")
-    priv fn put_queue(to: u64, from: VkQueueInfo, size: u64) -> u64 = "memcpy"
+    priv fn put_bytes(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
     @target(os: "windows")
     priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
 
@@ -63,6 +89,8 @@ pub shareable extern service Vulkan {
     priv fn destroy_instance(instance: u64, none: u64) = "vkDestroyInstance"
     @target(os: "windows")
     priv fn chips(instance: u64, mut count: u32, mut first: u64) -> i32 = "vkEnumeratePhysicalDevices"
+    @target(os: "windows")
+    priv fn about(chip: u64, @ptr mut all: [u8]) = "vkGetPhysicalDeviceProperties"
     @target(os: "windows")
     priv fn families(chip: u64, mut count: u32, @ptr mut six_each: [u32]) = "vkGetPhysicalDeviceQueueFamilyProperties"
     @target(os: "windows")
@@ -74,21 +102,54 @@ pub shareable extern service Vulkan {
     @target(os: "windows")
     priv fn queue(device: u64, family: u32, index: u32, mut queue: u64) = "vkGetDeviceQueue"
     @target(os: "windows")
+    priv fn allocate(device: u64, info: VkMemoryInfo, none: u64, mut memory: u64) -> i32 = "vkAllocateMemory"
+    @target(os: "windows")
+    priv fn free_memory(device: u64, memory: u64, none: u64) = "vkFreeMemory"
+    @target(os: "windows")
+    priv fn map(device: u64, memory: u64, offset: u64, size: u64, flags: u32, mut at: u64) -> i32 = "vkMapMemory"
+
+    @target(os: "windows")
     priv fn create_image(device: u64, info: VkImageInfo, none: u64, mut image: u64) -> i32 = "vkCreateImage"
     @target(os: "windows")
     priv fn destroy_image(device: u64, image: u64, none: u64) = "vkDestroyImage"
     @target(os: "windows")
     priv fn image_needs(device: u64, image: u64, mut wants: VkNeeds) = "vkGetImageMemoryRequirements"
     @target(os: "windows")
-    priv fn image_place(device: u64, image: u64, part: VkPart, mut place: VkPlace) = "vkGetImageSubresourceLayout"
+    priv fn bind_image(device: u64, image: u64, memory: u64, offset: u64) -> i32 = "vkBindImageMemory"
     @target(os: "windows")
-    priv fn allocate(device: u64, info: VkMemoryInfo, none: u64, mut memory: u64) -> i32 = "vkAllocateMemory"
+    priv fn create_view(device: u64, info: VkViewInfo, none: u64, mut view: u64) -> i32 = "vkCreateImageView"
     @target(os: "windows")
-    priv fn free_memory(device: u64, memory: u64, none: u64) = "vkFreeMemory"
+    priv fn destroy_view(device: u64, view: u64, none: u64) = "vkDestroyImageView"
     @target(os: "windows")
-    priv fn bind(device: u64, image: u64, memory: u64, offset: u64) -> i32 = "vkBindImageMemory"
+    priv fn create_buffer(device: u64, info: VkBufferInfo, none: u64, mut buffer: u64) -> i32 = "vkCreateBuffer"
     @target(os: "windows")
-    priv fn map(device: u64, memory: u64, offset: u64, size: u64, flags: u32, mut at: u64) -> i32 = "vkMapMemory"
+    priv fn destroy_buffer(device: u64, buffer: u64, none: u64) = "vkDestroyBuffer"
+    @target(os: "windows")
+    priv fn buffer_needs(device: u64, buffer: u64, mut wants: VkNeeds) = "vkGetBufferMemoryRequirements"
+    @target(os: "windows")
+    priv fn bind_buffer(device: u64, buffer: u64, memory: u64, offset: u64) -> i32 = "vkBindBufferMemory"
+
+    @target(os: "windows")
+    priv fn create_pass(device: u64, info: VkPassInfo, none: u64, mut pass: u64) -> i32 = "vkCreateRenderPass"
+    @target(os: "windows")
+    priv fn destroy_pass(device: u64, pass: u64, none: u64) = "vkDestroyRenderPass"
+    @target(os: "windows")
+    priv fn create_framebuffer(device: u64, info: VkFramebufferInfo, none: u64, mut framebuffer: u64) -> i32 = "vkCreateFramebuffer"
+    @target(os: "windows")
+    priv fn destroy_framebuffer(device: u64, framebuffer: u64, none: u64) = "vkDestroyFramebuffer"
+    @target(os: "windows")
+    priv fn create_module(device: u64, info: VkModuleInfo, none: u64, mut module: u64) -> i32 = "vkCreateShaderModule"
+    @target(os: "windows")
+    priv fn destroy_module(device: u64, module: u64, none: u64) = "vkDestroyShaderModule"
+    @target(os: "windows")
+    priv fn create_layout(device: u64, info: VkLayoutInfo, none: u64, mut layout: u64) -> i32 = "vkCreatePipelineLayout"
+    @target(os: "windows")
+    priv fn destroy_layout(device: u64, layout: u64, none: u64) = "vkDestroyPipelineLayout"
+    @target(os: "windows")
+    priv fn create_pipeline(device: u64, cache: u64, count: u32, info: VkPipelineInfo, none: u64, mut pipeline: u64) -> i32 = "vkCreateGraphicsPipelines"
+    @target(os: "windows")
+    priv fn destroy_pipeline(device: u64, pipeline: u64, none: u64) = "vkDestroyPipeline"
+
     @target(os: "windows")
     priv fn create_pool(device: u64, info: VkPoolInfo, none: u64, mut pool: u64) -> i32 = "vkCreateCommandPool"
     @target(os: "windows")
@@ -96,13 +157,29 @@ pub shareable extern service Vulkan {
     @target(os: "windows")
     priv fn create_commands(device: u64, info: VkCommandsInfo, mut commands: u64) -> i32 = "vkAllocateCommandBuffers"
     @target(os: "windows")
+    priv fn free_commands(device: u64, pool: u64, count: u32, @ptr commands: [u64]) = "vkFreeCommandBuffers"
+    @target(os: "windows")
     priv fn begin(commands: u64, info: VkBeginInfo) -> i32 = "vkBeginCommandBuffer"
     @target(os: "windows")
     priv fn end(commands: u64) -> i32 = "vkEndCommandBuffer"
     @target(os: "windows")
-    priv fn barrier(commands: u64, after: u32, before: u32, flags: u32, none_count: u32, none: u64, none_count_2: u32, none_2: u64, count: u32, image: VkImageBarrier) = "vkCmdPipelineBarrier"
+    priv fn begin_pass(commands: u64, info: VkPassBegin, contents: u32) = "vkCmdBeginRenderPass"
     @target(os: "windows")
-    priv fn clear(commands: u64, image: u64, layout: u32, @ptr color: [f32], count: u32, range: VkRange) = "vkCmdClearColorImage"
+    priv fn end_pass(commands: u64) = "vkCmdEndRenderPass"
+    @target(os: "windows")
+    priv fn set_view(commands: u64, first: u32, count: u32, @ptr view: [f32]) = "vkCmdSetViewport"
+    @target(os: "windows")
+    priv fn set_edges(commands: u64, first: u32, count: u32, @ptr edges: [u32]) = "vkCmdSetScissor"
+    @target(os: "windows")
+    priv fn use_pipeline(commands: u64, kind: u32, pipeline: u64) = "vkCmdBindPipeline"
+    @target(os: "windows")
+    priv fn push(commands: u64, layout: u64, stages: u32, offset: u32, size: u32, @ptr floats: [f32]) = "vkCmdPushConstants"
+    @target(os: "windows")
+    priv fn draw(commands: u64, count: u32, times: u32, first: u32, first_time: u32) = "vkCmdDraw"
+    @target(os: "windows")
+    priv fn copy(commands: u64, image: u64, layout: u32, buffer: u64, count: u32, part: VkCopy) = "vkCmdCopyImageToBuffer"
+    @target(os: "windows")
+    priv fn barrier(commands: u64, after: u32, before: u32, flags: u32, count: u32, all: VkBarrier, none_count: u32, none: u64, none_count_2: u32, none_2: u64) = "vkCmdPipelineBarrier"
     @target(os: "windows")
     priv fn submit(queue: u64, count: u32, info: VkSubmitInfo, fence: u64) -> i32 = "vkQueueSubmit"
     @target(os: "windows")
@@ -116,83 +193,318 @@ priv fn vk_check(result: i32, what: str) fails { Error } {
     if result < 0 { fail Error { what: "Vulkan couldn't $what (${result})" } }
 }
 
-/// Clears a picture in memory to `color` with the first graphics chip, and gives its pixels: blue, green, red and alpha.
+/// What everything that's made from a device needs. Unlike Metal's, Vulkan's objects don't keep each other.
+///
+/// `pass` is how each picture begins and ends, and `layout` what a program can hand to shaders. `room` is memory of
+/// `VK_ROOM` bytes for what Vulkan reads through an address, and only has something in it during a call from here.
+@derive(Copy)
+priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, pass: u64 = 0, layout: u64 = 0, room: u64 = 0 }
+
+/// The graphics chip, through Vulkan. Release it with `close`, after everything that was made from it. It's for one
+/// thread at a time.
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv base: VkBase }
+/// How to draw: a vertex and a fragment shader. Release it with `close`, but not while a frame that uses it is unfinished.
+pub linear struct VkPipeline { priv raw: u64, priv device: u64 }
+/// A picture in memory, which can be read back. Release it with `close`.
+///
+/// The chip draws on `image`, which it keeps as it likes, and `finish` copies that to `buffer`, which is at `at`.
+pub linear struct VkTarget { priv base: VkBase, priv image: u64, priv image_memory: u64, priv view: u64, priv framebuffer: u64, priv buffer: u64, priv buffer_memory: u64, priv at: u64, priv w: u32, priv h: u32 }
+/// One picture while it's being drawn. It has to end with `finish`.
+pub linear struct VkFrame { priv base: VkBase, priv commands: u64, priv image: u64, priv buffer: u64, priv w: u32, priv h: u32, priv ready: bool }
+
+/// Finds the first graphics chip that Vulkan has.
 ///
 /// Where Windows has no Vulkan, this fails if the program was linked with `/DELAYLOAD:vulkan-1.dll`. Without that, such a
 /// program doesn't even start there.
-pub fn vulkan_clear(w: u32, h: u32, color: Color) -> Vec<u8> needs { Vulkan } fails { Error } {
+pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
-    if w == 0 || h == 0 || w > 4096 || h > 4096 { fail Error { what: "a picture can't be $w by $h pixels" } }
     if Vulkan.load(VULKAN_DLL) == 0 { fail Error { what: "this Windows has no Vulkan" } }
+    let room: u64 = Vulkan.room(VK_ROOM)
+    if room == 0 { fail Error { what: "there was no memory" } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, base: VkBase { room } }
+    let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
+    if !why.is_empty() { d.close(); fail Error { what: why } }
+    move d
+}
 
-    let instance: u64 = 0
-    vk_check(Vulkan.create_instance(VkInstanceInfo {}, 0, mut instance), "start")?
-    defer Vulkan.destroy_instance(instance, 0)
+priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    let room: u64 = d.base.room
+    // The program's struct says nothing but the version, in the high half of its last word.
+    let app: u64 = Vulkan.put_words(room, [0u64, 0, 0, 0, 0, VK_1_1 << 32], 48)
+    vk_check(Vulkan.create_instance(VkInstanceInfo { app }, 0, mut d.instance), "start")?
     let count: u32 = 1
-    let chip: u64 = 0
     // It answers 5 if there are more, which is fine.
-    vk_check(Vulkan.chips(instance, mut count, mut chip), "look for a graphics chip")?
+    vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
     if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
+    if vk_about(d.chip).1 < VK_1_1 { fail Error { what: "the graphics chip's driver is too old, as it has no Vulkan 1.1" } }
 
     // The first family of queues that draws.
     let families: [u32; 96] = [0; 96]
     let family_count: u32 = 16
-    Vulkan.families(chip, mut family_count, mut families)
+    Vulkan.families(d.chip, mut family_count, mut families)
     let family: u32 = 0
     while family < family_count && (families[family.to_u64() * 6] & 1) == 0 { family += 1 }
     if family == family_count { fail Error { what: "the graphics chip can't draw" } }
+    // One queue of that, which matters as much as any.
+    let much: u64 = Vulkan.put_floats(room + 64, [1.0f32], 4)
+    let queues: u64 = Vulkan.put_words(room, [2u64, 0, family.to_u64() << 32, 1, much], 40)
+    vk_check(Vulkan.create_device(d.chip, VkDeviceInfo { queues }, 0, mut d.base.device), "open the graphics chip")?
+    let device: u64 = d.base.device
+    Vulkan.queue(device, family, 0, mut d.base.queue)
+    vk_check(Vulkan.create_pool(device, VkPoolInfo { family }, 0, mut d.base.pool), "make a pool for commands")?
 
-    // For what has to be reached through an address: 64 bytes of queue, and then its priority or the commands.
-    let room: u64 = Vulkan.room(72)
-    if room == 0 { fail Error { what: "there was no memory" } }
-    defer Vulkan.free(room)
-    let _ = Vulkan.put_floats(room + 64, [1.0f32], 4)
-    let _ = Vulkan.put_queue(room, VkQueueInfo { family, priorities: room + 64 }, std.mem.size_of<VkQueueInfo>())
-    let device: u64 = 0
-    vk_check(Vulkan.create_device(chip, VkDeviceInfo { queues: room }, 0, mut device), "open the graphics chip")?
-    defer Vulkan.destroy_device(device, 0)
-    let queue: u64 = 0
-    Vulkan.queue(device, family, 0, mut queue)
+    // Both shaders can read what `set_floats` hands them.
+    let pushes: u64 = Vulkan.put_ints(room, [VK_SHADERS, 0, (VK_MOST_FLOATS * 4).to_u32()], 12)
+    vk_check(Vulkan.create_layout(device, VkLayoutInfo { pushes }, 0, mut d.base.layout), "say what shaders are handed")?
 
-    let image: u64 = 0
-    vk_check(Vulkan.create_image(device, VkImageInfo { w, h }, 0, mut image), "make a picture")?
-    defer Vulkan.destroy_image(device, image, 0)
-    let wants: VkNeeds = VkNeeds {}
-    Vulkan.image_needs(device, image, mut wants)
-    // How many kinds of memory there are, and then flags and a heap for each. 6 is what the processor sees, right away.
+    // The picture is cleared first (1) and kept (0), has no stencil (2 and 1), and ends ready to be copied (6).
+    let pictures: u64 = Vulkan.put_ints(room, [0u32, VK_BGRA8, 1, 1, 0, 2, 1, 0, 6], 36)
+    // It's the first picture, in the way that is best to draw on (2).
+    let drawn: u64 = Vulkan.put_ints(room + 64, [0u32, 2], 8)
+    // One part, that draws on one picture.
+    let parts: u64 = Vulkan.put_words(room + 128, [0u64, 0, 0, 1, drawn, 0, 0, 0, 0], 72)
+    // What copies it (0x1000, reading 0x800) waits until it's drawn (0x400, writing 0x100).
+    let orders: u64 = Vulkan.put_ints(room + 256, [0u32, 0xffffffff, 0x400, 0x1000, 0x100, 0x800, 0], 28)
+    vk_check(Vulkan.create_pass(device, VkPassInfo { pictures, parts, orders }, 0, mut d.base.pass), "say how pictures are drawn")?
+}
+
+pub fn VkDevice.close(move d: VkDevice) needs { Vulkan } {
+    let VkDevice { instance, base, .. } = move d
+    if !(std.os.target() is .Windows) { return }
+    // It's fine to destroy what wasn't made, but not without a device or an instance.
+    if base.device != 0 {
+        Vulkan.destroy_pass(base.device, base.pass, 0)
+        Vulkan.destroy_layout(base.device, base.layout, 0)
+        Vulkan.destroy_pool(base.device, base.pool, 0)
+        Vulkan.destroy_device(base.device, 0)
+    }
+    if instance != 0 { Vulkan.destroy_instance(instance, 0) }
+    Vulkan.free(base.room)
+}
+
+/// What the chip is called, such as `AMD Radeon RX 7900 XTX`.
+pub fn VkDevice.name(d: VkDevice) -> str needs { Vulkan } { vk_about(d.chip).0 }
+
+/// A chip's name, and the version of Vulkan that its driver has.
+priv fn vk_about(chip: u64) -> (str, u64) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return ("", 0) }
+    // Vulkan writes 824 bytes. The version is first, and the name is 256 bytes from 20 on.
+    let all: [u8; 1024] = [0; 1024]
+    Vulkan.about(chip, mut all)
+    let n: u64 = 20
+    while n < 276 && all[n] != 0 { n += 1 }
+    let version: u64 = all[0].to_u64() | (all[1].to_u64() << 8) | (all[2].to_u64() << 16) | (all[3].to_u64() << 24)
+    (std.bytes.to_str(all[20..n]) ?? "", version)
+}
+
+/// Memory of one of the kinds in `wants`, with at least the properties `like`.
+priv fn vk_memory(chip: u64, device: u64, wants: VkNeeds, like: u32, mut memory: u64) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    // How many kinds of memory there are, and then properties and a heap for each.
     let kinds: [u32; 130] = [0; 130]
     Vulkan.memories(chip, mut kinds)
     let kind: u32 = 0
-    while kind < kinds[0] && ((wants.kinds >> kind) & 1 == 0 || kinds[1 + kind.to_u64() * 2] & 6 != 6) { kind += 1 }
-    if kind == kinds[0] { fail Error { what: "the graphics chip has no memory that can be read back" } }
-    let memory: u64 = 0
+    while kind < kinds[0] && ((wants.kinds >> kind) & 1 == 0 || kinds[1 + kind.to_u64() * 2] & like != like) { kind += 1 }
+    if kind == kinds[0] { fail Error { what: "the graphics chip has no memory of the kind a picture needs" } }
     vk_check(Vulkan.allocate(device, VkMemoryInfo { size: wants.size, kind }, 0, mut memory), "get memory for a picture")?
-    defer Vulkan.free_memory(device, memory, 0)
-    vk_check(Vulkan.bind(device, image, memory, 0), "put a picture in memory")?
+}
 
-    let pool: u64 = 0
-    vk_check(Vulkan.create_pool(device, VkPoolInfo { family }, 0, mut pool), "make a pool for commands")?
-    defer Vulkan.destroy_pool(device, pool, 0)
-    let commands: u64 = 0
-    vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool }, mut commands), "make commands")?
-    vk_check(Vulkan.begin(commands, VkBeginInfo {}), "begin")?
-    // From nothing (stage 1) to being written (0x1000), and from there to the processor (0x4000).
-    Vulkan.barrier(commands, 1, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x1000, from: 0, image })
-    Vulkan.clear(commands, image, 1, [color.r.to_f32(), color.g.to_f32(), color.b.to_f32(), color.a.to_f32()], 1, VkRange {})
-    Vulkan.barrier(commands, 0x1000, 0x4000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x2000, from: 1, image })
-    vk_check(Vulkan.end(commands), "end")?
-    let _ = Vulkan.put_words(room + 64, [commands], 8)
-    vk_check(Vulkan.submit(queue, 1, VkSubmitInfo { commands: room + 64 }, 0), "clear a picture")?
-    vk_check(Vulkan.wait(queue), "finish a picture")?
+/// A picture in memory of `w` by `h` pixels, each blue, green, red and alpha.
+pub fn VkDevice.target(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } {
+    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a picture can't be $w by $h pixels" } }
+    let t: VkTarget = VkTarget { base: d.base, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
+    let why: str = try { vk_target(d.chip, mut t)?; "" } catch { Error { what } => what }
+    if !why.is_empty() { t.close(); fail Error { what: why } }
+    move t
+}
 
-    let place: VkPlace = VkPlace {}
-    Vulkan.image_place(device, image, VkPart {}, mut place)
-    let at: u64 = 0
-    vk_check(Vulkan.map(device, memory, 0, wants.size, 0, mut at), "read a picture")?
-    let row: u64 = w.to_u64() * 4
-    let out: Vec<u8> = Vec.filled(row * h.to_u64(), 0u8)
-    for y in 0..h.to_u64() {
-        let _ = Vulkan.get_bytes(mut out[y * row..(y + 1) * row], at + place.offset + y * place.row, row)
-    }
+priv fn vk_target(chip: u64, mut t: VkTarget) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    let device: u64 = t.base.device
+    let (w, h) = (t.w, t.h)
+    vk_check(Vulkan.create_image(device, VkImageInfo { w, h }, 0, mut t.image), "make a picture")?
+    let wants: VkNeeds = VkNeeds {}
+    Vulkan.image_needs(device, t.image, mut wants)
+    // 1 is the chip's own memory.
+    vk_memory(chip, device, wants, 1, mut t.image_memory)?
+    vk_check(Vulkan.bind_image(device, t.image, t.image_memory, 0), "put a picture in memory")?
+    vk_check(Vulkan.create_view(device, VkViewInfo { image: t.image }, 0, mut t.view), "look at a picture")?
+    let views: u64 = Vulkan.put_words(t.base.room, [t.view], 8)
+    vk_check(Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: t.base.pass, views, w, h }, 0, mut t.framebuffer), "get a picture ready to draw on")?
+
+    let size: u64 = w.to_u64() * h.to_u64() * 4
+    vk_check(Vulkan.create_buffer(device, VkBufferInfo { size }, 0, mut t.buffer), "make a buffer")?
+    Vulkan.buffer_needs(device, t.buffer, mut wants)
+    // 2 is what the processor sees, and 4 is right away.
+    vk_memory(chip, device, wants, 6, mut t.buffer_memory)?
+    vk_check(Vulkan.bind_buffer(device, t.buffer, t.buffer_memory, 0), "put a buffer in memory")?
+    vk_check(Vulkan.map(device, t.buffer_memory, 0, size, 0, mut t.at), "read a buffer")?
+}
+
+pub fn VkTarget.close(move t: VkTarget) needs { Vulkan } {
+    let VkTarget { base, image, image_memory, view, framebuffer, buffer, buffer_memory, .. } = move t
+    if !(std.os.target() is .Windows) { return }
+    Vulkan.destroy_framebuffer(base.device, framebuffer, 0)
+    Vulkan.destroy_view(base.device, view, 0)
+    Vulkan.destroy_image(base.device, image, 0)
+    Vulkan.free_memory(base.device, image_memory, 0)
+    Vulkan.destroy_buffer(base.device, buffer, 0)
+    Vulkan.free_memory(base.device, buffer_memory, 0)
+}
+
+/// The pixels as of the last frame that was finished, from the top left, row by row: blue, green, red and alpha of each.
+pub fn VkTarget.read(t: VkTarget) -> Vec<u8> needs { Vulkan } {
+    let size: u64 = t.w.to_u64() * t.h.to_u64() * 4
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    if !(std.os.target() is .Windows) { return out }
+    let _ = Vulkan.get_bytes(mut out, t.at, size)
     out
+}
+
+/// Vertex shaders (1) and fragment shaders (16).
+priv const VK_SHADERS: u32 = 17
+
+/// Whether there's a shader called `name` in this SPIR-V: a vertex shader if `kind` is 0, a fragment shader if it's 4.
+/// Drivers don't look, and crash.
+priv fn vk_has(spirv: [u32], kind: u32, name: str) -> bool {
+    let wanted: Vec<u8> = std.bytes.of_str(name)
+    let at: u64 = 5
+    while at < spirv.len() {
+        // Each instruction starts with how many words it has, and which it is. 15 names a shader.
+        let words: u64 = (spirv[at] >> 16).to_u64()
+        if words == 0 || at + words > spirv.len() { return false }
+        if (spirv[at] & 0xffff) == 15 && words > 3 && spirv[at + 1] == kind {
+            let same: bool = for i in 0..wanted.len() + 1 {
+                let word: u64 = 3 + i / 4
+                let is: u32 = if word < words { (spirv[at + word] >> ((i % 4) * 8).to_u32()) & 0xff } else { 256 }
+                let want: u32 = if i < wanted.len() { wanted[i].to_u32() } else { 0 }
+                if is != want { break false }
+            } else { true }
+            if same { return true }
+        }
+        at += words
+    }
+    false
+}
+
+/// Puts the shaders called `vertex` and `fragment` together. `spirv` is a module of SPIR-V with both in it, which a
+/// shader compiler makes. It has to be valid: Vulkan doesn't check it, and a driver can crash on one that isn't.
+///
+/// As with Metal, -1, -1 is the bottom left of the picture.
+pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str) -> VkPipeline needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
+    if !vk_has(spirv, 0, vertex) { fail Error { what: "there is no vertex shader called $vertex" } }
+    if !vk_has(spirv, 4, fragment) { fail Error { what: "there is no fragment shader called $fragment" } }
+    if vertex.len() > 255 || fragment.len() > 255 { fail Error { what: "a shader's name can't have more than 255 letters" } }
+    let device: u64 = d.base.device
+    let size: u64 = spirv.len() * 4
+    let code: u64 = Vulkan.room(size)
+    if code == 0 { fail Error { what: "there was no memory" } }
+    let module: u64 = 0
+    let made: i32 = Vulkan.create_module(device, VkModuleInfo { size, code: Vulkan.put_ints(code, spirv, size) }, 0, mut module)
+    Vulkan.free(code)
+    vk_check(made, "take the shaders")?
+
+    // The two shaders, with their names in the room's second half.
+    let room: u64 = d.base.room
+    let v: u64 = vk_name(room + 2048, vertex)
+    let f: u64 = vk_name(room + 2304, fragment)
+    let stages: u64 = Vulkan.put_words(room, [18u64, 0, 1 << 32, module, v, 0, 18, 0, 16 << 32, module, f, 0], 96)
+    // No corners from buffers: the vertex shader makes them.
+    let corners: u64 = Vulkan.put_ints(room + 128, [19u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 48)
+    // Triangles (3).
+    let shapes: u64 = Vulkan.put_ints(room + 192, [20u32, 0, 0, 0, 0, 3, 0, 0], 32)
+    // One view and its edges, which each frame sets.
+    let view: u64 = Vulkan.put_ints(room + 256, [22u32, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0], 48)
+    // Filled, from both sides, with lines 1 wide, which has to be said also without lines.
+    let fill: u64 = Vulkan.put_ints(room + 320, [23u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f800000, 0], 64)
+    let samples: u64 = Vulkan.put_ints(room + 384, [24u32, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], 48)
+    // What is drawn replaces what was there, in all four colours (15).
+    let one: u64 = Vulkan.put_ints(room + 448, [0u32, 0, 0, 0, 0, 0, 0, 15], 32)
+    let blend: u64 = Vulkan.put_words(room + 512, [26u64, 0, 0, 1 << 32, one, 0, 0], 56)
+    let which: u64 = Vulkan.put_ints(room + 576, [0u32, 1], 8)
+    let changes: u64 = Vulkan.put_words(room + 640, [27u64, 0, 2 << 32, which], 32)
+    let raw: u64 = 0
+    let result: i32 = Vulkan.create_pipeline(device, 0, 1, VkPipelineInfo { stages, corners, shapes, view, fill, samples, blend, changes, layout: d.base.layout, pass: d.base.pass }, 0, mut raw)
+    Vulkan.destroy_module(device, module, 0)
+    vk_check(result, "compile the shaders")?
+    VkPipeline { raw, device }
+}
+
+/// Puts `name` at `to`, with a 0 after it.
+priv fn vk_name(to: u64, name: str) -> u64 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let bytes: Vec<u8> = std.bytes.of_str(name)
+    bytes.push(0)
+    Vulkan.put_bytes(to, bytes, bytes.len())
+}
+
+pub fn VkPipeline.close(move p: VkPipeline) needs { Vulkan } {
+    let VkPipeline { raw, device } = move p
+    if !(std.os.target() is .Windows) { return }
+    Vulkan.destroy_pipeline(device, raw, 0)
+}
+
+/// Starts drawing on the picture again, all in the colour `clear`.
+pub fn VkTarget.begin(mut t: VkTarget, clear: Color) -> VkFrame needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    let base: VkBase = t.base
+    let commands: u64 = 0
+    vk_check(Vulkan.create_commands(base.device, VkCommandsInfo { pool: base.pool }, mut commands), "make commands")?
+    let begun: i32 = Vulkan.begin(commands, VkBeginInfo {})
+    if begun < 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]) }
+    vk_check(begun, "begin a picture")?
+    let clears: u64 = Vulkan.put_floats(base.room, [clear.r.to_f32(), clear.g.to_f32(), clear.b.to_f32(), clear.a.to_f32()], 16)
+    Vulkan.begin_pass(commands, VkPassBegin { pass: base.pass, framebuffer: t.framebuffer, w: t.w, h: t.h, clears }, 0)
+    // From the bottom up, as Metal has it: Vulkan by itself has -1 at the top.
+    let high: f32 = t.h.to_f32()
+    Vulkan.set_view(commands, 0, 1, [0.0f32, high, t.w.to_f32(), -high, 0.0, 1.0])
+    Vulkan.set_edges(commands, 0, 1, [0u32, 0, t.w, t.h])
+    VkFrame { base, commands, image: t.image, buffer: t.buffer, w: t.w, h: t.h, ready: false }
+}
+
+/// What follows is drawn this way.
+pub fn VkFrame.use_pipeline(mut f: VkFrame, p: VkPipeline) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return }
+    Vulkan.use_pipeline(f.commands, 0, p.raw)
+    f.ready = true
+}
+
+/// Hands `floats` to both shaders, as their push constants. They are copied, and there can be `VK_MOST_FLOATS` of them.
+pub fn VkFrame.set_floats(mut f: VkFrame, floats: [f32]) needs { Vulkan } requires floats.len() > 0 && floats.len() <= VK_MOST_FLOATS {
+    if !(std.os.target() is .Windows) { return }
+    Vulkan.push(f.commands, f.base.layout, VK_SHADERS, 0, (floats.len() * 4).to_u32(), floats)
+}
+
+/// Draws triangles, one for each three of `count` vertices from `first` on.
+pub fn VkFrame.draw(mut f: VkFrame, first: u32, count: u32) needs { Vulkan } requires f.ready {
+    if !(std.os.target() is .Windows) { return }
+    if count > 0 { Vulkan.draw(f.commands, count, 1, first, 0) }
+}
+
+/// Ends the picture, and waits until it's drawn. It can be read after this.
+pub fn VkFrame.finish(move f: VkFrame) needs { Vulkan } fails { Error } {
+    let VkFrame { base, commands, image, buffer, w, h, .. } = move f
+    if !(std.os.target() is .Windows) { return }
+    Vulkan.end_pass(commands)
+    Vulkan.copy(commands, image, 6, buffer, 1, VkCopy { w, h })
+    // The processor (0x4000, reading 0x2000) sees what was copied (0x1000, writing 0x1000).
+    Vulkan.barrier(commands, 0x1000, 0x4000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x2000 }, 0, 0, 0, 0)
+    let result: i32 = Vulkan.end(commands)
+    if result >= 0 { result = Vulkan.submit(base.queue, 1, VkSubmitInfo { commands: Vulkan.put_words(base.room, [commands], 8) }, 0) }
+    if result >= 0 { result = Vulkan.wait(base.queue) }
+    Vulkan.free_commands(base.device, base.pool, 1, [commands])
+    vk_check(result, "draw a picture")?
+}
+
+/// Clears a picture in memory to `color` with the first graphics chip, and gives its pixels: blue, green, red and alpha.
+pub fn vulkan_clear(w: u32, h: u32, color: Color) -> Vec<u8> needs { Vulkan } fails { Error } {
+    let d = open_vulkan()?
+    defer d.close()
+    let t = d.target(w, h)?
+    defer t.close()
+    t.begin(color)?.finish()?
+    t.read()
 }
