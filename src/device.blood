@@ -21,6 +21,29 @@ pub struct Depth {
     pub keep: bool = true
 }
 
+/// What becomes of the colour that's there when another is drawn on it. The fourth number that the fragment shader gives,
+/// alpha, says how much of the new one is seen: from 0 for nothing to 1 for all of it.
+@derive(Copy, Eq, Show)
+pub enum Mix {
+    /// The new colour takes its place, whatever its alpha.
+    Replace
+    /// The new colour goes over it, like glass, smoke or the edge of a letter.
+    Over
+    /// The same for a colour that has been multiplied by its alpha already. A texture that began with nothing in it and was
+    /// drawn on with `Over` has such colours.
+    OverMultiplied
+    /// The new colour is added to it, like light. The order of drawing makes no difference then.
+    Add
+}
+
+/// How a pipeline draws.
+@derive(Copy, Eq, Show)
+pub struct How {
+    pub mix: Mix = .Replace
+    /// With this it's for frames with depth, and without it for others.
+    pub depth: Option<Depth> = .None
+}
+
 /// The graphics chip. Release it with `close`.
 pub linear struct Device { priv raw: u64, priv queue: u64 }
 /// Compiled shaders. Release them with `close`; the pipelines made from them go on working.
@@ -73,16 +96,17 @@ pub fn Shaders.close(move s: Shaders) needs { Mac } { let Shaders { raw } = move
 
 /// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`.
 pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: Format) -> Pipeline needs { Mac } fails { Error } {
-    make_pipeline(d, s, vertex, fragment, format, .None)?
+    d.pipeline_with(s, vertex, fragment, format, How {})?
 }
 
 /// The same for frames with depth, of `surface_with_depth` and `target_with_depth`. Those take no other pipelines, and
 /// other frames don't take these.
 pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, depth: Depth) -> Pipeline needs { Mac } fails { Error } {
-    make_pipeline(d, s, vertex, fragment, format, .Some(depth))?
+    d.pipeline_with(s, vertex, fragment, format, How { depth: .Some(depth) })?
 }
 
-priv fn make_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, depth: Option<Depth>) -> Pipeline needs { Mac } fails { Error } {
+/// The same, with all that can be chosen, such as to draw what can be seen through.
+pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, how: How) -> Pipeline needs { Mac } fails { Error } {
     if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
     let v: u64 = function(s, vertex)
     if v == 0 { fail Error { what: "there is no shader called $vertex" } }
@@ -92,8 +116,10 @@ priv fn make_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format:
     let about: u64 = make(c"MTLRenderPipelineDescriptor")
     let _ = tell(about, c"setVertexFunction:", v)
     let _ = tell(about, c"setFragmentFunction:", f)
-    let _ = tell(tell(ask(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0), c"setPixelFormat:", format_number(format))
-    if depth is .Some(_) { let _ = tell(about, c"setDepthAttachmentPixelFormat:", DEPTH_FORMAT) }
+    let color: u64 = tell(ask(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0)
+    let _ = tell(color, c"setPixelFormat:", format_number(format))
+    set_mix(color, how.mix)
+    if how.depth is .Some(_) { let _ = tell(about, c"setDepthAttachmentPixelFormat:", DEPTH_FORMAT) }
     let error: u64 = 0
     let raw: u64 = Mac.send_error(d.raw, Mac.selector(c"newRenderPipelineStateWithDescriptor:error:"), about, mut error)
     let why: str = if raw == 0 { reason(error) } else { "" }
@@ -102,12 +128,28 @@ priv fn make_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format:
     release(f)
     close_pool(pool)
     if raw == 0 { fail Error { what: "Metal refused the pipeline: $why" } }
-    let how: u64 = if depth is .Some(by) { depth_state(d, by) } else { 0 }
-    if depth is .Some(_) && how == 0 { release(raw); fail Error { what: "Metal didn't take how to go by depth" } }
-    Pipeline { raw, depth: how, format: format_number(format) }
+    let state: u64 = if how.depth is .Some(by) { depth_state(d, by) } else { 0 }
+    if how.depth is .Some(_) && state == 0 { release(raw); fail Error { what: "Metal didn't take how to go by depth" } }
+    Pipeline { raw, depth: state, format: format_number(format) }
 }
 
 pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw, depth, .. } = move p; release(raw); release(depth) }
+
+/// Says how much of the new colour and of the old one is taken, and then the same for their alpha.
+priv fn set_mix(color: u64, mix: Mix) needs { Mac } {
+    // 0 is nothing, 1 is all, 4 is as much as the new alpha says, and 5 is the rest.
+    let (new, old, new_alpha, old_alpha): (u64, u64, u64, u64) = match mix {
+        .Replace => { return }
+        .Over => (4, 5, 1, 5)
+        .OverMultiplied => (1, 5, 1, 5)
+        .Add => (4, 1, 0, 1)
+    }
+    let _ = tell(color, c"setBlendingEnabled:", 1)
+    let _ = tell(color, c"setSourceRGBBlendFactor:", new)
+    let _ = tell(color, c"setDestinationRGBBlendFactor:", old)
+    let _ = tell(color, c"setSourceAlphaBlendFactor:", new_alpha)
+    let _ = tell(color, c"setDestinationAlphaBlendFactor:", old_alpha)
+}
 
 /// Metal's number for a depth of 32 bits.
 priv const DEPTH_FORMAT: u64 = 252

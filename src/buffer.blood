@@ -89,3 +89,9 @@ pub fn Frame.draw_indexed(mut f: Frame, indices: Buffer, first: u64, count: u64)
     // 3 is triangles, and 1 is `u32`.
     let _ = Mac.send_6(f.encoder, Mac.selector(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"), 3, count, 1, indices.raw, first * 4, 0)
 }
+
+/// The same `copies` times, all at once, as `draw_many` does it.
+pub fn Frame.draw_indexed_many(mut f: Frame, indices: Buffer, first: u64, count: u64, copies: u64) needs { Mac } requires first <= indices.size / 4 && count <= indices.size / 4 - first {
+    if !(std.os.target() is .MacOs) || count == 0 || copies == 0 { return }
+    let _ = Mac.send_6(f.encoder, Mac.selector(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:"), 3, count, 1, indices.raw, first * 4, copies)
+}
