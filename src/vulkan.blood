@@ -1,0 +1,198 @@
+/// An experiment: Vulkan on Windows, without C. It clears a picture in memory and reads it back, and nothing else yet.
+///
+/// Blood keeps `std.Unsafe` from packages that a project fetches, and calls to an address need that. So the functions are
+/// linked by name, from `lib/vulkan-1.lib`. Of Vulkan's extensions, `vulkan-1.dll` only has names for those that show
+/// pictures in windows. The others can't be called.
+namespace ichor
+
+// What Vulkan reads. `s` says which struct it is, and `next` would add another.
+@repr(C) @derive(Copy)
+priv struct VkInstanceInfo { s: u32 = 1, next: u64 = 0, flags: u32 = 0, app: u64 = 0, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0 }
+@repr(C) @derive(Copy)
+priv struct VkQueueInfo { s: u32 = 2, next: u64 = 0, flags: u32 = 0, family: u32, count: u32 = 1, priorities: u64 }
+@repr(C)
+priv struct VkDeviceInfo { s: u32 = 3, next: u64 = 0, flags: u32 = 0, queue_count: u32 = 1, queues: u64, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0, features: u64 = 0 }
+@repr(C)
+priv struct VkSubmitInfo { s: u32 = 4, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, stages: u64 = 0, count: u32 = 1, commands: u64, signal_count: u32 = 0, signals: u64 = 0 }
+@repr(C) @derive(Copy)
+priv struct VkMemoryInfo { s: u32 = 5, next: u64 = 0, size: u64, kind: u32 }
+/// A flat picture that the processor can read (`tiling` 1), of blue, green, red and alpha (44), to be cleared (`usage` 2).
+@repr(C)
+priv struct VkImageInfo { s: u32 = 14, next: u64 = 0, flags: u32 = 0, kind: u32 = 1, format: u32 = 44, w: u32, h: u32, d: u32 = 1, levels: u32 = 1, layers: u32 = 1, samples: u32 = 1, tiling: u32 = 1, usage: u32 = 2, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0, layout: u32 = 0 }
+@repr(C) @derive(Copy)
+priv struct VkPoolInfo { s: u32 = 39, next: u64 = 0, flags: u32 = 0, family: u32 }
+@repr(C) @derive(Copy)
+priv struct VkCommandsInfo { s: u32 = 40, next: u64 = 0, pool: u64, level: u32 = 0, count: u32 = 1 }
+@repr(C) @derive(Copy)
+priv struct VkBeginInfo { s: u32 = 42, next: u64 = 0, flags: u32 = 1, inherits: u64 = 0 }
+/// Layout 1 is for everything, and families of `0xffffffff` leave the picture to the same queue.
+@repr(C)
+priv struct VkImageBarrier { s: u32 = 45, next: u64 = 0, wrote: u32, reads: u32, from: u32, to: u32 = 1, from_family: u32 = 0xffffffff, to_family: u32 = 0xffffffff, image: u64, aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
+@repr(C) @derive(Copy)
+priv struct VkRange { aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
+@repr(C) @derive(Copy)
+priv struct VkPart { aspect: u32 = 1, level: u32 = 0, layer: u32 = 0 }
+// What it answers.
+@repr(C) @derive(Copy)
+priv struct VkNeeds { size: u64 = 0, align: u64 = 0, kinds: u32 = 0 }
+@repr(C) @derive(Copy)
+priv struct VkPlace { offset: u64 = 0, size: u64 = 0, row: u64 = 0, layer: u64 = 0, depth: u64 = 0 }
+
+/// Vulkan itself. A program for Windows that uses it puts this in its `provide`.
+///
+/// `none` is always 0: Vulkan's way to choose who gives it memory, or a list that is left out.
+pub shareable extern service Vulkan {
+    @target(os: "windows")
+    priv fn load(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    @target(os: "windows")
+    priv fn room(size: u64) -> u64 = "malloc"
+    @target(os: "windows")
+    priv fn free(at: u64) = "free"
+    @target(os: "windows")
+    priv fn put_floats(to: u64, @ptr from: [f32], size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn put_words(to: u64, @ptr from: [u64], size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn put_queue(to: u64, from: VkQueueInfo, size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+
+    @target(os: "windows")
+    priv fn create_instance(info: VkInstanceInfo, none: u64, mut instance: u64) -> i32 = "vkCreateInstance"
+    @target(os: "windows")
+    priv fn destroy_instance(instance: u64, none: u64) = "vkDestroyInstance"
+    @target(os: "windows")
+    priv fn chips(instance: u64, mut count: u32, mut first: u64) -> i32 = "vkEnumeratePhysicalDevices"
+    @target(os: "windows")
+    priv fn families(chip: u64, mut count: u32, @ptr mut six_each: [u32]) = "vkGetPhysicalDeviceQueueFamilyProperties"
+    @target(os: "windows")
+    priv fn memories(chip: u64, @ptr mut all: [u32]) = "vkGetPhysicalDeviceMemoryProperties"
+    @target(os: "windows")
+    priv fn create_device(chip: u64, info: VkDeviceInfo, none: u64, mut device: u64) -> i32 = "vkCreateDevice"
+    @target(os: "windows")
+    priv fn destroy_device(device: u64, none: u64) = "vkDestroyDevice"
+    @target(os: "windows")
+    priv fn queue(device: u64, family: u32, index: u32, mut queue: u64) = "vkGetDeviceQueue"
+    @target(os: "windows")
+    priv fn create_image(device: u64, info: VkImageInfo, none: u64, mut image: u64) -> i32 = "vkCreateImage"
+    @target(os: "windows")
+    priv fn destroy_image(device: u64, image: u64, none: u64) = "vkDestroyImage"
+    @target(os: "windows")
+    priv fn image_needs(device: u64, image: u64, mut wants: VkNeeds) = "vkGetImageMemoryRequirements"
+    @target(os: "windows")
+    priv fn image_place(device: u64, image: u64, part: VkPart, mut place: VkPlace) = "vkGetImageSubresourceLayout"
+    @target(os: "windows")
+    priv fn allocate(device: u64, info: VkMemoryInfo, none: u64, mut memory: u64) -> i32 = "vkAllocateMemory"
+    @target(os: "windows")
+    priv fn free_memory(device: u64, memory: u64, none: u64) = "vkFreeMemory"
+    @target(os: "windows")
+    priv fn bind(device: u64, image: u64, memory: u64, offset: u64) -> i32 = "vkBindImageMemory"
+    @target(os: "windows")
+    priv fn map(device: u64, memory: u64, offset: u64, size: u64, flags: u32, mut at: u64) -> i32 = "vkMapMemory"
+    @target(os: "windows")
+    priv fn create_pool(device: u64, info: VkPoolInfo, none: u64, mut pool: u64) -> i32 = "vkCreateCommandPool"
+    @target(os: "windows")
+    priv fn destroy_pool(device: u64, pool: u64, none: u64) = "vkDestroyCommandPool"
+    @target(os: "windows")
+    priv fn create_commands(device: u64, info: VkCommandsInfo, mut commands: u64) -> i32 = "vkAllocateCommandBuffers"
+    @target(os: "windows")
+    priv fn begin(commands: u64, info: VkBeginInfo) -> i32 = "vkBeginCommandBuffer"
+    @target(os: "windows")
+    priv fn end(commands: u64) -> i32 = "vkEndCommandBuffer"
+    @target(os: "windows")
+    priv fn barrier(commands: u64, after: u32, before: u32, flags: u32, none_count: u32, none: u64, none_count_2: u32, none_2: u64, count: u32, image: VkImageBarrier) = "vkCmdPipelineBarrier"
+    @target(os: "windows")
+    priv fn clear(commands: u64, image: u64, layout: u32, @ptr color: [f32], count: u32, range: VkRange) = "vkCmdClearColorImage"
+    @target(os: "windows")
+    priv fn submit(queue: u64, count: u32, info: VkSubmitInfo, fence: u64) -> i32 = "vkQueueSubmit"
+    @target(os: "windows")
+    priv fn wait(queue: u64) -> i32 = "vkQueueWaitIdle"
+}
+
+/// `vulkan-1.dll`, as Windows writes text.
+priv const VULKAN_DLL: [u16; 13] = [118, 117, 108, 107, 97, 110, 45, 49, 46, 100, 108, 108, 0]
+
+priv fn vk_check(result: i32, what: str) fails { Error } {
+    if result < 0 { fail Error { what: "Vulkan couldn't $what (${result})" } }
+}
+
+/// Clears a picture in memory to `color` with the first graphics chip, and gives its pixels: blue, green, red and alpha.
+///
+/// Where Windows has no Vulkan, this fails if the program was linked with `/DELAYLOAD:vulkan-1.dll`. Without that, such a
+/// program doesn't even start there.
+pub fn vulkan_clear(w: u32, h: u32, color: Color) -> Vec<u8> needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if w == 0 || h == 0 || w > 4096 || h > 4096 { fail Error { what: "a picture can't be $w by $h pixels" } }
+    if Vulkan.load(VULKAN_DLL) == 0 { fail Error { what: "this Windows has no Vulkan" } }
+
+    let instance: u64 = 0
+    vk_check(Vulkan.create_instance(VkInstanceInfo {}, 0, mut instance), "start")?
+    defer Vulkan.destroy_instance(instance, 0)
+    let count: u32 = 1
+    let chip: u64 = 0
+    // It answers 5 if there are more, which is fine.
+    vk_check(Vulkan.chips(instance, mut count, mut chip), "look for a graphics chip")?
+    if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
+
+    // The first family of queues that draws.
+    let families: [u32; 96] = [0; 96]
+    let family_count: u32 = 16
+    Vulkan.families(chip, mut family_count, mut families)
+    let family: u32 = 0
+    while family < family_count && (families[family.to_u64() * 6] & 1) == 0 { family += 1 }
+    if family == family_count { fail Error { what: "the graphics chip can't draw" } }
+
+    // For what has to be reached through an address: 64 bytes of queue, and then its priority or the commands.
+    let room: u64 = Vulkan.room(72)
+    if room == 0 { fail Error { what: "there was no memory" } }
+    defer Vulkan.free(room)
+    let _ = Vulkan.put_floats(room + 64, [1.0f32], 4)
+    let _ = Vulkan.put_queue(room, VkQueueInfo { family, priorities: room + 64 }, std.mem.size_of<VkQueueInfo>())
+    let device: u64 = 0
+    vk_check(Vulkan.create_device(chip, VkDeviceInfo { queues: room }, 0, mut device), "open the graphics chip")?
+    defer Vulkan.destroy_device(device, 0)
+    let queue: u64 = 0
+    Vulkan.queue(device, family, 0, mut queue)
+
+    let image: u64 = 0
+    vk_check(Vulkan.create_image(device, VkImageInfo { w, h }, 0, mut image), "make a picture")?
+    defer Vulkan.destroy_image(device, image, 0)
+    let wants: VkNeeds = VkNeeds {}
+    Vulkan.image_needs(device, image, mut wants)
+    // How many kinds of memory there are, and then flags and a heap for each. 6 is what the processor sees, right away.
+    let kinds: [u32; 130] = [0; 130]
+    Vulkan.memories(chip, mut kinds)
+    let kind: u32 = 0
+    while kind < kinds[0] && ((wants.kinds >> kind) & 1 == 0 || kinds[1 + kind.to_u64() * 2] & 6 != 6) { kind += 1 }
+    if kind == kinds[0] { fail Error { what: "the graphics chip has no memory that can be read back" } }
+    let memory: u64 = 0
+    vk_check(Vulkan.allocate(device, VkMemoryInfo { size: wants.size, kind }, 0, mut memory), "get memory for a picture")?
+    defer Vulkan.free_memory(device, memory, 0)
+    vk_check(Vulkan.bind(device, image, memory, 0), "put a picture in memory")?
+
+    let pool: u64 = 0
+    vk_check(Vulkan.create_pool(device, VkPoolInfo { family }, 0, mut pool), "make a pool for commands")?
+    defer Vulkan.destroy_pool(device, pool, 0)
+    let commands: u64 = 0
+    vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool }, mut commands), "make commands")?
+    vk_check(Vulkan.begin(commands, VkBeginInfo {}), "begin")?
+    // From nothing (stage 1) to being written (0x1000), and from there to the processor (0x4000).
+    Vulkan.barrier(commands, 1, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x1000, from: 0, image })
+    Vulkan.clear(commands, image, 1, [color.r.to_f32(), color.g.to_f32(), color.b.to_f32(), color.a.to_f32()], 1, VkRange {})
+    Vulkan.barrier(commands, 0x1000, 0x4000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x2000, from: 1, image })
+    vk_check(Vulkan.end(commands), "end")?
+    let _ = Vulkan.put_words(room + 64, [commands], 8)
+    vk_check(Vulkan.submit(queue, 1, VkSubmitInfo { commands: room + 64 }, 0), "clear a picture")?
+    vk_check(Vulkan.wait(queue), "finish a picture")?
+
+    let place: VkPlace = VkPlace {}
+    Vulkan.image_place(device, image, VkPart {}, mut place)
+    let at: u64 = 0
+    vk_check(Vulkan.map(device, memory, 0, wants.size, 0, mut at), "read a picture")?
+    let row: u64 = w.to_u64() * 4
+    let out: Vec<u8> = Vec.filled(row * h.to_u64(), 0u8)
+    for y in 0..h.to_u64() {
+        let _ = Vulkan.get_bytes(mut out[y * row..(y + 1) * row], at + place.offset + y * place.row, row)
+    }
+    out
+}

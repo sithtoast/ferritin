@@ -14,7 +14,15 @@ Package {
             "memcpy", "pthread_main_np",
             "CGAssociateMouseAndMouseCursorPosition", "CGWarpMouseCursorPosition",
             "ichor_window_closing",
+            // Only on Windows.
+            "LoadLibraryW", "malloc", "free", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkBeginCommandBuffer",
+            "vkBindImageMemory", "vkCmdClearColorImage", "vkCmdPipelineBarrier", "vkCreateCommandPool", "vkCreateDevice",
+            "vkCreateImage", "vkCreateInstance", "vkDestroyCommandPool", "vkDestroyDevice", "vkDestroyImage",
+            "vkDestroyInstance", "vkEndCommandBuffer", "vkEnumeratePhysicalDevices", "vkFreeMemory", "vkGetDeviceQueue",
+            "vkGetImageMemoryRequirements", "vkGetImageSubresourceLayout", "vkGetPhysicalDeviceMemoryProperties",
+            "vkGetPhysicalDeviceQueueFamilyProperties", "vkMapMemory", "vkQueueSubmit", "vkQueueWaitIdle",
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
+        windows: Link { libs: ["vulkan-1"], lib_dirs: ["lib"] }
     }
 }

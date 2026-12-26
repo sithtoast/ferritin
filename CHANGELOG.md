@@ -10,3 +10,4 @@
 - Text with accents that take two keys, and in languages like Japanese, with what isn't finished yet.
 - Other threads than the first can draw, and what they draw shows without more work. Only windows are for the first.
 - Examples: a triangle that turns, two cubes that go through each other and can be turned, fire in 256 colours, and one to write in.
+- An experiment with Vulkan, on Windows only: `vulkan_clear` clears a picture in memory and gives its pixels.
