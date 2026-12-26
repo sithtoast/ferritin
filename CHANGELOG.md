@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
+
 ## 0.1.0 - 2026-12-26
 
 The first release, for macOS.

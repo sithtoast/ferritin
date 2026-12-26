@@ -182,6 +182,12 @@ pub fn Frame.draw(mut f: Frame, first: u64, count: u64) needs { Mac } {
     if count > 0 { let _ = tell_4(f.encoder, c"drawPrimitives:vertexStart:vertexCount:", 3, first, count, 0) }
 }
 
+/// The same `copies` times, all at once. The vertex shader gets the number of each copy, from 0 on, as its `[[instance_id]]`,
+/// to find where that one goes. With many, this takes far less than a `draw` for each.
+pub fn Frame.draw_many(mut f: Frame, first: u64, count: u64, copies: u64) needs { Mac } {
+    if count > 0 && copies > 0 { let _ = tell_4(f.encoder, c"drawPrimitives:vertexStart:vertexCount:instanceCount:", 3, first, count, copies) }
+}
+
 /// Ends the picture. One of a surface goes to the display when it's drawn, and this doesn't wait for that. One in memory
 /// can be read after this. This doesn't wait for a texture either, but frames that are finished later show it.
 pub fn Frame.finish(move f: Frame) needs { Mac } fails { Error } {
