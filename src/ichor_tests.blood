@@ -473,6 +473,138 @@ test "a surface with depth has frames, also after its size changes" {
     }
 }
 
+test "shaders read what was drawn on a texture" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEST_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "half_of_it", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.texture(4, 2, .Bgra8)?
+        defer t.close()
+        let .Some(f) = t.begin(Color { b: 1.0 }) else { assert false; return }
+        f.use_pipeline(p)
+        f.set_floats(0, [1.0f32, 0.2, 0.0, 1.0])
+        f.draw(0, 6)
+        f.finish()?
+        let all = seen(d, t)?
+        for y in 0u64..2 { for x in 0u64..4 { assert pixel(all, 4, x, y) == (if x < 2 { (0, 51, 255, 255) } else { (255, 0, 0, 255) }) } }
+
+        // Writing on it afterwards leaves the rest, and drawing again leaves nothing.
+        t.write_colors_part(Part { x: 3, y: 1, w: 1, h: 1 }, [0xff01_0203u32], 1)?
+        let mixed = seen(d, t)?
+        assert pixel(mixed, 4, 3, 1) == (3, 2, 1, 255)
+        assert pixel(mixed, 4, 0, 1) == (0, 51, 255, 255)
+        assert fill(mut t, Color { g: 1.0 })?
+        assert pixel(seen(d, t)?, 4, 3, 1) == (0, 255, 0, 255)
+
+        // A fifth of the light is half of the way to white in sRGB, and shaders get the light.
+        let light = d.texture(1, 1, .Bgra8Srgb)?
+        defer light.close()
+        assert fill(mut light, Color { r: 0.216, g: 0.216, b: 0.216 })?
+        assert pixel(seen(d, light)?, 1, 0, 0) == (55, 55, 55, 255)
+    }
+}
+
+/// Draws on `t` nothing but a colour. False if there was no frame for that.
+priv fn fill(mut t: Texture, color: Color) -> bool needs { Mac } fails { Error } {
+    let frame: Option<Frame> = t.begin(color)
+    if move frame is .Some(f) { f.finish()?; true } else { false }
+}
+
+test "a frame shows what was drawn on a texture before it was finished" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEXTURE_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "show", .Bgra8)?
+        defer p.close()
+        let t = d.texture(1, 1, .Bgra8)?
+        defer t.close()
+        t.write([1u8, 1, 1, 255])?
+        let to = d.target(1, 1, .Bgra8)?
+        defer to.close()
+        let .Some(f) = to.begin(Color {}) else { assert false; return }
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 3)
+        let drawn = try fill(mut t, Color { r: 1.0 })
+        f.finish()?
+        assert drawn?
+        assert pixel(to.read(), 1, 0, 0) == (0, 0, 255, 255)
+    }
+}
+
+priv const ONE_MORE_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+// What the texture has there, and one more.
+fragment float4 more(float4 at [[position]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(at.xy)) + 1.0 / 255; }
+"
+
+priv fn draw_from(mut to: Texture, from: Texture, p: Pipeline) needs { Mac } fails { Error } {
+    if to.begin(Color {}) is .Some(f) {
+        f.use_pipeline(p)
+        f.set_texture(0, from)
+        f.draw(0, 3)
+        f.finish()?
+    }
+}
+
+test "textures that are drawn from each other go in turn" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(ONE_MORE_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "more", .Bgra8)?
+        defer p.close()
+        // Large enough for the chip to be busy with one while the next is on its way.
+        let a = d.texture(1024, 1024, .Bgra8)?
+        defer a.close()
+        let b = d.texture(1024, 1024, .Bgra8)?
+        defer b.close()
+        a.write(Vec.filled(1024 * 1024 * 4, 0u8))?
+        for _ in 0u64..100 { draw_from(mut b, a, p)?; draw_from(mut a, b, p)? }
+        let all = seen(d, a)?
+        for (x, y) in [(0u64, 0u64), (1023, 0), (512, 511), (1023, 1023)] { assert pixel(all, 1024, x, y) == (200, 200, 200, 200) }
+    }
+}
+
+test "a texture can have depth to be drawn on" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(BUFFER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline_with_depth(s, "corner", "paint", .Bgra8, Depth {})?
+        defer p.close()
+        let t = d.texture_with_depth(1, 1, .Bgra8)?
+        defer t.close()
+        let b = d.buffer(192)?
+        defer b.close()
+        // Near and red, and then blue and further away.
+        b.write_floats(0, block(-1.0f32, 3.0f32, 0.25f32, 1.0f32, 0.0f32, 0.0f32))?
+        b.write_floats(96, block(-1.0f32, 3.0f32, 0.75f32, 0.0f32, 0.0f32, 1.0f32))?
+        for _ in 0u64..2 {
+            let .Some(f) = t.begin(Color {}) else { assert false; return }
+            f.use_pipeline(p)
+            f.set_buffer(1, b, 0)
+            f.draw(0, 3)
+            f.draw(4, 3)
+            f.finish()?
+        }
+        assert pixel(seen(d, t)?, 1, 0, 0) == (0, 0, 255, 255)
+        for format in [TextureFormat.R8, .Rg8] {
+            assert (try { d.texture_with_depth(1, 1, format)?.close(); "" } catch { e => e.what }).contains("can't be drawn on")
+        }
+        assert (try { d.texture_with_depth(0, 1, .Bgra8)?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")
+    }
+}
+
 priv fn told(mut i: Input) -> Vec<Event> { std.mem.take(mut i.events) }
 
 test "keys that are held are known, and only those go up" {
