@@ -340,32 +340,32 @@ priv fn vk_check(result: i32, what: str) fails { Error } {
 
 /// What everything that's made from a device needs. Unlike Metal's, Vulkan's objects don't keep each other.
 ///
-/// `pass` is how each picture begins and ends, and `layout` what a program can hand to shaders. `sets` is what each texture
-/// hands them, and `blank` that of one that is all 0. `room` is memory of
-/// `VK_ROOM` bytes for what Vulkan reads through an address, and only has something in it during a call from here.
+/// `pass` is how each picture begins and ends. `layout` is what a program can hand to shaders, `sets` what each texture
+/// hands them, and `blank` that of one that is all 0. `room` is memory of `VK_ROOM` bytes for what Vulkan reads through an
+/// address, and only has something in it during a call from here.
 @derive(Copy)
 priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, pass: u64 = 0, layout: u64 = 0, sets: u64 = 0, blank: u64 = 0, room: u64 = 0 }
 
 /// The graphics chip, through Vulkan. Release it with `close`, after everything that was made from it. It's for one
 /// thread at a time.
 ///
-/// `shown` is `base.pass` for pictures that a window shows. `samplers` are the ways to read a texture, and `blank` is what
+/// `shown` is `base.pass` for pictures that a window shows, and `light` for textures of `Bgra8Srgb`. `samplers` are the ways to read a texture, and `blank` is what
 /// frames have where they weren't given one: drivers crash on a texture that isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv shown: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv base: VkBase }
-/// How to draw: a vertex and a fragment shader. Release it with `close`, but not while a frame that uses it is unfinished.
-pub linear struct VkPipeline { priv raw: u64, priv base: VkBase }
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv shown: u64, priv light: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv base: VkBase }
+/// How to draw: a vertex and a fragment shader, and Vulkan's number for the format of what they draw on. Release it with `close`, but not while a frame that uses it is unfinished.
+pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32 }
 /// A picture in memory, which can be read back. Release it with `close`.
 ///
 /// The chip draws on `image`, which it keeps as it likes, and `finish` copies that to `buffer`, which is at `at`.
 pub linear struct VkTarget { priv base: VkBase, priv image: u64, priv image_memory: u64, priv view: u64, priv framebuffer: u64, priv buffer: u64, priv buffer_memory: u64, priv at: u64, priv w: u32, priv h: u32 }
 /// What a frame for a window needs to be shown: picture `index` of `chain`. The chip waits for `there` before it draws on it,
-/// and tells the display with `drawn`, and us with `fence`.
+/// and tells the display with `drawn`, and us with `fence`. One for a texture only has a `fence`.
 @derive(Copy)
 priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64 = 0, fence: u64 = 0 }
 /// One picture while it's being drawn. It has to end with `finish`.
 ///
-/// One in memory has an `image` and a `buffer`, and one for a window has a `chain`.
-pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv w: u32, priv h: u32, priv ready: bool }
+/// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`.
+pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv w: u32, priv h: u32, priv ready: bool }
 
 /// Finds the first graphics chip that Vulkan has.
 ///
@@ -376,7 +376,7 @@ pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     if Vulkan.load(VULKAN_DLL) == 0 { fail Error { what: "this Windows has no Vulkan" } }
     let room: u64 = Vulkan.room(VK_ROOM)
     if room == 0 { fail Error { what: "there was no memory" } }
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, shown: 0, samplers: [0; 4], blank: VkPicture {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, shown: 0, light: 0, samplers: [0; 4], blank: VkPicture {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -425,12 +425,16 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     // One part, that draws on one picture.
     let parts: u64 = Vulkan.put_words(room + 128, [0u64, 0, 0, 1, drawn, 0, 0, 0, 0], 72)
     // What copies it (0x1000, reading 0x800) waits until it's drawn (0x400, writing 0x100).
-    // Before that, drawing waits until a window's picture is there, which is when it may draw (0x400) too.
+    // Before that, drawing waits until a window's picture is there, which is when it may draw (0x400) too. For a texture,
+    // that also waits for shaders that still read it, as those come before drawing.
     let orders: u64 = Vulkan.put_ints(room + 256, [0xffffffff, 0, 0x400, 0x400, 0, 0x100, 0, 0, 0xffffffff, 0x400, 0x1000, 0x100, 0x800, 0], 56)
     vk_check(Vulkan.create_pass(device, VkPassInfo { pictures, parts, orders }, 0, mut d.base.pass), "say how pictures are drawn")?
     // The same but for the end, ready to be shown, so that both take the same pipelines.
     let _ = Vulkan.put_ints(pictures + 32, [1000001002u32], 4)
     vk_check(Vulkan.create_pass(device, VkPassInfo { pictures, parts, orders }, 0, mut d.shown), "say how pictures are shown")?
+    // And for pictures that the chip turns from light into sRGB (50), as those in memory.
+    let _ = Vulkan.put_ints(pictures, [0u32, 50, 1, 1, 0, 2, 1, 0, 6], 36)
+    vk_check(Vulkan.create_pass(device, VkPassInfo { pictures, parts, orders }, 0, mut d.light), "say how textures are drawn")?
 
     let blank = d.texture(1, 1, .Bgra8)?
     d.blank = vk_only_picture(move blank)
@@ -438,12 +442,13 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
 }
 
 pub fn VkDevice.close(move d: VkDevice) needs { Vulkan } {
-    let VkDevice { instance, base, shown, samplers, blank, .. } = move d
+    let VkDevice { instance, base, shown, light, samplers, blank, .. } = move d
     if !(std.os.target() is .Windows) { return }
     // It's fine to destroy what wasn't made, but not without a device or an instance.
     if base.device != 0 {
         Vulkan.destroy_pass(base.device, base.pass, 0)
         Vulkan.destroy_pass(base.device, shown, 0)
+        Vulkan.destroy_pass(base.device, light, 0)
         vk_drop_picture(base.device, blank)
         Vulkan.destroy_layout(base.device, base.layout, 0)
         Vulkan.destroy_set_layout(base.device, base.sets, 0)
@@ -560,11 +565,12 @@ priv fn vk_has(spirv: [u32], kind: u32, name: str) -> bool {
     false
 }
 
-/// Puts the shaders called `vertex` and `fragment` together. `spirv` is a module of SPIR-V with both in it, which a
+/// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`. That is `Bgra8` for
+/// windows and pictures in memory, and a texture's own for textures. `spirv` is a module of SPIR-V with both in it, which a
 /// shader compiler makes. It has to be valid: Vulkan doesn't check it, and a driver can crash on one that isn't.
 ///
 /// As with Metal, -1, -1 is the bottom left of the picture.
-pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str) -> VkPipeline needs { Vulkan } fails { Error } {
+pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str, format: Format) -> VkPipeline needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
     if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
     if !vk_has(spirv, 0, vertex) { fail Error { what: "there is no vertex shader called $vertex" } }
@@ -599,10 +605,10 @@ pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str) 
     let which: u64 = Vulkan.put_ints(room + 576, [0u32, 1], 8)
     let changes: u64 = Vulkan.put_words(room + 640, [27u64, 0, 2 << 32, which], 32)
     let raw: u64 = 0
-    let result: i32 = Vulkan.create_pipeline(device, 0, 1, VkPipelineInfo { stages, corners, shapes, view, fill, samples, blend, changes, layout: d.base.layout, pass: d.base.pass }, 0, mut raw)
+    let result: i32 = Vulkan.create_pipeline(device, 0, 1, VkPipelineInfo { stages, corners, shapes, view, fill, samples, blend, changes, layout: d.base.layout, pass: if format is .Bgra8 { d.base.pass } else { d.light } }, 0, mut raw)
     Vulkan.destroy_module(device, module, 0)
     vk_check(result, "compile the shaders")?
-    VkPipeline { raw, base: d.base }
+    VkPipeline { raw, base: d.base, format: if format is .Bgra8 { VK_BGRA8 } else { 50 } }
 }
 
 /// Puts `name` at `to`, with a 0 after it.
@@ -614,7 +620,7 @@ priv fn vk_name(to: u64, name: str) -> u64 needs { Vulkan } {
 }
 
 pub fn VkPipeline.close(move p: VkPipeline) needs { Vulkan } {
-    let VkPipeline { raw, base } = move p
+    let VkPipeline { raw, base, .. } = move p
     if !(std.os.target() is .Windows) { return }
     // The chip can still be drawing a window's last picture with it.
     let _ = Vulkan.wait(base.queue)
@@ -630,7 +636,7 @@ pub fn VkTarget.begin(mut t: VkTarget, clear: Color) -> VkFrame needs { Vulkan }
     let begun: i32 = vk_start(base, commands, base.pass, t.framebuffer, t.w, t.h, clear)
     if begun < 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]) }
     vk_check(begun, "begin a picture")?
-    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, w: t.w, h: t.h, ready: false }
+    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, format: VK_BGRA8, w: t.w, h: t.h, ready: false }
 }
 
 /// Starts `commands` with a cleared picture. Below 0 if that didn't work.
@@ -651,8 +657,8 @@ priv fn vk_start(base: VkBase, commands: u64, pass: u64, framebuffer: u64, w: u3
 /// How many pixels the picture has. That is what to draw for: a window's `size` can have changed since `begin`.
 pub fn VkFrame.size(f: VkFrame) -> (u32, u32) { (f.w, f.h) }
 
-/// What follows is drawn this way.
-pub fn VkFrame.use_pipeline(mut f: VkFrame, p: VkPipeline) needs { Vulkan } {
+/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on.
+pub fn VkFrame.use_pipeline(mut f: VkFrame, p: VkPipeline) needs { Vulkan } requires p.format == f.format {
     if !(std.os.target() is .Windows) { return }
     Vulkan.use_pipeline(f.commands, 0, p.raw)
     f.ready = true
@@ -671,12 +677,13 @@ pub fn VkFrame.draw(mut f: VkFrame, first: u32, count: u32) needs { Vulkan } req
 }
 
 /// Ends the picture. One in memory can be read after this. One of a window goes to the display when it's drawn, and this
-/// doesn't wait for that.
+/// doesn't wait for that. It doesn't wait for a texture either, but frames that are finished later show it.
 pub fn VkFrame.finish(move f: VkFrame) needs { Vulkan } fails { Error } {
     let VkFrame { base, shown, commands, image, buffer, w, h, .. } = move f
     if !(std.os.target() is .Windows) { return }
     Vulkan.end_pass(commands)
     if shown.chain != 0 { vk_show(base, shown, commands)?; return }
+    if shown.fence != 0 { vk_drew(base, commands, image, shown.fence)?; return }
     Vulkan.copy(commands, image, 6, buffer, 1, VkCopy { w, h })
     // The processor (0x4000, reading 0x2000) sees what was copied (0x1000, writing 0x1000).
     Vulkan.barrier(commands, 0x1000, 0x4000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x2000 }, 0, 0, 0, 0)

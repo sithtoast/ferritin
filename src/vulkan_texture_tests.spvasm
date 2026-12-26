@@ -1,16 +1,19 @@
 ; The shaders in vulkan_texture_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
 ; `cover` covers the whole picture, and hands on where in a texture that is, from the top left, and the first pixel of
 ; texture 3. `show` paints texture 0, and `four` the red of 0, 1 and 2 and what `cover` read. `ways` paints the red of
-; texture 0 at the place that the program hands over, read in each of the four ways.
+; texture 0 at the place that the program hands over, read in each of the four ways. `more` paints texture 0 with one more of
+; 255 in each colour.
 OpCapability Shader
 OpMemoryModel Logical GLSL450
 OpEntryPoint Vertex %cover "cover" %index %out %from %first
 OpEntryPoint Fragment %show "show" %from_in %color
 OpEntryPoint Fragment %four "four" %from_in %first_in %color
 OpEntryPoint Fragment %ways "ways" %color
+OpEntryPoint Fragment %more "more" %from_in %color
 OpExecutionMode %show OriginUpperLeft
 OpExecutionMode %four OriginUpperLeft
 OpExecutionMode %ways OriginUpperLeft
+OpExecutionMode %more OriginUpperLeft
 OpDecorate %index BuiltIn VertexIndex
 OpDecorate %out BuiltIn Position
 OpDecorate %from Location 0
@@ -67,6 +70,8 @@ OpDecorate %w4 Binding 4
 %nhalf = OpConstant %float -0.5
 %f1 = OpConstant %float 1
 %i0 = OpConstant %int 0
+%step = OpConstant %float 0.00392156863
+%one_more = OpConstantComposite %v4 %step %step %step %step
 %zero2 = OpConstantComposite %v2 %f0 %f0
 %half2 = OpConstantComposite %v2 %half %half
 %flip = OpConstantComposite %v2 %half %nhalf
@@ -170,5 +175,16 @@ OpFunctionEnd
 %m4_r = OpCompositeExtract %float %m4_c 0
 %w_all = OpCompositeConstruct %v4 %m1_r %m2_r %m3_r %m4_r
 OpStore %color %w_all
+OpReturn
+OpFunctionEnd
+%more = OpFunction %void None %fn
+%l5 = OpLabel
+%o_at = OpLoad %v2 %from_in
+%o_t = OpLoad %image %t0
+%o_w = OpLoad %sampler %w1
+%o_b = OpSampledImage %both %o_t %o_w
+%o_c = OpImageSampleImplicitLod %v4 %o_b %o_at
+%o_all = OpFAdd %v4 %o_c %one_more
+OpStore %color %o_all
 OpReturn
 OpFunctionEnd

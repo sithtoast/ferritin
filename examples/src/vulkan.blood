@@ -49,7 +49,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
 priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
     let device = ichor.open_vulkan()?
     defer device.close()
-    let pipeline = device.pipeline(SHADERS, "corner", "paint")?
+    let pipeline = device.pipeline(SHADERS, "corner", "paint", .Bgra8)?
     defer pipeline.close()
     let window = device.window("Triangle", 640, 480)?
     defer window.close()

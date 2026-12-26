@@ -200,7 +200,7 @@ pub fn VkWindow.begin(mut win: VkWindow, clear: Color) -> Option<VkFrame> needs 
     let shot: VkShot = win.shots[index.to_u64()]
     vk_check(vk_start(base, win.commands, win.pass, shot.framebuffer, win.w, win.h, clear), "begin a picture")?
     let shown: VkShown = VkShown { chain: win.chain, index, there: win.there, drawn: shot.drawn, fence: win.fence }
-    .Some(VkFrame { base, shown, commands: win.commands, image: 0, buffer: 0, w: win.w, h: win.h, ready: false })
+    .Some(VkFrame { base, shown, commands: win.commands, image: 0, buffer: 0, format: VK_BGRA8, w: win.w, h: win.h, ready: false })
 }
 
 /// Has the chip draw the picture, and then the display show it.

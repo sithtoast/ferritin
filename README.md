@@ -186,7 +186,7 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V and up to four textures. [One example](examples/src/vulkan.blood) is a triangle that turns, and [the other](examples/src/vulkan_picture.blood) a picture that moves on a square. The window hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V and up to four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood) and [a glow](examples/src/vulkan_glow.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ichor goes the same way with what it calls things, and may one day stand behind that.
 

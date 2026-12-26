@@ -50,7 +50,7 @@ test "Vulkan draws what the shaders say, in the colour they were handed" {
         let d = open_vulkan()?
         defer d.close()
         assert !d.name().is_empty()
-        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint")?
+        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint", .Bgra8)?
         defer p.close()
         let t = d.target(16, 8)?
         defer t.close()
@@ -79,7 +79,7 @@ test "Vulkan draws on two pictures at once" {
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
-        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint")?
+        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint", .Bgra8)?
         defer p.close()
         let a = d.target(4, 4)?
         defer a.close()
@@ -112,10 +112,10 @@ test "Vulkan says what's wrong with shaders and sizes" {
         let d = open_vulkan()?
         defer d.close()
         for (v, f, says) in [("no_such", "paint", "there is no vertex shader called no_such"), ("corne", "paint", "there is no vertex shader called corne"), ("corner", "corner", "there is no fragment shader called corner")] {
-            let why: str = try { d.pipeline(VK_TEST_SHADERS, v, f)?.close(); "" } catch { Error { what } => what }
+            let why: str = try { d.pipeline(VK_TEST_SHADERS, v, f, .Bgra8)?.close(); "" } catch { Error { what } => what }
             assert why == says
         }
-        let why: str = try { d.pipeline([1u32, 2, 3, 4, 5, 6], "corner", "paint")?.close(); "" } catch { Error { what } => what }
+        let why: str = try { d.pipeline([1u32, 2, 3, 4, 5, 6], "corner", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }
         assert why == "that isn't SPIR-V"
         for (w, h) in [(0u32, 5u32), (5, 0), (4097, 1)] {
             let why: str = try { d.target(w, h)?.close(); "" } catch { Error { what } => what }
