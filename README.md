@@ -19,11 +19,13 @@ blood build ichor.examples.glow.main -o glow
 ./glow
 blood build ichor.examples.swarm.main -o swarm
 ./swarm
+blood build ichor.examples.smoke.main -o smoke
+./smoke
 blood build ichor.examples.writing.main -o writing
 ./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The last one shows in the terminal what you write in its window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -192,6 +194,19 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 - How far away something is, is the `z` that the vertex shader gives, after it's divided by `w`: from 0 for near to 1 for far.
 - `Depth { hide: false }` draws over everything, and `Depth { keep: false }` hides nothing that's drawn later.
 - Frames with depth only take pipelines with depth, and others only those without. `target_with_depth` is the same for pictures in memory, and `texture_with_depth` for textures that are drawn on.
+
+### See-through
+
+What's drawn takes the place of what was there, unless the pipeline mixes the two:
+
+```blood
+let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How { mix: .Over })?
+```
+
+- The fourth number that the fragment shader gives, alpha, says how much of the new colour is seen: from 0 for nothing to 1 for all of it.
+- `.Over` is for glass, smoke and soft edges, and what's drawn later is on top. `.Add` is for light, in any order.
+- A texture that was cleared with `Color { a: 0.0 }` and drawn on with `.Over` has colours that are multiplied by their alpha already. Draw it on something else with `.OverMultiplied`.
+- With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ichor.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
 
 ## What it can't do yet
 

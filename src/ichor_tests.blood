@@ -481,6 +481,121 @@ test "draws many copies, each with its own number" {
     }
 }
 
+priv const MIX_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Look { packed_float4 color; float far; };
+// All of the picture, so far away.
+vertex float4 all(uint i [[vertex_id]], constant Look &look [[buffer(0)]]) {
+    return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, look.far, 1);
+}
+fragment float4 paint(constant Look &look [[buffer(0)]]) { return float4(look.color); }
+fragment float4 show(float4 at [[position]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(at.xy)); }
+"
+
+/// Whether each part is the one wanted, or next to it: chips round halves as they like.
+priv fn close_to(a: (u8, u8, u8, u8), b: (u8, u8, u8, u8)) -> bool {
+    let (a0, a1, a2, a3) = a
+    let (b0, b1, b2, b3) = b
+    for (x, y) in [(a0, b0), (a1, b1), (a2, b2), (a3, b3)] { if x.to_u64() > y.to_u64() + 1 || y.to_u64() > x.to_u64() + 1 { return false } }
+    true
+}
+
+test "mixes a colour with the one that's there" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(MIX_SHADERS)?
+        defer s.close()
+        let t = d.target(1, 1, .Bgra8)?
+        defer t.close()
+        // A quarter of red on blue, and on nothing at all. What comes out is blue, green, red and alpha.
+        let cases: [(Mix, (u8, u8, u8, u8), (u8, u8, u8, u8)); 4] = [
+            (.Replace, (0, 0, 255, 64), (0, 0, 255, 64)),
+            (.Over, (191, 0, 64, 255), (0, 0, 64, 64)),
+            (.OverMultiplied, (191, 0, 255, 255), (0, 0, 255, 64)),
+            (.Add, (255, 0, 64, 255), (0, 0, 64, 0)),
+        ]
+        for (mix, on_blue, on_nothing) in cases {
+            let p = d.pipeline_with(s, "all", "paint", .Bgra8, How { mix })?
+            defer p.close()
+            for (clear, want) in [(Color { b: 1.0 }, on_blue), (Color { a: 0.0 }, on_nothing)] {
+                let .Some(f) = t.begin(clear) else { assert false; return }
+                f.use_pipeline(p)
+                f.set_floats(0, [1.0f32, 0.0, 0.0, 0.25, 0.0])
+                f.draw(0, 3)
+                f.finish()?
+                assert close_to(pixel(t.read(), 1, 0, 0), want)
+            }
+        }
+    }
+}
+
+test "goes over the same from a texture as at once" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(MIX_SHADERS)?
+        defer s.close()
+        let over = d.pipeline_with(s, "all", "paint", .Bgra8, How { mix: .Over })?
+        defer over.close()
+        let show = d.pipeline_with(s, "all", "show", .Bgra8, How { mix: .OverMultiplied })?
+        defer show.close()
+        let between = d.texture(1, 1, .Bgra8)?
+        defer between.close()
+        let t = d.target(1, 1, .Bgra8)?
+        defer t.close()
+        let red: [f32; 5] = [1.0f32, 0.0, 0.0, 0.5, 0.0]
+        let green: [f32; 5] = [0.0f32, 1.0, 0.0, 0.5, 0.0]
+        let .Some(f) = between.begin(Color { a: 0.0 }) else { assert false; return }
+        f.use_pipeline(over)
+        for color in [red, green] { f.set_floats(0, color); f.draw(0, 3) }
+        f.finish()?
+        // First with both from the texture, and then each by itself.
+        for from_texture in [true, false] {
+            let .Some(g) = t.begin(Color { b: 1.0 }) else { assert false; return }
+            if from_texture {
+                g.use_pipeline(show)
+                g.set_floats(0, red)
+                g.set_texture(0, between)
+                g.draw(0, 3)
+            } else {
+                g.use_pipeline(over)
+                for color in [red, green] { g.set_floats(0, color); g.draw(0, 3) }
+            }
+            g.finish()?
+            assert close_to(pixel(t.read(), 1, 0, 0), (64, 128, 64, 255))
+        }
+    }
+}
+
+test "mixes with depth, and hides only what's behind something solid" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(MIX_SHADERS)?
+        defer s.close()
+        let solid = d.pipeline_with_depth(s, "all", "paint", .Bgra8, Depth {})?
+        defer solid.close()
+        let glass = d.pipeline_with(s, "all", "paint", .Bgra8, How { mix: .Add, depth: .Some(Depth { keep: false }) })?
+        defer glass.close()
+        let t = d.target_with_depth(1, 1, .Bgra8)?
+        defer t.close()
+        let .Some(f) = t.begin(Color {}) else { assert false; return }
+        f.use_pipeline(solid)
+        f.set_floats(0, [0.0f32, 0.0, 1.0, 1.0, 0.5])
+        f.draw(0, 3)
+        f.use_pipeline(glass)
+        // The green is behind the blue. The reds are before it, and the nearer one doesn't hide the other.
+        for look in [[0.0f32, 1.0, 0.0, 1.0, 0.75], [1.0f32, 0.0, 0.0, 0.25, 0.1], [1.0f32, 0.0, 0.0, 0.25, 0.3]] {
+            f.set_floats(0, look)
+            f.draw(0, 3)
+        }
+        f.finish()?
+        assert close_to(pixel(t.read(), 1, 0, 0), (255, 0, 128, 255))
+    }
+}
+
 /// The colour that's left when something near and red is drawn first, and then something blue, further away, as `second` says.
 priv fn red_then_blue(d: Device, first: Depth, second: Depth) -> (u8, u8, u8, u8) needs { Mac } fails { Error } {
     let s = d.compile(BUFFER_SHADERS)?

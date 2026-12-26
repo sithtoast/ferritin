@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
+- `pipeline_with` makes pipelines that mix a colour with what's there, for glass, smoke, soft edges and light, with depth or without. There's an example with smoke and sparks.
 
 ## 0.1.0 - 2026-12-26
 
