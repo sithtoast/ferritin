@@ -179,6 +179,8 @@ blood lint
 
 The tests draw with the real graphics chip and look at the pixels, but don't open a window. `ICHOR_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
 
+`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ichor as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+
 ## Versions
 
 [CHANGELOG.md](CHANGELOG.md) says what changed. The version is in `package.blood`, and each release will have a tag, such as `v0.1.0`. There are no build numbers: a program that uses this has the exact commit in its `package.lock`. Until 1.0, a new middle number can mean that something has to be called differently.

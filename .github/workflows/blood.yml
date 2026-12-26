@@ -1,0 +1,76 @@
+# Finds out each day whether Ichor works with the newest Blood, and opens an issue if it doesn't. It checks with the
+# version that the README names too: if that fails as well, it isn't the new Blood's doing.
+name: Newest Blood
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.find.outputs.list }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The one that README.md names.
+          KNOWN: "0.0.22"
+        run: |
+          newest=$(gh api repos/anomalyco/blood/releases/latest --jq .tag_name)
+          echo "The newest is $newest."
+          list=$(jq -cn --arg known "$KNOWN" --arg newest "${newest#v}" '[$known, $newest] | unique')
+          echo "list=$list" >>"$GITHUB_OUTPUT"
+
+  check:
+    needs: versions
+    # The oldest macOS that Ichor is for, on Apple silicon.
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        blood: ${{ fromJSON(needs.versions.outputs.list) }}
+    name: Blood ${{ matrix.blood }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: anomalyco/blood/.github/actions/setup-blood@41b020de0f8213cccfbd1d538d937ca0eb4b9c1a # v0.0.24
+        with:
+          version: ${{ matrix.blood }}
+      - name: Check
+        shell: bash
+        run: tools/check 2>&1 | tee "$RUNNER_TEMP/check.txt"
+      - name: Open an issue, unless there is one
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BLOOD: ${{ matrix.blood }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Ichor's check fails with Blood $BLOOD"
+          open=$(gh issue list --state open --limit 200 --json title | jq --arg t "$title" 'map(select(.title == $t)) | length')
+          if [ "$open" != 0 ]; then echo "There's an issue already."; exit 0; fi
+          {
+            echo "At commit $GITHUB_SHA. [The run]($RUN) has all of it, and shows how each version of Blood did that was checked."
+            echo
+            if [ -s "$RUNNER_TEMP/check.txt" ]; then
+              echo '````'
+              head -c 50000 "$RUNNER_TEMP/check.txt"
+              echo
+              echo '````'
+            else
+              echo "It didn't get as far as the check."
+            fi
+          } >"$RUNNER_TEMP/issue.md"
+          gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md"
