@@ -1,0 +1,149 @@
+/// A plain window to draw in. A program that has its own puts `Surface.layer` in that, and needs nothing from here.
+namespace ichor
+
+/// A window. Release it with `close`, which also takes it off the screen.
+pub linear struct Window { priv raw: u64, priv view: u64, priv delegate: u64 }
+
+/// Titled, with the three buttons, and resizable.
+priv const STYLE: u64 = 15
+priv const COMMAND: u64 = 0x10_0000
+
+/// Opens a window that shows `s`, `w` by `h` points inside, in the middle of the screen. It has to be called on the
+/// program's first thread, as macOS wants, and so do the functions below.
+pub fn open_window(s: Surface, title: str, w: u32, h: u32) -> Window needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only opens windows on macOS so far" } }
+    if Mac.on_main() == 0 { fail Error { what: "a window has to be opened on the program's first thread" } }
+    let pool: u64 = open_pool()
+    let app: u64 = ask(class(c"NSApplication"), c"sharedApplication")
+    let first: bool = class(c"IchorDelegate") == 0
+    let delegate: u64 = ask(delegate_class(), c"new")
+    if first {
+        // A place in the Dock and a menu, even if the program isn't an app in a bundle.
+        let _ = tell(app, c"setActivationPolicy:", 0)
+        add_menu(app, title)
+        let _ = ask(app, c"finishLaunching")
+    }
+    let _ = tell(app, c"setDelegate:", delegate)
+
+    let inside: Rect = Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+    let raw: u64 = Mac.new_window(ask(class(c"NSWindow"), c"alloc"), Mac.selector(c"initWithContentRect:styleMask:backing:defer:"), inside, STYLE, 2, 0)
+    if raw == 0 { let _ = tell(app, c"setDelegate:", 0); release(delegate); close_pool(pool); fail Error { what: "macOS didn't open a window" } }
+    let _ = tell(raw, c"setReleasedWhenClosed:", 0)
+    let _ = tell(raw, c"setRestorable:", 0)
+    // 1 << 7: it can have a screen of its own.
+    let _ = tell(raw, c"setCollectionBehavior:", 1 << 7)
+    let text: u64 = mac_text(title)
+    let _ = tell(raw, c"setTitle:", text)
+    release(text)
+    let _ = tell(raw, c"setDelegate:", delegate)
+
+    // The view takes the layer first, so that it's ours and not one that AppKit draws on.
+    let view: u64 = make(c"NSView")
+    let _ = tell(view, c"setLayer:", s.layer)
+    let _ = tell(view, c"setWantsLayer:", 1)
+    let _ = tell(raw, c"setContentView:", view)
+    let _ = ask(raw, c"center")
+    let _ = tell(raw, c"makeKeyAndOrderFront:", 0)
+    let _ = tell(app, c"activateIgnoringOtherApps:", 1)
+    close_pool(pool)
+    Window { raw, view, delegate }
+}
+
+pub fn Window.close(move w: Window) needs { Mac } {
+    let Window { raw, view, delegate } = move w
+    let pool: u64 = open_pool()
+    let app: u64 = ask(class(c"NSApplication"), c"sharedApplication")
+    let _ = tell(raw, c"setDelegate:", 0)
+    if ask(app, c"delegate") == delegate { let _ = tell(app, c"setDelegate:", 0) }
+    let _ = ask(raw, c"close")
+    release(raw)
+    release(view)
+    release(delegate)
+    close_pool(pool)
+}
+
+/// Looks after what has happened to the window. False once someone has asked to close it, or to quit.
+///
+/// While nothing of the window shows, this waits up to a tenth of a second, so that a loop doesn't run for nobody.
+pub fn Window.poll(mut w: Window) -> bool needs { Mac } {
+    if !(std.os.target() is .MacOs) { return false }
+    let pool: u64 = open_pool()
+    let app: u64 = ask(class(c"NSApplication"), c"sharedApplication")
+    let mode: u64 = mac_text("kCFRunLoopDefaultMode")
+    let until: u64 = if w.is_seen() { 0 } else { Mac.send_f64(class(c"NSDate"), Mac.selector(c"dateWithTimeIntervalSinceNow:"), 0.1) }
+    while true {
+        let event: u64 = tell_4(app, c"nextEventMatchingMask:untilDate:inMode:dequeue:", std.u64.MAX, until, mode, 1)
+        if event == 0 { break }
+        until = 0
+        // Nothing here takes keys, and AppKit beeps at those that nobody takes. Those with Command are for the menu.
+        let kind: u64 = ask(event, c"type")
+        if (kind == 10 || kind == 11) && (ask(event, c"modifierFlags") & COMMAND) == 0 { continue }
+        let _ = tell(app, c"sendEvent:", event)
+    }
+    release(mode)
+    let closing: u64 = 0
+    let _ = Mac.get_field(w.delegate, c"closing", mut closing)
+    close_pool(pool)
+    closing == 0
+}
+
+/// Whether any of the window can be seen.
+pub fn Window.is_seen(w: Window) -> bool needs { Mac } { (ask(w.raw, c"occlusionState") & 2) != 0 }
+
+/// How big the window is inside, in pixels. A point can be two of them each way.
+pub fn Window.size(w: Window) -> (u32, u32) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return (0, 0) }
+    let all: Rect = Mac.ask_rect(w.view, Mac.selector(c"bounds"))
+    let scale: f64 = Mac.ask_f64(w.raw, Mac.selector(c"backingScaleFactor"))
+    ((all.w * scale + 0.5).to_u32(), (all.h * scale + 0.5).to_u32())
+}
+
+/// The window's number, which the system's own tools know it by.
+pub fn Window.number(w: Window) -> u64 needs { Mac } { ask(w.raw, c"windowNumber") }
+
+/// Hears that someone wants to close a window or quit.
+priv fn delegate_class() -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let known: u64 = Mac.class(c"IchorDelegate")
+    if known != 0 { return known }
+    let new: u64 = Mac.new_class(Mac.class(c"NSObject"), c"IchorDelegate", 0)
+    let _ = Mac.add_field(new, c"closing", 8, 3, c"Q")
+    let does: u64 = Mac.window_closing_address().raw()
+    let _ = Mac.add_method(new, Mac.selector(c"windowShouldClose:"), does, c"B@:@")
+    let _ = Mac.add_method(new, Mac.selector(c"applicationShouldTerminate:"), does, c"Q@:@")
+    let _ = Mac.add_method(new, Mac.selector(c"ichorQuit:"), does, c"v@:@")
+    Mac.finish_class(new)
+    new
+}
+
+/// macOS calls this. It notes the wish and says no, as the program closes the window itself, and ends in its own way.
+@target(os: "macos")
+@c_fn("ichor_window_closing")
+pub fn window_closing(me: u64, what: u64, about: u64) -> u64 needs { Mac } {
+    let _ = Mac.set_field(me, c"closing", 1)
+    0
+}
+
+priv fn add_menu(app: u64, title: str) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let bar: u64 = make(c"NSMenu")
+    let item: u64 = make(c"NSMenuItem")
+    let menu: u64 = make(c"NSMenu")
+    add_line(menu, "Hide $title", c"hide:", "h")
+    // Without a target it goes to whatever takes it, which is the program's delegate.
+    add_line(menu, "Quit $title", c"ichorQuit:", "q")
+    let _ = tell(item, c"setSubmenu:", menu)
+    let _ = tell(bar, c"addItem:", item)
+    let _ = tell(app, c"setMainMenu:", bar)
+    release(menu)
+    release(item)
+    release(bar)
+}
+
+priv fn add_line(menu: u64, name: str, does: std.ffi.CStr, key: str) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let (a, b) = (mac_text(name), mac_text(key))
+    let _ = tell_4(menu, c"addItemWithTitle:action:keyEquivalent:", a, Mac.selector(does), b, 0)
+    release(a)
+    release(b)
+}

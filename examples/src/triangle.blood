@@ -1,0 +1,64 @@
+/// A triangle that turns, in a window. `ICHOR_SECONDS=3` closes it after that long.
+namespace ichor.examples.triangle
+
+priv const SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 at [[position]]; float3 color; };
+
+// `look` is how far the triangle has turned, and how wide the picture is for its height.
+vertex Corner corner(uint i [[vertex_id]], constant float2 &look [[buffer(0)]]) {
+    const float3 colors[3] = { float3(0.95, 0.15, 0.15), float3(1.0, 0.65, 0.2), float3(0.55, 0.05, 0.25) };
+    float turn = look.x + float(i) * 2.0944;
+    float2 at = 0.75 * float2(sin(turn), cos(turn));
+    if (look.y > 1) at.x /= look.y; else at.y *= look.y;
+    return { float4(at, 0, 1), colors[i] };
+}
+
+fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
+"
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { ichor.Mac } {
+        try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("triangle: ${e.what}"); 1 } }
+    }
+}
+
+priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
+    let device = ichor.open()?
+    defer device.close()
+    let shaders = device.compile(SHADERS)?
+    defer shaders.close()
+    let pipeline = device.pipeline(shaders, "corner", "paint", .Bgra8)?
+    defer pipeline.close()
+    let surface = device.surface(.Bgra8)?
+    defer surface.close()
+    let window = ichor.open_window(surface, "Triangle", 640, 480)?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let passed: f64 = 0.0
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while window.poll() && (limit <= 0.0 || passed < limit) {
+        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+        let (w, h) = window.size()
+        surface.resize(w, h)
+        if surface.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
+            frame.use_pipeline(pipeline)
+            frame.set_floats(0, [passed.to_f32(), w.to_f32() / h.to_f32()])
+            frame.draw(0, 3)
+            frame.finish()?
+            frames += 1
+        }
+    }
+    let (w, h) = window.size()
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}

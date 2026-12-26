@@ -1,0 +1,97 @@
+/// The graphics chip, and what it needs before it can draw.
+namespace ichor
+
+/// Why something couldn't be made or done, in words.
+@derive(Show)
+pub struct Error { pub what: str }
+
+/// What a pixel is made of. Both have 8 bits each for blue, green, red and alpha.
+@derive(Copy, Eq, Show)
+pub enum Format { Bgra8, Bgra8Srgb }
+
+priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81 } }
+
+/// The graphics chip. Release it with `close`.
+pub linear struct Device { priv raw: u64, priv queue: u64 }
+/// Compiled shaders. Release them with `close`; the pipelines made from them go on working.
+pub linear struct Shaders { priv raw: u64 }
+/// How to draw: a vertex and a fragment shader, for one format. Release it with `close`.
+pub linear struct Pipeline { priv raw: u64 }
+
+/// Finds the graphics chip.
+pub fn open() -> Device needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    let raw: u64 = Mac.default_device()
+    if raw == 0 { fail Error { what: "this Mac has no graphics chip that Metal can use" } }
+    let queue: u64 = ask(raw, c"newCommandQueue")
+    if queue == 0 { release(raw); fail Error { what: "Metal didn't make a command queue" } }
+    Device { raw, queue }
+}
+
+pub fn Device.close(move d: Device) needs { Mac } {
+    let Device { raw, queue } = move d
+    release(queue)
+    release(raw)
+}
+
+/// What the chip is called, such as `Apple M5`.
+pub fn Device.name(d: Device) -> str needs { Mac } {
+    let pool: u64 = open_pool()
+    let name: str = our_text(ask(d.raw, c"name"))
+    close_pool(pool)
+    name
+}
+
+/// Compiles shaders written in Metal's own language. The error has the compiler's messages.
+pub fn Device.compile(d: Device, source: str) -> Shaders needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    let pool: u64 = open_pool()
+    let text: u64 = mac_text(source)
+    let error: u64 = 0
+    let raw: u64 = Mac.send_error_2(d.raw, Mac.selector(c"newLibraryWithSource:options:error:"), text, 0, mut error)
+    release(text)
+    let why: str = if raw == 0 { reason(error) } else { "" }
+    close_pool(pool)
+    // Warnings come as an error too, next to shaders that work.
+    if raw == 0 { fail Error { what: "the shaders didn't compile: $why" } }
+    Shaders { raw }
+}
+
+pub fn Shaders.close(move s: Shaders) needs { Mac } { let Shaders { raw } = move s; release(raw) }
+
+/// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`.
+pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: Format) -> Pipeline needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    let v: u64 = function(s, vertex)
+    if v == 0 { fail Error { what: "there is no shader called $vertex" } }
+    let f: u64 = function(s, fragment)
+    if f == 0 { release(v); fail Error { what: "there is no shader called $fragment" } }
+    let pool: u64 = open_pool()
+    let about: u64 = make(c"MTLRenderPipelineDescriptor")
+    let _ = tell(about, c"setVertexFunction:", v)
+    let _ = tell(about, c"setFragmentFunction:", f)
+    let _ = tell(tell(ask(about, c"colorAttachments"), c"objectAtIndexedSubscript:", 0), c"setPixelFormat:", format_number(format))
+    let error: u64 = 0
+    let raw: u64 = Mac.send_error(d.raw, Mac.selector(c"newRenderPipelineStateWithDescriptor:error:"), about, mut error)
+    let why: str = if raw == 0 { reason(error) } else { "" }
+    release(about)
+    release(v)
+    release(f)
+    close_pool(pool)
+    if raw == 0 { fail Error { what: "Metal refused the pipeline: $why" } }
+    Pipeline { raw }
+}
+
+pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw } = move p; release(raw) }
+
+priv fn function(s: Shaders, name: str) -> u64 needs { Mac } {
+    let text: u64 = mac_text(name)
+    let f: u64 = tell(s.raw, c"newFunctionWithName:", text)
+    release(text)
+    f
+}
+
+priv fn reason(error: u64) -> str needs { Mac } {
+    let why: str = our_text(ask(error, c"localizedDescription"))
+    if why.is_empty() { "Metal gave no reason" } else { why }
+}

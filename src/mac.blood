@@ -1,0 +1,139 @@
+/// The calls to macOS. Everything else in the package goes through the functions below, which do nothing on other systems.
+namespace ichor
+
+@repr(C) @derive(Copy)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@repr(C) @derive(Copy)
+priv struct Size { w: f64, h: f64 }
+@repr(C) @derive(Copy)
+priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
+/// Metal's `MTLSize` and `MTLOrigin`.
+@repr(C) @derive(Copy)
+priv struct Three { a: u64, b: u64, c: u64 }
+/// A colour to clear to. Each part is from 0 to 1.
+@repr(C) @derive(Copy)
+pub struct Color { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: f64 = 1.0 }
+
+/// Marks an address that is only taken to hand it to macOS.
+@repr(C, nopad) @derive(Copy)
+priv struct Callback { tag: u8 }
+
+/// macOS itself. A program that uses `ichor` puts this in its `provide`.
+///
+/// Objects take messages, all through one function, which has a line here for each shape of call.
+pub extern service Mac {
+    @target(os: "macos")
+    priv fn default_device() -> u64 = "MTLCreateSystemDefaultDevice"
+    @target(os: "macos")
+    priv fn class(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    @target(os: "macos")
+    priv fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    @target(os: "macos")
+    priv fn retain(o: u64) -> u64 = "objc_retain"
+    @target(os: "macos")
+    priv fn release(o: u64) = "objc_release"
+    @target(os: "macos")
+    priv fn open_pool() -> u64 = "objc_autoreleasePoolPush"
+    @target(os: "macos")
+    priv fn close_pool(pool: u64) = "objc_autoreleasePoolPop"
+    @target(os: "macos")
+    priv fn on_main() -> i32 = "pthread_main_np"
+
+    @target(os: "macos")
+    priv fn send(to: u64, s: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_error(to: u64, s: u64, a: u64, mut error: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_error_2(to: u64, s: u64, a: u64, b: u64, mut error: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_bytes(to: u64, s: u64, bytes: [u8], a: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_floats(to: u64, s: u64, @ptr floats: [f32], size: u64, a: u64) -> u64 = "objc_msgSend"
+    /// Copies `size` bytes into memory that Metal gave us.
+    @target(os: "macos")
+    priv fn put_bytes(to: u64, @ptr bytes: [u8], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put_colors(to: u64, @ptr colors: [u32], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn copy_to_texture(to: u64, s: u64, from: u64, start: u64, row: u64, picture: u64, move size: Three, texture: u64, slice: u64, level: u64, move at: Three) = "objc_msgSend"
+    @target(os: "macos")
+    priv fn get_text(to: u64, s: u64, mut out: [u8], encoding: u64) -> u8 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn get_pixels(to: u64, s: u64, @ptr mut out: [u8], row: u64, move from: Region, level: u64) = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_f64(to: u64, s: u64, a: f64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn ask_f64(to: u64, s: u64) -> f64 = "objc_msgSend"
+    @target(os: "macos")
+    priv fn ask_rect(to: u64, s: u64) -> Rect = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_size(to: u64, s: u64, move a: Size) = "objc_msgSend"
+    @target(os: "macos")
+    priv fn send_color(to: u64, s: u64, move a: Color) = "objc_msgSend"
+    @target(os: "macos")
+    priv fn new_window(to: u64, s: u64, move inside: Rect, style: u64, backing: u64, later: u8) -> u64 = "objc_msgSend"
+
+    @target(os: "macos")
+    priv fn new_class(parent: u64, name: std.ffi.CStr, more: u64) -> u64 = "objc_allocateClassPair"
+    @target(os: "macos")
+    priv fn finish_class(class: u64) = "objc_registerClassPair"
+    @target(os: "macos")
+    priv fn add_method(class: u64, s: u64, does: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @target(os: "macos")
+    priv fn add_field(class: u64, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> u8 = "class_addIvar"
+    @target(os: "macos")
+    priv fn get_field(o: u64, name: std.ffi.CStr, mut v: u64) -> u64 = "object_getInstanceVariable"
+    @target(os: "macos")
+    priv fn set_field(o: u64, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
+    /// `window_closing`, in `window.blood`.
+    @target(os: "macos") @c_symbol("ichor_window_closing")
+    priv fn window_closing_address() -> std.ffi.CFn<Callback>
+}
+
+priv fn tell(to: u64, what: std.ffi.CStr, a: u64) -> u64 needs { Mac } { tell_4(to, what, a, 0, 0, 0) }
+priv fn ask(to: u64, what: std.ffi.CStr) -> u64 needs { Mac } { tell_4(to, what, 0, 0, 0, 0) }
+/// The answer to a yes or no question. Only its lowest 8 bits mean anything.
+priv fn is(to: u64, what: std.ffi.CStr) -> bool needs { Mac } { (ask(to, what) & 0xff) != 0 }
+priv fn tell_4(to: u64, what: std.ffi.CStr, a: u64, b: u64, c: u64, d: u64) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Mac.send(to, Mac.selector(what), a, b, c, d)
+}
+priv fn class(name: std.ffi.CStr) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Mac.class(name)
+}
+/// A new object, which has to be released.
+priv fn make(name: std.ffi.CStr) -> u64 needs { Mac } { ask(class(name), c"new") }
+priv fn retain(o: u64) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Mac.retain(o)
+}
+priv fn release(o: u64) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    Mac.release(o)
+}
+priv fn open_pool() -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    Mac.open_pool()
+}
+priv fn close_pool(pool: u64) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    Mac.close_pool(pool)
+}
+
+/// `s` as macOS's own kind of text, which has to be released.
+priv fn mac_text(s: str) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    // 4 is UTF-8.
+    Mac.send_bytes(ask(class(c"NSString"), c"alloc"), Mac.selector(c"initWithBytes:length:encoding:"), std.bytes.of_str(s), 4)
+}
+
+/// macOS's text as ours. Text that is longer than 8 KB is left out.
+priv fn our_text(o: u64) -> str needs { Mac } {
+    if !(std.os.target() is .MacOs) { return "" }
+    let out: [u8; 8192] = [0; 8192]
+    if o == 0 || Mac.get_text(o, Mac.selector(c"getCString:maxLength:encoding:"), mut out, 4) == 0 { return "" }
+    let n: u64 = 0
+    while n < out.len() && out[n] != 0 { n += 1 }
+    std.bytes.to_str(out[0..n]) ?? ""
+}

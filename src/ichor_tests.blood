@@ -1,0 +1,272 @@
+/// Draws on pictures in memory with the real graphics chip, and looks at the pixels. These need a Mac.
+namespace ichor
+
+priv const TEST_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+// Covers the left half of the picture.
+vertex float4 half_of_it(uint i [[vertex_id]]) {
+    const float2 at[6] = { float2(-1, -1), float2(0, -1), float2(-1, 1), float2(-1, 1), float2(0, -1), float2(0, 1) };
+    return float4(at[i], 0, 1);
+}
+fragment float4 paint(constant float4 &color [[buffer(0)]]) { return color; }
+"
+
+/// Blue, green, red and alpha of a pixel.
+priv fn pixel(all: [u8], wide: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i: u64 = (y * wide + x) * 4
+    (all[i], all[i + 1], all[i + 2], all[i + 3])
+}
+
+test "clears a picture" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.target(16, 8, .Bgra8)?
+        defer t.close()
+        let .Some(f) = t.begin(Color { r: 1.0, g: 0.0, b: 0.2 }) else { assert false; return }
+        f.finish()?
+        let all = t.read()
+        assert all.len() == 16 * 8 * 4
+        assert pixel(all, 16, 0, 0) == (51, 0, 255, 255)
+        assert pixel(all, 16, 15, 7) == (51, 0, 255, 255)
+    }
+}
+
+test "draws what the shaders say, in the colour it was handed" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        assert !d.name().is_empty()
+        let s = d.compile(TEST_SHADERS)?
+        let made = try d.pipeline(s, "half_of_it", "paint", .Bgra8)
+        // The pipeline goes on without them.
+        s.close()
+        let p = made?
+        defer p.close()
+        let t = d.target(16, 8, .Bgra8)?
+        defer t.close()
+        for green in [1.0f32, 0.0f32] {
+            let .Some(f) = t.begin(Color {}) else { assert false; return }
+            f.use_pipeline(p)
+            f.set_floats(0, [0.0f32, green, 1.0f32, 1.0f32])
+            f.draw(0, 6)
+            f.draw(0, 0)
+            f.finish()?
+            let all = t.read()
+            let want: u8 = if green > 0.5 { 255 } else { 0 }
+            assert pixel(all, 16, 0, 0) == (255, want, 0, 255)
+            assert pixel(all, 16, 7, 7) == (255, want, 0, 255)
+            assert pixel(all, 16, 8, 4) == (0, 0, 0, 255)
+        }
+    }
+}
+
+test "bytes and numbers arrive the same" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEST_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "half_of_it", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(2, 1, .Bgra8)?
+        defer t.close()
+        let .Some(f) = t.begin(Color {}) else { assert false; return }
+        f.use_pipeline(p)
+        // 1.0 is 0x3f800000, lowest byte first: red and alpha.
+        f.set_bytes(0, [0u8, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x3f])
+        f.draw(0, 6)
+        f.finish()?
+        assert pixel(t.read(), 2, 0, 0) == (0, 0, 255, 255)
+    }
+}
+
+test "says why shaders don't work" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let why: str = try { d.compile("fragment float4 broken() { return nonsense; }")?.close(); "" } catch { e => e.what }
+        assert why.contains("nonsense")
+        let s = d.compile(TEST_SHADERS)?
+        defer s.close()
+        let missing: str = try { d.pipeline(s, "half_of_it", "no_such", .Bgra8)?.close(); "" } catch { e => e.what }
+        assert missing == "there is no shader called no_such"
+    }
+}
+
+test "refuses pictures of no size, or too big" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        for (w, h) in [(0u32, 5u32), (5, 0), (16385, 1)] {
+            let why: str = try { d.target(w, h, .Bgra8)?.close(); "" } catch { e => e.what }
+            assert why.starts_with("a picture can't be")
+        }
+    }
+}
+
+test "a surface without a size has no frame, and one without a window has" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.surface(.Bgra8Srgb)?
+        defer s.close()
+        assert s.layer() != 0
+        let none: bool = if s.begin(Color {}) is .Some(f) { f.finish()?; false } else { true }
+        assert none
+        s.resize(32, 32)
+        let some: bool = if s.begin(Color {}) is .Some(f) { f.finish()?; true } else { false }
+        assert some
+    }
+}
+
+priv const TEXTURE_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+// Each pixel of the texture, on the same pixel of the picture.
+fragment float4 show(float4 at [[position]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(at.xy)); }
+"
+
+/// What `t` looks like when it's drawn.
+priv fn seen(d: Device, t: Texture) -> Vec<u8> needs { Mac } fails { Error } {
+    let s = d.compile(TEXTURE_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", "show", .Bgra8)?
+    defer p.close()
+    let (w, h) = t.size()
+    let to = d.target(w, h, .Bgra8)?
+    defer to.close()
+    if to.begin(Color {}) is .Some(f) {
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 3)
+        f.finish()?
+    }
+    to.read()
+}
+
+test "each format shows what was written" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let one = d.texture(3, 2, .R8)?
+        defer one.close()
+        one.write([10u8, 20, 30, 40, 50, 60])?
+        let all = seen(d, one)?
+        for i in 0u64..6 { assert pixel(all, 3, i % 3, i / 3) == (0, 0, ((i + 1) * 10).to_u8(), 255) }
+
+        let two = d.texture(1, 2, .Rg8)?
+        defer two.close()
+        two.write([1u8, 2, 3, 4])?
+        let all = seen(d, two)?
+        assert pixel(all, 1, 0, 0) == (0, 2, 1, 255)
+        assert pixel(all, 1, 0, 1) == (0, 4, 3, 255)
+
+        let four = d.texture(2, 1, .Bgra8)?
+        defer four.close()
+        four.write([1u8, 2, 3, 4, 5, 6, 7, 8])?
+        assert seen(d, four)? == [1u8, 2, 3, 4, 5, 6, 7, 8]
+        four.write_colors([0xff11_2233u32, 0x8044_5566])?
+        assert seen(d, four)? == [0x33u8, 0x22, 0x11, 0xff, 0x66, 0x55, 0x44, 0x80]
+
+        // Half of the way to white in sRGB is about a fifth of the light.
+        let light = d.texture(1, 1, .Bgra8Srgb)?
+        defer light.close()
+        light.write_colors([0xff80_8080u32])?
+        assert pixel(seen(d, light)?, 1, 0, 0) == (55, 55, 55, 255)
+    }
+}
+
+test "a part is written where it says, from rows that are apart" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture(4, 3, .R8)?
+        defer t.close()
+        t.write([0u8; 12])?
+        // Two by two from rows of five bytes. The last row ends with its last pixel.
+        t.write_part(Part { x: 2, y: 1, w: 2, h: 2 }, [1u8, 2, 99, 99, 99, 3, 4], 5)?
+        let all = seen(d, t)?
+        let want: [u8; 12] = [0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 3, 4]
+        for i in 0u64..12 { assert pixel(all, 4, i % 4, i / 4).2 == want[i] }
+
+        let c = d.texture(2, 2, .Bgra8)?
+        defer c.close()
+        c.write_colors([0u32; 4])?
+        c.write_colors_part(Part { x: 1, y: 0, w: 1, h: 2 }, [0xffff_ffffu32, 7, 7, 0xff00_0001], 3)?
+        assert seen(d, c)? == [0u8, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 1, 0, 0, 255]
+    }
+}
+
+test "a frame shows what was written before it was finished" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEXTURE_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "show", .Bgra8)?
+        defer p.close()
+        let t = d.texture(1, 1, .R8)?
+        defer t.close()
+        let to = d.target(1, 1, .Bgra8)?
+        defer to.close()
+        t.write([1u8])?
+        let .Some(f) = to.begin(Color {}) else { assert false; return }
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 3)
+        let written = try t.write([2u8])
+        f.finish()?
+        written?
+        assert pixel(to.read(), 1, 0, 0).2 == 2
+    }
+}
+
+test "refuses pixels that don't fit" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        for (w, h) in [(0u32, 5u32), (5, 0), (16385, 1)] {
+            let why: str = try { d.texture(w, h, .R8)?.close(); "" } catch { e => e.what }
+            assert why.starts_with("a texture can't be")
+        }
+        let t = d.texture(4, 4, .Rg8)?
+        defer t.close()
+        assert (try { t.write([0u8; 31])?; "" } catch { e => e.what }) == "there are 31 bytes of pixels, and it takes 32"
+        assert (try { t.write_colors([0u32; 16])?; "" } catch { e => e.what }) == "colours don't go in a texture of Rg8"
+        for part in [Part { w: 0, h: 1 }, Part { x: 1, w: 4, h: 1 }, Part { y: 4, w: 1, h: 1 }, Part { x: std.u32.MAX, w: 2, h: 1 }] {
+            assert (try { t.write_part(part, [0u8; 32], 8)?; "" } catch { e => e.what }).starts_with("there is no part of")
+        }
+        // Rows that are too short, end inside a pixel, or are longer than Metal takes.
+        for row in [6u64, 9, 65536, std.u64.MAX - 1] {
+            assert (try { t.write_part(Part { w: 4, h: 1 }, [0u8; 32], row)?; "" } catch { e => e.what }).starts_with("rows can't be")
+        }
+    }
+}
+
+test "many writes in a row, of different sizes, all arrive in turn" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture(64, 64, .R8)?
+        defer t.close()
+        t.write(Vec.filled(64 * 64, 0u8))?
+        // Faster than the chip copies them. Each of the 64 columns ends up with its last number.
+        for round in 0u64..8 {
+            for x in 0u32..64 {
+                let high: u32 = x % 5 * 16 + 1
+                if high > 64 { continue }
+                t.write_part(Part { x, w: 1, h: high }, Vec.filled(high.to_u64(), (x.to_u64() + round * 10).to_u8()), 1)?
+            }
+        }
+        let all = seen(d, t)?
+        for x in 0u64..64 {
+            let high: u64 = x % 5 * 16 + 1
+            if high > 64 { continue }
+            assert pixel(all, 64, x, 0).2.to_u64() == x + 70
+            assert pixel(all, 64, x, high - 1).2.to_u64() == x + 70
+        }
+    }
+}

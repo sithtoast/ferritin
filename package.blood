@@ -1,0 +1,18 @@
+/// `ichor`: draws with Metal, in Blood alone. There is no C or Objective-C here: every call goes straight to macOS.
+Package {
+    name: "ichor"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "MTLCreateSystemDefaultDevice",
+            "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getClass", "objc_msgSend", "objc_release", "objc_retain",
+            "sel_registerName",
+            "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "class_addIvar",
+            "object_getInstanceVariable", "object_setInstanceVariable",
+            "memcpy", "pthread_main_np",
+            "ichor_window_closing",
+        ]
+        macos: Link { frameworks: ["AppKit", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
+    }
+}

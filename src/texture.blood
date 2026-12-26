@@ -1,0 +1,162 @@
+/// Pictures that shaders read.
+namespace ichor
+
+/// What a pixel of a texture is made of, 8 bits for each part. A shader gets each as a number from 0 to 1.
+///
+/// `R8` has one part, such as brightness or a place in a palette, and `Rg8` two. `Bgra8` has blue, green, red and alpha, and
+/// `Bgra8Srgb` the same, which the chip turns from sRGB into light when a shader reads it.
+@derive(Copy, Eq, Show)
+pub enum TextureFormat { R8, Rg8, Bgra8, Bgra8Srgb }
+
+/// How many bytes a pixel takes.
+pub fn TextureFormat.pixel_bytes(f: TextureFormat) -> u64 { match f { .R8 => 1, .Rg8 => 2, .Bgra8 | .Bgra8Srgb => 4 } }
+
+priv fn texture_name(f: TextureFormat) -> str { match f { .R8 => "R8", .Rg8 => "Rg8", .Bgra8 => "Bgra8", .Bgra8Srgb => "Bgra8Srgb" } }
+priv fn texture_number(f: TextureFormat) -> u64 { match f { .R8 => 10, .Rg8 => 30, .Bgra8 => 80, .Bgra8Srgb => 81 } }
+
+/// A part of a texture, in pixels from the top left.
+@derive(Copy, Eq, Show)
+pub struct Part { pub x: u32 = 0, pub y: u32 = 0, pub w: u32, pub h: u32 }
+
+/// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
+pub linear struct Texture {
+    priv raw: u64
+    priv device: u64
+    priv queue: u64
+    priv w: u32
+    priv h: u32
+    priv format: TextureFormat
+    /// Memory that pixels wait in until the chip has copied them, how much each is, and the commands that last used it.
+    /// New memory for each write would take longer than copying the pixels.
+    priv rooms: [u64; 3]
+    priv sizes: [u64; 3]
+    priv users: [u64; 3]
+}
+
+/// How many, as in the arrays above. A surface has as many pictures: one that shows, one that comes next and one being drawn.
+priv const ROOMS: u64 = 3
+
+/// The longest row that Metal copies from, in pixels.
+priv const LONGEST_ROW: u64 = 32767
+
+/// Makes a texture. What's in it is not defined until all of it has been written.
+pub fn Device.texture(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
+    if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
+    // Shaders read it, and it's in the chip's own memory.
+    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, 1, 2)
+    if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
+    Texture { raw, device: retain(d.raw), queue: retain(d.queue), w, h, format, rooms: [0; 3], sizes: [0; 3], users: [0; 3] }
+}
+
+pub fn Texture.close(move t: Texture) needs { Mac } {
+    let Texture { raw, device, queue, rooms, users, .. } = move t
+    for i in 0u64..ROOMS { release(rooms[i]); release(users[i]) }
+    release(raw)
+    release(device)
+    release(queue)
+}
+
+pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
+
+/// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
+///
+/// The pixels are copied, and this doesn't wait for the chip. Frames that were finished before still show the old picture,
+/// and those that are finished after it the new one, also if they had begun.
+pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Mac } fails { Error } {
+    t.write_part(Part { w: t.w, h: t.h }, pixels, t.w.to_u64() * t.format.pixel_bytes())?
+}
+
+/// Replaces part of the picture. A row of `pixels` starts `row` bytes after the one above it.
+pub fn Texture.write_part(mut t: Texture, part: Part, pixels: [u8], row: u64) needs { Mac } fails { Error } {
+    let size: u64 = t.needed(part, pixels.len(), row)?
+    if !(std.os.target() is .MacOs) { return }
+    let room: u64 = t.room(size)?
+    let _ = Mac.put_bytes(ask(t.rooms[room], c"contents"), pixels, size)
+    t.take(room, part, row)?
+}
+
+/// Replaces the whole picture, with a number for each pixel: alpha in its highest 8 bits, then red, green and blue.
+pub fn Texture.write_colors(mut t: Texture, pixels: [u32]) needs { Mac } fails { Error } {
+    t.write_colors_part(Part { w: t.w, h: t.h }, pixels, t.w.to_u64())?
+}
+
+/// The same for a part of it. A row of `pixels` starts `row` pixels after the one above it.
+pub fn Texture.write_colors_part(mut t: Texture, part: Part, pixels: [u32], row: u64) needs { Mac } fails { Error } {
+    if t.format.pixel_bytes() != 4 { fail Error { what: "colours don't go in a texture of ${texture_name(t.format)}" } }
+    if row > LONGEST_ROW { fail Error { what: "a row of $row pixels is too long" } }
+    let size: u64 = t.needed(part, pixels.len() * 4, row * 4)?
+    if !(std.os.target() is .MacOs) { return }
+    let room: u64 = t.room(size)?
+    let _ = Mac.put_colors(ask(t.rooms[room], c"contents"), pixels, size)
+    t.take(room, part, row * 4)?
+}
+
+/// How many bytes of the `given` ones a write reads, if it can be done at all.
+priv fn Texture.needed(t: Texture, part: Part, given: u64, row: u64) -> u64 fails { Error } {
+    if part.w == 0 || part.h == 0 || part.x.to_u64() + part.w.to_u64() > t.w.to_u64() || part.y.to_u64() + part.h.to_u64() > t.h.to_u64() {
+        fail Error { what: "there is no part of ${part.w} by ${part.h} at ${part.x}, ${part.y} in a texture of ${t.w} by ${t.h}" }
+    }
+    let one: u64 = t.format.pixel_bytes()
+    let wide: u64 = part.w.to_u64() * one
+    if row < wide || row % one != 0 || row > LONGEST_ROW * one { fail Error { what: "rows can't be $row bytes apart for ${part.w} pixels of ${texture_name(t.format)}" } }
+    // Nothing has to follow the last row.
+    let size: u64 = row * (part.h.to_u64() - 1) + wide
+    if given < size { fail Error { what: "there are $given bytes of pixels, and it takes $size" } }
+    size
+}
+
+/// Finds memory for `size` bytes that the chip isn't still copying from.
+priv fn Texture.room(mut t: Texture, size: u64) -> u64 needs { Mac } fails { Error } {
+    let best: u64 = 0
+    for i in 0u64..ROOMS {
+        // From 4 on the commands are done, or have failed.
+        if t.users[i] == 0 || ask(t.users[i], c"status") >= 4 {
+            if t.sizes[i] >= size { return i }
+            best = i
+        }
+    }
+    // None is free and big enough. What the chip still copies from, its commands keep.
+    let new: u64 = tell_4(t.device, c"newBufferWithLength:options:", size, 0, 0, 0)
+    if new == 0 { fail Error { what: "there was no memory to copy the pixels" } }
+    release(t.rooms[best])
+    release(t.users[best])
+    t.rooms[best] = new
+    t.sizes[best] = size
+    t.users[best] = 0
+    best
+}
+
+/// Has the chip copy the pixels in a room, in turn with what it draws.
+priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = open_pool()
+    let commands: u64 = ask(t.queue, c"commandBuffer")
+    let encoder: u64 = ask(commands, c"blitCommandEncoder")
+    if encoder != 0 {
+        Mac.copy_to_texture(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"),
+            t.rooms[room], 0, row, 0, Three { a: part.w.to_u64(), b: part.h.to_u64(), c: 1 }, t.raw, 0, 0, Three { a: part.x.to_u64(), b: part.y.to_u64(), c: 0 })
+        let _ = ask(encoder, c"endEncoding")
+        release(t.users[room])
+        t.users[room] = retain(commands)
+        let _ = ask(commands, c"commit")
+    }
+    close_pool(pool)
+    if encoder == 0 { fail Error { what: "Metal didn't take the pixels" } }
+}
+
+/// Hands a texture to both shaders, as `[[texture(index)]]`. The shader says how it's read, with a `constexpr sampler`.
+pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Mac } requires index < 31 {
+    let _ = tell_4(f.encoder, c"setVertexTexture:atIndex:", t.raw, index, 0, 0)
+    let _ = tell_4(f.encoder, c"setFragmentTexture:atIndex:", t.raw, index, 0, 0)
+}
+
+/// Memory for a picture, with Metal's own numbers for its format, what it's for and where it is. 0 if there is none.
+priv fn new_texture(device: u64, format: u64, w: u32, h: u32, usage: u64, storage: u64) -> u64 needs { Mac } {
+    let pool: u64 = open_pool()
+    let about: u64 = tell_4(class(c"MTLTextureDescriptor"), c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:", format, w.to_u64(), h.to_u64(), 0)
+    let _ = tell(about, c"setUsage:", usage)
+    let _ = tell(about, c"setStorageMode:", storage)
+    let raw: u64 = tell(device, c"newTextureWithDescriptor:", about)
+    close_pool(pool)
+    raw
+}
