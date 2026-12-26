@@ -21,7 +21,7 @@ priv struct Callback { tag: u8 }
 /// macOS itself. A program that uses `ichor` puts this in its `provide`.
 ///
 /// Objects take messages, all through one function, which has a line here for each shape of call.
-pub extern service Mac {
+pub shareable extern service Mac {
     @target(os: "macos")
     priv fn default_device() -> u64 = "MTLCreateSystemDefaultDevice"
     @target(os: "macos")
