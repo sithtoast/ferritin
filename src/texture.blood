@@ -1,4 +1,4 @@
-/// Pictures that shaders read.
+/// Pictures that shaders read, and that can be drawn on first.
 namespace ichor
 
 /// What a pixel of a texture is made of, 8 bits for each part. A shader gets each as a number from 0 to 1.
@@ -19,8 +19,11 @@ priv fn texture_number(f: TextureFormat) -> u64 { match f { .R8 => 10, .Rg8 => 3
 pub struct Part { pub x: u32 = 0, pub y: u32 = 0, pub w: u32, pub h: u32 }
 
 /// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
+///
+/// `depth` is only there if it was made with that, to be drawn on.
 pub linear struct Texture {
     priv raw: u64
+    priv depth: u64
     priv w: u32
     priv h: u32
     priv format: TextureFormat
@@ -30,22 +33,44 @@ pub linear struct Texture {
 /// The longest row that Metal copies from, in pixels.
 priv const LONGEST_ROW: u64 = 32767
 
-/// Makes a texture. What's in it is not defined until all of it has been written.
+/// Makes a texture. What's in it is not defined until all of it has been written, or it has been drawn on.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
     if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
-    // Shaders read it, and it's in the chip's own memory.
-    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, 1, 2)
+    // Shaders read it, those of four bytes can be drawn on too, and it's in the chip's own memory.
+    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, if format.pixel_bytes() == 4 { 5 } else { 1 }, 2)
     if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
-    Texture { raw, w, h, format, rooms: new_rooms(d) }
+    Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d) }
+}
+
+/// The same with depth for what's drawn on it, as `surface_with_depth` has it. Shaders only read the colours.
+pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
+    if format.pixel_bytes() != 4 { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    let t = d.texture(w, h, format)?
+    t.depth = new_depth(d.raw, w, h)
+    if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
+    move t
 }
 
 pub fn Texture.close(move t: Texture) needs { Mac } {
-    let Texture { raw, rooms, .. } = move t
+    let Texture { raw, depth, rooms, .. } = move t
     close_rooms(move rooms)
     release(raw)
+    release(depth)
 }
 
 pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
+
+/// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8` or `Bgra8Srgb`. Those of `R8` and
+/// `Rg8` can't be drawn on.
+///
+/// It goes as with `write`: frames that were finished before this one still show the old picture, and those that are
+/// finished after it the new one, also if they had begun.
+pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.pixel_bytes() == 4 {
+    let pool: u64 = open_pool()
+    let frame: Option<Frame> = start(t.rooms.queue, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
+    close_pool(pool)
+    move frame
+}
 
 /// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
 ///
@@ -110,7 +135,8 @@ priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Ma
 }
 
 /// Hands a texture to both shaders, as `[[texture(index)]]`. The shader says how it's read, with a `constexpr sampler`.
-pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Mac } requires index < 31 {
+/// While a texture is drawn on, that frame can't read it.
+pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Mac } requires index < 31 && t.raw != f.onto.texture {
     let _ = tell_4(f.encoder, c"setVertexTexture:atIndex:", t.raw, index, 0, 0)
     let _ = tell_4(f.encoder, c"setFragmentTexture:atIndex:", t.raw, index, 0, 0)
 }
