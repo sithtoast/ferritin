@@ -1,0 +1,140 @@
+; The shaders in vulkan_mix_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
+; `all` covers everything, as far away as the fifth number that the program hands over says. `paint` paints the colour in the
+; other four, and `show` the pixel of texture 0 at the same place. `column` gives each copy one of four columns, and its colour
+; from buffer 0, which `tinted` paints. Its corners 0 to 3 are around the upper half, and 4 to 7 around all of the height.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %all "all" %index %out
+OpEntryPoint Fragment %paint "paint" %color
+OpEntryPoint Fragment %show "show" %place %color
+OpEntryPoint Vertex %column "column" %index %copy %out %tint
+OpEntryPoint Fragment %tinted "tinted" %tint_in %color
+OpExecutionMode %paint OriginUpperLeft
+OpExecutionMode %show OriginUpperLeft
+OpExecutionMode %tinted OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %copy BuiltIn InstanceIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %place BuiltIn FragCoord
+OpDecorate %tint Location 0
+OpDecorate %tint_in Location 0
+OpDecorate %color Location 0
+OpDecorate %Look Block
+OpMemberDecorate %Look 0 Offset 0
+OpMemberDecorate %Look 1 Offset 16
+OpDecorate %many ArrayStride 4
+OpDecorate %Numbers Block
+OpMemberDecorate %Numbers 0 Offset 0
+OpMemberDecorate %Numbers 0 NonWritable
+OpDecorate %colors DescriptorSet 4
+OpDecorate %colors Binding 0
+OpDecorate %texture DescriptorSet 0
+OpDecorate %texture Binding 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%bool = OpTypeBool
+%int = OpTypeInt 32 1
+%float = OpTypeFloat 32
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%int2 = OpTypeVector %int 2
+%Look = OpTypeStruct %v4 %float
+%many = OpTypeRuntimeArray %float
+%Numbers = OpTypeStruct %many
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%push_Look = OpTypePointer PushConstant %Look
+%push_v4 = OpTypePointer PushConstant %v4
+%push_float = OpTypePointer PushConstant %float
+%buf = OpTypePointer StorageBuffer %Numbers
+%buf_float = OpTypePointer StorageBuffer %float
+%is_image = OpTypePointer UniformConstant %image
+%i0 = OpConstant %int 0
+%i1 = OpConstant %int 1
+%i2 = OpConstant %int 2
+%i3 = OpConstant %int 3
+%i4 = OpConstant %int 4
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%f3 = OpConstant %float 3
+%half = OpConstant %float 0.5
+%n1 = OpConstant %float -1
+%index = OpVariable %in_int Input
+%copy = OpVariable %in_int Input
+%place = OpVariable %in_v4 Input
+%tint_in = OpVariable %in_v4 Input
+%out = OpVariable %out_v4 Output
+%tint = OpVariable %out_v4 Output
+%color = OpVariable %out_v4 Output
+%look = OpVariable %push_Look PushConstant
+%colors = OpVariable %buf StorageBuffer
+%texture = OpVariable %is_image UniformConstant
+%all = OpFunction %void None %fn
+%l1 = OpLabel
+%a = OpLoad %int %index
+%a1 = OpIEqual %bool %a %i1
+%a2 = OpIEqual %bool %a %i2
+%ax = OpSelect %float %a1 %f3 %n1
+%ay = OpSelect %float %a2 %f3 %n1
+%farp = OpAccessChain %push_float %look %i1
+%far = OpLoad %float %farp
+%aat = OpCompositeConstruct %v4 %ax %ay %far %f1
+OpStore %out %aat
+OpReturn
+OpFunctionEnd
+%paint = OpFunction %void None %fn
+%l2 = OpLabel
+%handedp = OpAccessChain %push_v4 %look %i0
+%handed = OpLoad %v4 %handedp
+OpStore %color %handed
+OpReturn
+OpFunctionEnd
+%show = OpFunction %void None %fn
+%l3 = OpLabel
+%at = OpLoad %v4 %place
+%at2 = OpVectorShuffle %v2 %at %at 0 1
+%pixel = OpConvertFToS %int2 %at2
+%t = OpLoad %image %texture
+%read = OpImageFetch %v4 %t %pixel Lod %i0
+OpStore %color %read
+OpReturn
+OpFunctionEnd
+%column = OpFunction %void None %fn
+%l4 = OpLabel
+%c = OpLoad %int %index
+%n = OpLoad %int %copy
+%b1 = OpBitwiseAnd %int %c %i1
+%b2 = OpBitwiseAnd %int %c %i2
+%b4 = OpBitwiseAnd %int %c %i4
+%cx = OpIAdd %int %n %b1
+%cxf = OpConvertSToF %float %cx
+%cxh = OpFMul %float %cxf %half
+%x = OpFAdd %float %cxh %n1
+%upper = OpINotEqual %bool %b2 %i0
+%tall = OpINotEqual %bool %b4 %i0
+%low = OpSelect %float %tall %n1 %f0
+%y = OpSelect %float %upper %f1 %low
+%cat = OpCompositeConstruct %v4 %x %y %f0 %f1
+OpStore %out %cat
+%n3 = OpIMul %int %n %i3
+%nr = OpIAdd %int %n3 %i0
+%ng = OpIAdd %int %n3 %i1
+%nb = OpIAdd %int %n3 %i2
+%pr = OpAccessChain %buf_float %colors %i0 %nr
+%pg = OpAccessChain %buf_float %colors %i0 %ng
+%pb = OpAccessChain %buf_float %colors %i0 %nb
+%r = OpLoad %float %pr
+%g = OpLoad %float %pg
+%b = OpLoad %float %pb
+%rgb = OpCompositeConstruct %v4 %r %g %b %f1
+OpStore %tint %rgb
+OpReturn
+OpFunctionEnd
+%tinted = OpFunction %void None %fn
+%l5 = OpLabel
+%tt = OpLoad %v4 %tint_in
+OpStore %color %tt
+OpReturn
+OpFunctionEnd

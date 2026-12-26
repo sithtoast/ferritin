@@ -149,3 +149,10 @@ pub fn VkFrame.draw_indexed(mut f: VkFrame, indices: VkBuffer, first: u64, count
     Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
     Vulkan.draw_indexed(f.commands, count.to_u32(), 1, first.to_u32(), 0, 0)
 }
+
+/// The same `copies` times, all at once, as `draw_many` does it.
+pub fn VkFrame.draw_indexed_many(mut f: VkFrame, indices: VkBuffer, first: u64, count: u64, copies: u64) needs { Vulkan } requires f.ready && first <= indices.size / 4 && count <= indices.size / 4 - first {
+    if !(std.os.target() is .Windows) || count == 0 || copies == 0 { return }
+    Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
+    Vulkan.draw_indexed(f.commands, count.to_u32(), copies.to_u32(), first.to_u32(), 0, 0)
+}
