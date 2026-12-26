@@ -24,13 +24,13 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 ```blood
 deps: [Dep {
     name: "ichor"
-    source: .Git { url: "...", tag: "v0.1.0" }
+    source: .Git { url: "https://github.com/sithtoast/ichor", rev: "bd809614039e92d09ffe6533daecb29762d50d7d" }
     allow_ffi: true
     allow_callbacks: ["ichor_window_closing"]
 }]
 ```
 
-Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
+There's no release yet, so that names a commit. Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
 
 ```blood
 let device = ichor.open()?
@@ -59,6 +59,7 @@ while window.poll() {
 - `begin` waits for the display, so the loop runs at its rate.
 - What has to be released is `linear`: the compiler refuses a program that forgets to.
 - If your program has a window of its own, put `surface.layer()` in that instead. It's a `CAMetalLayer`.
+- Other threads than the first can draw. If one doesn't handle events, it has to send `flush` to macOS's `CATransaction` class after the first `resize` and each that changes the size, or the window shows nothing.
 - `device.target(w, h, .Bgra8)` is a picture in memory. Draw on it the same way, and `read` gives its pixels.
 
 ### Textures
@@ -97,7 +98,7 @@ The tests draw with the real graphics chip and look at the pixels, but don't ope
 
 ## Versions
 
-[CHANGELOG.md](CHANGELOG.md) says what changed. The version is in `package.blood`, and each release has a tag, such as `v0.1.0`. There are no build numbers: a program that uses this has the exact commit in its `package.lock`. Until 1.0, a new middle number can mean that something has to be called differently.
+[CHANGELOG.md](CHANGELOG.md) says what changed. The version is in `package.blood`, and each release will have a tag, such as `v0.1.0`. There are no build numbers: a program that uses this has the exact commit in its `package.lock`. Until 1.0, a new middle number can mean that something has to be called differently.
 
 ## Licence
 
