@@ -11,12 +11,16 @@ EXPORTS
     vkBindImageMemory
     vkCmdBeginRenderPass
     vkCmdBindDescriptorSets
+    vkCmdBindIndexBuffer
     vkCmdBindPipeline
     vkCmdClearColorImage
+    vkCmdCopyBuffer
     vkCmdCopyBufferToImage
     vkCmdCopyImageToBuffer
     vkCmdDraw
+    vkCmdDrawIndexed
     vkCmdEndRenderPass
+    vkCmdFillBuffer
     vkCmdPipelineBarrier
     vkCmdPushConstants
     vkCmdSetScissor
