@@ -128,3 +128,47 @@ test "Vulkan says what's wrong with shaders and sizes" {
         assert vk_pixel(t.read(), 4096, 4095, 4095) == (255, 0, 0, 255)
     }
 }
+
+test "keys on Windows have the names of their places" {
+    assert win_key(0x11) == .Some(.W)
+    assert win_key(0x48) == .Some(.Pad8)
+    assert win_key(0x148) == .Some(.Up)
+    assert win_key(0x1c) == .Some(.Return)
+    assert win_key(0x11c) == .Some(.PadEnter)
+    assert win_key(0x56) == .Some(.Section)
+    assert win_key(0x3a) == .None
+    assert win_key(0x15d) == .Some(.Other { code: 0x15d })
+    // No two places have the same name, but for the right shift key, which comes in two ways.
+    let seen: Vec<Key> = []
+    for place in 0..0x200u64 {
+        if place != 0x136 && win_key(place) is .Some(key) {
+            assert !seen.contains(key)
+            seen.push(key)
+        }
+    }
+}
+
+test "text on Windows can come in halves" {
+    let half: u16 = 0
+    assert win_text(0x41, mut half) == .Some("A")
+    assert win_text(0xe9, mut half) == .Some("é")
+    assert win_text(0xd83d, mut half) == .None
+    assert win_text(0xde00, mut half) == .Some("😀")
+    // A half on its own is nothing, and doesn't spoil what follows.
+    assert win_text(0xd83d, mut half) == .None
+    assert win_text(0x42, mut half) == .Some("B")
+    assert win_text(0xde00, mut half) == .None
+}
+
+test "places and buttons on Windows" {
+    assert win_short(5) == 5.0f32
+    assert win_short(0xffff) == -1.0f32
+    assert win_short(0x1_8000) == -32768.0f32
+    assert win_long(0x7_0000_0005) == 5.0
+    assert win_long(0xffff_ffff) == -1.0
+    assert win_button(0x201, 0) == .Some((.Left, true))
+    assert win_button(0x208, 0) == .Some((.Middle, false))
+    // The ones on the side: 1 is back.
+    assert win_button(0x20b, 1) == .Some((.Other { number: 3 }, true))
+    assert win_button(0x203, 0) == .None
+}

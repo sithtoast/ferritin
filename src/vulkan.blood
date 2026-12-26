@@ -266,6 +266,39 @@ pub shareable extern service Vulkan {
     priv fn handle_message(@ptr message: [u64]) -> i64 = "DispatchMessageW"
     @target(os: "windows")
     priv fn wait_message(count: u32, none: u64, all: i32, milliseconds: u32, kinds: u32) -> u32 = "MsgWaitForMultipleObjects"
+    @target(os: "windows")
+    priv fn make_text(@ptr message: [u64]) -> i32 = "TranslateMessage"
+    @target(os: "windows")
+    priv fn key_state(key: i32) -> i16 = "GetKeyState"
+    @target(os: "windows")
+    priv fn map_key(key: u32, how: u32) -> u32 = "MapVirtualKeyW"
+    @target(os: "windows")
+    priv fn with_keys() -> u64 = "GetFocus"
+    @target(os: "windows")
+    priv fn in_front() -> u64 = "GetForegroundWindow"
+    @target(os: "windows")
+    priv fn with_mouse() -> u64 = "GetCapture"
+    @target(os: "windows")
+    priv fn take_mouse(window: u64) -> u64 = "SetCapture"
+    @target(os: "windows")
+    priv fn free_mouse() -> i32 = "ReleaseCapture"
+    @target(os: "windows")
+    priv fn pointer(@ptr mut at: [i32]) -> i32 = "GetCursorPos"
+    @target(os: "windows")
+    priv fn put_pointer(x: i32, y: i32) -> i32 = "SetCursorPos"
+    @target(os: "windows")
+    priv fn keep_pointer(@ptr edges: Option<[i32]>) -> i32 = "ClipCursor"
+    @target(os: "windows")
+    priv fn show_pointer(on: i32) -> i32 = "ShowCursor"
+    /// Whether the window hears the mouse's own steps too, for `device`: Windows' `RAWINPUTDEVICE`.
+    @target(os: "windows")
+    priv fn want_steps(@ptr device: [u64], count: u32, size: u32) -> i32 = "RegisterRawInputDevices"
+    @target(os: "windows")
+    priv fn steps(input: u64, what: u32, @ptr mut data: [u64], @ptr mut size: [u32], head: u32) -> u32 = "GetRawInputData"
+    @target(os: "windows")
+    priv fn from_screen(window: u64, @ptr mut at: [i32]) -> i32 = "ScreenToClient"
+    @target(os: "windows")
+    priv fn to_screen(window: u64, @ptr mut at: [i32]) -> i32 = "ClientToScreen"
     /// What Windows does with a message if a program doesn't.
     @target(os: "windows") @c_symbol("DefWindowProcW")
     priv fn default_handler() -> std.ffi.CFn<Callback>

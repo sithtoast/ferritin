@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The experiment with Vulkan, on Windows only, also draws: `open_vulkan` draws triangles in a window or in a picture in memory, with shaders in SPIR-V. The example `vulkan` is a triangle that turns.
+- The experiment with Vulkan, on Windows only, also draws: `open_vulkan` draws triangles in a window or in a picture in memory, with shaders in SPIR-V. The window hears the keys and the mouse, with the same events as on macOS. The example `vulkan` is a triangle that turns.
 
 ## 0.1.0 - 2026-12-26
 

@@ -1,4 +1,5 @@
-/// A plain window on Windows that Vulkan draws in, as part of the experiment. It has no keys or mouse yet.
+/// A plain window on Windows that Vulkan draws in, as part of the experiment. `vulkan_input.blood` has its keys and
+/// its mouse.
 ///
 /// Windows wants a function to call for each window. This gives it Windows' own, as every program that fetches this package
 /// would have to allow one of ours. So we don't hear when someone closes the window: it's just gone.
@@ -11,7 +12,7 @@ priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
 /// A window, and the pictures that it shows. Release it with `close`, before its device.
 ///
 /// `w` and `h` are the size of the pictures, and `stale` says that they no longer fit the window.
-pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv stale: bool }
+pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv stale: bool, priv input: Input, priv heard: VkHeard, priv pointer: Pointer }
 
 /// Titled, with the three buttons, and resizable.
 priv const WIN_STYLE: u32 = 0xcf0000
@@ -28,7 +29,7 @@ priv const VK_PATIENCE: u64 = 1000000000
 /// `size` says. The thread that opens a window has to be the one that uses it.
 pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } {
     if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a window can't be $w by $h" } }
-    let win: VkWindow = VkWindow { raw: 0, instance: d.instance, chip: d.chip, pass: d.shown, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true }
+    let win: VkWindow = VkWindow { raw: 0, instance: d.instance, chip: d.chip, pass: d.shown, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} }
     let why: str = try { vk_window(mut win, d.family, title, w.to_i32(), h.to_i32())?; "" } catch { Error { what } => what }
     if !why.is_empty() { win.close(); fail Error { what: why } }
     move win
@@ -77,6 +78,9 @@ priv fn vk_window(mut win: VkWindow, family: u32, title: str, w: i32, h: i32) ne
 
 pub fn VkWindow.close(move win: VkWindow) needs { Vulkan } {
     if std.os.target() is .Windows {
+        win.pointer.lock = false
+        win.pointer.hide = false
+        vk_settle_pointer(mut win, false)
         vk_drop_pictures(mut win)
         let device: u64 = win.base.device
         Vulkan.destroy_chain(device, win.chain, 0)
@@ -91,6 +95,9 @@ pub fn VkWindow.close(move win: VkWindow) needs { Vulkan } {
 
 /// Looks after what has happened to the window. False once someone has closed it.
 ///
+/// What was done with the keys and the mouse is there afterwards, from `take_events`, `is_down`, `is_pressed` and `mouse`.
+/// Events that the program hasn't taken by the next call are gone.
+///
 /// While someone drags the window or its edge, Windows keeps the program busy in here until they let go.
 ///
 /// While the window is minimized, this waits up to a tenth of a second, so that a loop doesn't run for nobody.
@@ -98,8 +105,12 @@ pub fn VkWindow.poll(mut win: VkWindow) -> bool needs { Vulkan } {
     if !(std.os.target() is .Windows) { return false }
     // 0x4ff is any message.
     if Vulkan.is_iconic(win.raw) != 0 { let _ = Vulkan.wait_message(0, 0, 0, 100, 0x4ff) }
+    win.input.events.clear()
     let message: [u64; 6] = [0; 6]
-    while Vulkan.next_message(mut message, 0, 0, 0, 1) != 0 { let _ = Vulkan.handle_message(message) }
+    while Vulkan.next_message(mut message, 0, 0, 0, 1) != 0 {
+        if message[0] == win.raw { vk_hear(mut win, message) } else { let _ = Vulkan.make_text(message); let _ = Vulkan.handle_message(message) }
+    }
+    vk_settle_input(mut win)
     Vulkan.is_window(win.raw) != 0
 }
 
