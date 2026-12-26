@@ -1,0 +1,219 @@
+/// A plain window on Windows that Vulkan draws in, as part of the experiment. `vulkan_input.blood` has its keys and
+/// its mouse.
+///
+/// Windows wants a function to call for each window. This gives it Windows' own, as every program that fetches this package
+/// would have to allow one of ours. So we don't hear when someone closes the window: it's just gone.
+namespace ichor
+
+/// A picture that a window shows, in turn with the others.
+@derive(Copy)
+priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
+
+/// A window, and the pictures that it shows. Release it with `close`, before its device.
+///
+/// `w` and `h` are the size of the pictures, and `stale` says that they no longer fit the window.
+pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv stale: bool, priv input: Input, priv heard: VkHeard, priv pointer: Pointer }
+
+/// Titled, with the three buttons, and resizable.
+priv const WIN_STYLE: u32 = 0xcf0000
+/// `ichor`, as Windows writes text.
+priv const WIN_CLASS: [u16; 6] = [105, 99, 104, 111, 114, 0]
+/// The window is no longer the size of its pictures.
+priv const VK_OUT_OF_DATE: i32 = -1000001004
+/// The same, but they can still be shown.
+priv const VK_SUBOPTIMAL: i32 = 1000001003
+/// How long to wait for the chip or the display, in nanoseconds: a second.
+priv const VK_PATIENCE: u64 = 1000000000
+
+/// Opens a window, `w` by `h` inside. That's in pixels of a display at 100%, and more on one that makes things bigger, as
+/// `size` says. The thread that opens a window has to be the one that uses it.
+pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } {
+    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a window can't be $w by $h" } }
+    let win: VkWindow = VkWindow { raw: 0, instance: d.instance, chip: d.chip, pass: d.shown, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} }
+    let why: str = try { vk_window(mut win, d.family, title, w.to_i32(), h.to_i32())?; "" } catch { Error { what } => what }
+    if !why.is_empty() { win.close(); fail Error { what: why } }
+    move win
+}
+
+priv fn vk_window(mut win: VkWindow, family: u32, title: str, w: i32, h: i32) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    // Real pixels on each display (-4), and not ones that Windows makes bigger. A program can have chosen before.
+    let _ = Vulkan.real_pixels(-4)
+    let program: u64 = Vulkan.program(0)
+    // The name, for a moment in the room, and the arrow (32512). A second window finds the class there, which is fine.
+    let name: u64 = Vulkan.put_words(win.base.room, [0x006f006800630069, 0x72], 16)
+    let _ = Vulkan.add_class(WinClass { handler: std.ffi.CFn.raw(Vulkan.default_handler()), program, cursor: Vulkan.cursor(0, 32512), name })
+    let text: Vec<u16> = std.utf16.utf8_to_utf16(title)
+    text.push(0)
+    // Wherever Windows likes, and not shown yet.
+    let anywhere: i32 = std.i32.MIN
+    win.raw = Vulkan.create_window(0, WIN_CLASS, text, WIN_STYLE, anywhere, anywhere, w, h, 0, 0, program, 0)
+    if win.raw == 0 { fail Error { what: "Windows didn't open a window" } }
+    // Now it's on a display, and that says how many dots things need.
+    let dots: u32 = Vulkan.dots(win.raw)
+    let edges: [i32; 4] = [0, 0, w * dots.to_i32() / 96, h * dots.to_i32() / 96]
+    let _ = Vulkan.around(mut edges, WIN_STYLE, 0, 0, dots)
+    // Where it is (2), and neither in front (4) nor with the keys (16).
+    let _ = Vulkan.place_window(win.raw, 0, 0, 0, edges[2] - edges[0], edges[3] - edges[1], 22)
+
+    vk_check(Vulkan.create_surface(win.instance, VkSurfaceInfo { program, window: win.raw }, 0, mut win.surface), "draw in a window")?
+    let yes: u32 = 0
+    vk_check(Vulkan.shows(win.chip, family, win.surface, mut yes), "ask about a window")?
+    if yes == 0 { fail Error { what: "the graphics chip can't show anything in a window" } }
+    let formats: [u32; 128] = [0; 128]
+    let count: u32 = 64
+    vk_check(Vulkan.surface_formats(win.chip, win.surface, mut count, mut formats), "ask about a window's colours")?
+    let found: bool = for i in 0..count.to_u64() {
+        if formats[i * 2] == VK_BGRA8 && formats[i * 2 + 1] == 0 { break true }
+    } else { false }
+    if !found { fail Error { what: "the window has none of the colours that ichor draws" } }
+
+    let device: u64 = win.base.device
+    vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool: win.base.pool }, mut win.commands), "make commands")?
+    vk_check(Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut win.there), "make a semaphore")?
+    // As if a frame had been drawn before (1).
+    vk_check(Vulkan.create_fence(device, VkSignalInfo { s: 8, flags: 1 }, 0, mut win.fence), "make a fence")?
+    let _ = Vulkan.show_window(win.raw, 1)
+}
+
+pub fn VkWindow.close(move win: VkWindow) needs { Vulkan } {
+    if std.os.target() is .Windows {
+        win.pointer.lock = false
+        win.pointer.hide = false
+        vk_settle_pointer(mut win, false)
+        vk_drop_pictures(mut win)
+        let device: u64 = win.base.device
+        Vulkan.destroy_chain(device, win.chain, 0)
+        Vulkan.destroy_surface(win.instance, win.surface, 0)
+        Vulkan.destroy_fence(device, win.fence, 0)
+        Vulkan.destroy_semaphore(device, win.there, 0)
+        if win.commands != 0 { Vulkan.free_commands(device, win.base.pool, 1, [win.commands]) }
+        if win.raw != 0 && Vulkan.is_window(win.raw) != 0 { let _ = Vulkan.destroy_window(win.raw) }
+    }
+    let VkWindow { .. } = move win
+}
+
+/// Looks after what has happened to the window. False once someone has closed it.
+///
+/// What was done with the keys and the mouse is there afterwards, from `take_events`, `is_down`, `is_pressed` and `mouse`.
+/// Events that the program hasn't taken by the next call are gone.
+///
+/// While someone drags the window or its edge, Windows keeps the program busy in here until they let go.
+///
+/// While the window is minimized, this waits up to a tenth of a second, so that a loop doesn't run for nobody.
+pub fn VkWindow.poll(mut win: VkWindow) -> bool needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return false }
+    // 0x4ff is any message.
+    if Vulkan.is_iconic(win.raw) != 0 { let _ = Vulkan.wait_message(0, 0, 0, 100, 0x4ff) }
+    win.input.events.clear()
+    let message: [u64; 6] = [0; 6]
+    while Vulkan.next_message(mut message, 0, 0, 0, 1) != 0 {
+        if message[0] == win.raw { vk_hear(mut win, message) } else { let _ = Vulkan.make_text(message); let _ = Vulkan.handle_message(message) }
+    }
+    vk_settle_input(mut win)
+    Vulkan.is_window(win.raw) != 0
+}
+
+/// How many pixels the window has inside. Both are 0 while it's minimized, and once it's closed.
+pub fn VkWindow.size(win: VkWindow) -> (u32, u32) needs { Vulkan } {
+    let edges: [i32; 4] = [0; 4]
+    if !(std.os.target() is .Windows) || Vulkan.inside(win.raw, mut edges) == 0 { return (0, 0) }
+    (edges[2].to_u32(), edges[3].to_u32())
+}
+
+/// Windows' own number for the window.
+pub fn VkWindow.number(win: VkWindow) -> u64 { win.raw }
+
+/// Waits until the chip is done, and lets go of what belongs to the pictures, but not of the pictures.
+priv fn vk_drop_pictures(mut win: VkWindow) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return }
+    let _ = Vulkan.wait(win.base.queue)
+    for shot in win.shots {
+        Vulkan.destroy_framebuffer(win.base.device, shot.framebuffer, 0)
+        Vulkan.destroy_view(win.base.device, shot.view, 0)
+        Vulkan.destroy_semaphore(win.base.device, shot.drawn, 0)
+    }
+    win.shots.clear()
+}
+
+/// Makes pictures of the size that the window has now. There are none if it has no size.
+priv fn vk_make_pictures(mut win: VkWindow) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    let device: u64 = win.base.device
+    vk_drop_pictures(mut win)
+    // The fewest and most pictures, the size now, the smallest and biggest, layers, turns, the turn now, and two more.
+    let about: [u32; 13] = [0; 13]
+    vk_check(Vulkan.surface_about(win.chip, win.surface, mut about), "ask about a window")?
+    win.w = about[2]
+    win.h = about[3]
+    if win.w == 0 || win.h == 0 { return }
+    // One more than it needs, so that there is one to draw on while another is shown. A most of 0 is no limit.
+    let count: u32 = if about[1] == 0 { about[0] + 1 } else { std.num.min(about[0] + 1, about[1]) }
+    let old: u64 = win.chain
+    let chain: u64 = 0
+    let made: i32 = Vulkan.create_chain(device, VkChainInfo { surface: win.surface, count, w: win.w, h: win.h, turn: about[10], old }, 0, mut chain)
+    win.chain = chain
+    Vulkan.destroy_chain(device, old, 0)
+    vk_check(made, "make pictures for a window")?
+
+    let images: [u64; 16] = [0; 16]
+    let n: u32 = 16
+    let got: i32 = Vulkan.chain_images(device, chain, mut n, mut images)
+    vk_check(got, "get a window's pictures")?
+    if got != 0 { fail Error { what: "the window has too many pictures" } }
+    for i in 0..n.to_u64() {
+        // It's in the list before it's whole, so that what there is of it is let go of if something fails.
+        win.shots.push(VkShot {})
+        let shot: VkShot = VkShot {}
+        let result: i32 = Vulkan.create_view(device, VkViewInfo { image: images[i] }, 0, mut shot.view)
+        if result >= 0 {
+            let views: u64 = Vulkan.put_words(win.base.room, [shot.view], 8)
+            result = Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: win.pass, views, w: win.w, h: win.h }, 0, mut shot.framebuffer)
+        }
+        if result >= 0 { result = Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut shot.drawn) }
+        win.shots[i] = shot
+        vk_check(result, "get a window's pictures ready to draw on")?
+    }
+    win.stale = false
+}
+
+/// Starts the window's next picture, all in the colour `clear` and of the size that the window has. It waits until the
+/// display is ready for one, so a loop runs at its rate. There is none while the window has no size, and now and then
+/// when that changes: just go on with the loop.
+pub fn VkWindow.begin(mut win: VkWindow, clear: Color) -> Option<VkFrame> needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return .None }
+    let (w, h) = win.size()
+    if w == 0 || h == 0 { return .None }
+    let base: VkBase = win.base
+    let done: i32 = Vulkan.wait_fence(base.device, 1, [win.fence], 1, VK_PATIENCE)
+    vk_check(done, "wait for a picture")?
+    // 2 is that it took too long.
+    if done == 2 { return .None }
+    if win.stale || w != win.w || h != win.h { vk_make_pictures(mut win)? }
+    if win.shots.is_empty() { return .None }
+
+    let index: u32 = 0
+    let next: i32 = Vulkan.next_image(base.device, win.chain, VK_PATIENCE, win.there, 0, mut index)
+    if next == VK_OUT_OF_DATE { win.stale = true; return .None }
+    vk_check(next, "get a window's next picture")?
+    if next == VK_SUBOPTIMAL { win.stale = true } else if next != 0 { return .None }
+    let shot: VkShot = win.shots[index.to_u64()]
+    vk_check(vk_start(base, win.commands, win.pass, shot.framebuffer, win.w, win.h, clear), "begin a picture")?
+    let shown: VkShown = VkShown { chain: win.chain, index, there: win.there, drawn: shot.drawn, fence: win.fence }
+    .Some(VkFrame { base, shown, commands: win.commands, image: 0, buffer: 0, format: VK_BGRA8, w: win.w, h: win.h, ready: false })
+}
+
+/// Has the chip draw the picture, and then the display show it.
+priv fn vk_show(base: VkBase, shown: VkShown, commands: u64) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    vk_check(Vulkan.end(commands), "end a picture")?
+    vk_check(Vulkan.reset_fence(base.device, 1, [shown.fence]), "begin to wait")?
+    let list: u64 = Vulkan.put_words(base.room, [commands, shown.there, shown.drawn, shown.chain], 32)
+    // Drawing (0x400) is what waits until the picture is there.
+    let stages: u64 = Vulkan.put_ints(base.room + 32, [0x400, shown.index], 8)
+    let info: VkSubmitInfo = VkSubmitInfo { wait_count: 1, waits: list + 8, stages, commands: list, signal_count: 1, signals: list + 16 }
+    vk_check(Vulkan.submit(base.queue, 1, info, shown.fence), "draw a picture")?
+    let result: i32 = Vulkan.present(base.queue, VkPresentInfo { waits: list + 16, chains: list + 24, indices: stages + 4 })
+    // The next `begin` sees that too, and makes new ones.
+    if result != VK_OUT_OF_DATE { vk_check(result, "show a picture")? }
+}

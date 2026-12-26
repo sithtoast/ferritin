@@ -1,0 +1,84 @@
+; The shaders in vulkan.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
+; They're handed how far the triangle has turned, and what to make its width and height smaller by.
+OpCapability Shader
+%glsl = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %corner "corner" %index %out %tint
+OpEntryPoint Fragment %paint "paint" %tint_in %color
+OpExecutionMode %paint OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %tint Location 0
+OpDecorate %tint_in Location 0
+OpDecorate %color Location 0
+OpDecorate %Handed Block
+OpMemberDecorate %Handed 0 Offset 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%three = OpConstant %uint 3
+%arr = OpTypeArray %v4 %three
+%Handed = OpTypeStruct %v4
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%push_Handed = OpTypePointer PushConstant %Handed
+%push_v4 = OpTypePointer PushConstant %v4
+%fn_arr = OpTypePointer Function %arr
+%fn_v4 = OpTypePointer Function %v4
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%i0 = OpConstant %int 0
+%r = OpConstant %float 0.75
+%third = OpConstant %float 2.0944
+%c95 = OpConstant %float 0.95
+%c65 = OpConstant %float 0.65
+%c55 = OpConstant %float 0.55
+%c25 = OpConstant %float 0.25
+%c20 = OpConstant %float 0.2
+%c15 = OpConstant %float 0.15
+%c05 = OpConstant %float 0.05
+%red = OpConstantComposite %v4 %c95 %c15 %c15 %f1
+%gold = OpConstantComposite %v4 %f1 %c65 %c20 %f1
+%wine = OpConstantComposite %v4 %c55 %c05 %c25 %f1
+%tints = OpConstantComposite %arr %red %gold %wine
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%tint = OpVariable %out_v4 Output
+%tint_in = OpVariable %in_v4 Input
+%color = OpVariable %out_v4 Output
+%handed = OpVariable %push_Handed PushConstant
+%corner = OpFunction %void None %fn
+%l1 = OpLabel
+%table = OpVariable %fn_arr Function %tints
+%i = OpLoad %int %index
+%q = OpAccessChain %push_v4 %handed %i0
+%h = OpLoad %v4 %q
+%angle = OpCompositeExtract %float %h 0
+%wide = OpCompositeExtract %float %h 1
+%high = OpCompositeExtract %float %h 2
+%fi = OpConvertSToF %float %i
+%part = OpFMul %float %fi %third
+%t = OpFAdd %float %angle %part
+%sin = OpExtInst %float %glsl Sin %t
+%cos = OpExtInst %float %glsl Cos %t
+%x1 = OpFMul %float %sin %r
+%x = OpFMul %float %x1 %wide
+%y1 = OpFMul %float %cos %r
+%y = OpFMul %float %y1 %high
+%pos = OpCompositeConstruct %v4 %x %y %f0 %f1
+OpStore %out %pos
+%p = OpAccessChain %fn_v4 %table %i
+%c = OpLoad %v4 %p
+OpStore %tint %c
+OpReturn
+OpFunctionEnd
+%paint = OpFunction %void None %fn
+%l2 = OpLabel
+%it = OpLoad %v4 %tint_in
+OpStore %color %it
+OpReturn
+OpFunctionEnd

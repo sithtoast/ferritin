@@ -1,0 +1,174 @@
+/// Draws on pictures in memory with Vulkan, and looks at the pixels. These need Windows, and pass elsewhere without
+/// drawing anything.
+namespace ichor
+
+/// `vulkan_tests.spvasm`: `corner` covers the top left quarter, and `paint` gives it the colour it's handed.
+priv const VK_TEST_SHADERS: [u32; 221] = [
+    0x07230203, 0x00010300, 0x00070000, 0x00000027, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+    0x0007000f, 0x00000000, 0x00000001, 0x6e726f63, 0x00007265, 0x00000002, 0x00000003, 0x0006000f, 0x00000004, 0x00000004,
+    0x6e696170, 0x00000074, 0x00000005, 0x00030010, 0x00000004, 0x00000007, 0x00040047, 0x00000002, 0x0000000b, 0x0000002a,
+    0x00040047, 0x00000003, 0x0000000b, 0x00000000, 0x00040047, 0x00000005, 0x0000001e, 0x00000000, 0x00030047, 0x00000006,
+    0x00000002, 0x00050048, 0x00000006, 0x00000000, 0x00000023, 0x00000000, 0x00020013, 0x00000007, 0x00030021, 0x00000008,
+    0x00000007, 0x00040015, 0x00000009, 0x00000020, 0x00000001, 0x00040015, 0x0000000a, 0x00000020, 0x00000000, 0x00030016,
+    0x0000000b, 0x00000020, 0x00040017, 0x0000000c, 0x0000000b, 0x00000004, 0x0004002b, 0x0000000a, 0x0000000d, 0x00000006,
+    0x0004001c, 0x0000000e, 0x0000000c, 0x0000000d, 0x0003001e, 0x00000006, 0x0000000c, 0x00040020, 0x0000000f, 0x00000001,
+    0x00000009, 0x00040020, 0x00000010, 0x00000003, 0x0000000c, 0x00040020, 0x00000011, 0x00000009, 0x00000006, 0x00040020,
+    0x00000012, 0x00000009, 0x0000000c, 0x00040020, 0x00000013, 0x00000007, 0x0000000e, 0x00040020, 0x00000014, 0x00000007,
+    0x0000000c, 0x0004002b, 0x0000000b, 0x00000015, 0xbf800000, 0x0004002b, 0x0000000b, 0x00000016, 0x00000000, 0x0004002b,
+    0x0000000b, 0x00000017, 0x3f800000, 0x0004002b, 0x00000009, 0x00000018, 0x00000000, 0x0007002c, 0x0000000c, 0x00000019,
+    0x00000015, 0x00000016, 0x00000016, 0x00000017, 0x0007002c, 0x0000000c, 0x0000001a, 0x00000016, 0x00000016, 0x00000016,
+    0x00000017, 0x0007002c, 0x0000000c, 0x0000001b, 0x00000015, 0x00000017, 0x00000016, 0x00000017, 0x0007002c, 0x0000000c,
+    0x0000001c, 0x00000016, 0x00000017, 0x00000016, 0x00000017, 0x0009002c, 0x0000000e, 0x0000001d, 0x00000019, 0x0000001a,
+    0x0000001b, 0x0000001b, 0x0000001a, 0x0000001c, 0x0004003b, 0x0000000f, 0x00000002, 0x00000001, 0x0004003b, 0x00000010,
+    0x00000003, 0x00000003, 0x0004003b, 0x00000010, 0x00000005, 0x00000003, 0x0004003b, 0x00000011, 0x0000001e, 0x00000009,
+    0x00050036, 0x00000007, 0x00000001, 0x00000000, 0x00000008, 0x000200f8, 0x0000001f, 0x0005003b, 0x00000013, 0x00000020,
+    0x00000007, 0x0000001d, 0x0004003d, 0x00000009, 0x00000021, 0x00000002, 0x00050041, 0x00000014, 0x00000022, 0x00000020,
+    0x00000021, 0x0004003d, 0x0000000c, 0x00000023, 0x00000022, 0x0003003e, 0x00000003, 0x00000023, 0x000100fd, 0x00010038,
+    0x00050036, 0x00000007, 0x00000004, 0x00000000, 0x00000008, 0x000200f8, 0x00000024, 0x00050041, 0x00000012, 0x00000025,
+    0x0000001e, 0x00000018, 0x0004003d, 0x0000000c, 0x00000026, 0x00000025, 0x0003003e, 0x00000005, 0x00000026, 0x000100fd,
+    0x00010038,
+]
+
+/// Blue, green, red and alpha of a pixel.
+priv fn vk_pixel(all: [u8], wide: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i: u64 = (y * wide + x) * 4
+    (all[i], all[i + 1], all[i + 2], all[i + 3])
+}
+
+test "Vulkan clears a picture" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let all = vulkan_clear(37, 5, Color { r: 1.0, g: 0.6, b: 0.2, a: 0.8 })?
+        assert all.len() == 37 * 5 * 4
+        for i in 0..37 * 5u64 { assert vk_pixel(all, 37, i % 37, i / 37) == (51, 153, 255, 204) }
+    }
+}
+
+test "Vulkan draws what the shaders say, in the colour they were handed" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        assert !d.name().is_empty()
+        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(16, 8)?
+        defer t.close()
+        for green in [1.0f32, 0.0f32] {
+            let f = t.begin(Color { r: 0.2 })?
+            f.use_pipeline(p)
+            f.set_floats([0.0f32, green, 1.0f32, 1.0f32])
+            f.draw(0, 6)
+            f.draw(0, 0)
+            f.finish()?
+            let all = t.read()
+            let want: u8 = if green > 0.5 { 255 } else { 0 }
+            for i in 0..16 * 8u64 {
+                let (x, y) = (i % 16, i / 16)
+                assert vk_pixel(all, 16, x, y) == (if x < 8 && y < 4 { (255u8, want, 0u8, 255u8) } else { (0u8, 0u8, 51u8, 255u8) })
+            }
+        }
+        // Nothing is left of what was drawn before.
+        t.begin(Color {})?.finish()?
+        assert vk_pixel(t.read(), 16, 0, 0) == (0, 0, 0, 255)
+    }
+}
+
+test "Vulkan draws on two pictures at once" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let a = d.target(4, 4)?
+        defer a.close()
+        let b = d.target(8, 2)?
+        defer b.close()
+        let f = a.begin(Color {})?
+        let g = match try b.begin(Color { r: 1.0 }) {
+            .Ok(g) => g
+            .Err(e) => { f.finish()?; fail e }
+        }
+        f.use_pipeline(p)
+        g.use_pipeline(p)
+        f.set_floats([0.0f32, 1.0f32, 0.0f32, 1.0f32])
+        g.set_floats([0.0f32, 0.0f32, 1.0f32, 1.0f32])
+        f.draw(0, 6)
+        g.draw(0, 6)
+        let (second, first) = (try g.finish(), try f.finish())
+        second?
+        first?
+        assert vk_pixel(a.read(), 4, 1, 1) == (0, 255, 0, 255)
+        assert vk_pixel(a.read(), 4, 2, 2) == (0, 0, 0, 255)
+        assert vk_pixel(b.read(), 8, 3, 0) == (255, 0, 0, 255)
+        assert vk_pixel(b.read(), 8, 4, 1) == (0, 0, 255, 255)
+    }
+}
+
+test "Vulkan says what's wrong with shaders and sizes" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        for (v, f, says) in [("no_such", "paint", "there is no vertex shader called no_such"), ("corne", "paint", "there is no vertex shader called corne"), ("corner", "corner", "there is no fragment shader called corner")] {
+            let why: str = try { d.pipeline(VK_TEST_SHADERS, v, f, .Bgra8)?.close(); "" } catch { Error { what } => what }
+            assert why == says
+        }
+        let why: str = try { d.pipeline([1u32, 2, 3, 4, 5, 6], "corner", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }
+        assert why == "that isn't SPIR-V"
+        for (w, h) in [(0u32, 5u32), (5, 0), (4097, 1)] {
+            let why: str = try { d.target(w, h)?.close(); "" } catch { Error { what } => what }
+            assert why.starts_with("a picture can't be")
+        }
+        // The biggest one there can be.
+        let t = d.target(4096, 4096)?
+        defer t.close()
+        t.begin(Color { b: 1.0 })?.finish()?
+        assert vk_pixel(t.read(), 4096, 4095, 4095) == (255, 0, 0, 255)
+    }
+}
+
+test "keys on Windows have the names of their places" {
+    assert win_key(0x11) == .Some(.W)
+    assert win_key(0x48) == .Some(.Pad8)
+    assert win_key(0x148) == .Some(.Up)
+    assert win_key(0x1c) == .Some(.Return)
+    assert win_key(0x11c) == .Some(.PadEnter)
+    assert win_key(0x56) == .Some(.Section)
+    assert win_key(0x3a) == .None
+    assert win_key(0x15d) == .Some(.Other { code: 0x15d })
+    // No two places have the same name, but for the right shift key, which comes in two ways.
+    let seen: Vec<Key> = []
+    for place in 0..0x200u64 {
+        if place != 0x136 && win_key(place) is .Some(key) {
+            assert !seen.contains(key)
+            seen.push(key)
+        }
+    }
+}
+
+test "text on Windows can come in halves" {
+    let half: u16 = 0
+    assert win_text(0x41, mut half) == .Some("A")
+    assert win_text(0xe9, mut half) == .Some("é")
+    assert win_text(0xd83d, mut half) == .None
+    assert win_text(0xde00, mut half) == .Some("😀")
+    // A half on its own is nothing, and doesn't spoil what follows.
+    assert win_text(0xd83d, mut half) == .None
+    assert win_text(0x42, mut half) == .Some("B")
+    assert win_text(0xde00, mut half) == .None
+}
+
+test "places and buttons on Windows" {
+    assert win_short(5) == 5.0f32
+    assert win_short(0xffff) == -1.0f32
+    assert win_short(0x1_8000) == -32768.0f32
+    assert win_long(0x7_0000_0005) == 5.0
+    assert win_long(0xffff_ffff) == -1.0
+    assert win_button(0x201, 0) == .Some((.Left, true))
+    assert win_button(0x208, 0) == .Some((.Middle, false))
+    // The ones on the side: 1 is back.
+    assert win_button(0x20b, 1) == .Some((.Other { number: 3 }, true))
+    assert win_button(0x203, 0) == .None
+}

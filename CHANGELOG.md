@@ -4,6 +4,7 @@
 
 - `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
 - `pipeline_with` makes pipelines that mix a colour with what's there, for glass, smoke, soft edges and light, with depth or without. There's an example with smoke and sparks.
+- The experiment with Vulkan, on Windows only, also draws: `open_vulkan` draws triangles in a window or in a picture in memory, with shaders in SPIR-V. The window hears the keys and the mouse, with the same events as on macOS. Shaders can read up to four textures, which are written and drawn on as with Metal. The examples are `vulkan`, `vulkan_picture` and `vulkan_glow`.
 
 ## 0.1.0 - 2026-12-26
 

@@ -1,0 +1,204 @@
+; The shaders in vulkan_glow.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
+; `corner` is handed how far the triangles have gone, which of them this is, and what to make its width and height smaller
+; by. `all_of_it` covers everything with one triangle. `blur` is handed how far it is from one pixel to the next, and takes
+; the middle of 17 in a row, those in the middle most. `shine` makes texture 0 brighter.
+OpCapability Shader
+%glsl = OpExtInstImport "GLSL.std.450"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %corner "corner" %index %out %tint
+OpEntryPoint Fragment %paint "paint" %tint_in %color
+OpEntryPoint Vertex %all_of_it "all_of_it" %index %out %on
+OpEntryPoint Fragment %blur "blur" %on_in %color
+OpEntryPoint Fragment %shine "shine" %on_in %color
+OpExecutionMode %paint OriginUpperLeft
+OpExecutionMode %blur OriginUpperLeft
+OpExecutionMode %shine OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %tint Location 0
+OpDecorate %tint_in Location 0
+OpDecorate %on Location 0
+OpDecorate %on_in Location 0
+OpDecorate %color Location 0
+OpDecorate %Handed Block
+OpMemberDecorate %Handed 0 Offset 0
+OpDecorate %from DescriptorSet 0
+OpDecorate %from Binding 0
+OpDecorate %smooth DescriptorSet 0
+OpDecorate %smooth Binding 2
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%bool = OpTypeBool
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%three = OpConstant %uint 3
+%spots = OpTypeArray %v2 %three
+%Handed = OpTypeStruct %v4
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%sampler = OpTypeSampler
+%both = OpTypeSampledImage %image
+%in_int = OpTypePointer Input %int
+%in_v2 = OpTypePointer Input %v2
+%in_v4 = OpTypePointer Input %v4
+%out_v2 = OpTypePointer Output %v2
+%out_v4 = OpTypePointer Output %v4
+%push_Handed = OpTypePointer PushConstant %Handed
+%push_v4 = OpTypePointer PushConstant %v4
+%is_image = OpTypePointer UniformConstant %image
+%is_sampler = OpTypePointer UniformConstant %sampler
+%fn_spots = OpTypePointer Function %spots
+%fn_v2 = OpTypePointer Function %v2
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%f2 = OpConstant %float 2
+%n1 = OpConstant %float -1
+%n2 = OpConstant %float -2
+%i0 = OpConstant %int 0
+%i1 = OpConstant %int 1
+%from_i = OpConstant %int -8
+%to_i = OpConstant %int 8
+; A fifth and a third of a turn.
+%fifth = OpConstant %float 1.2566
+%third = OpConstant %float 2.0944
+%slow = OpConstant %float 0.5
+%fast = OpConstant %float 1.5
+%far = OpConstant %float 0.6
+%near = OpConstant %float 0.17
+%dim = OpConstant %float 0.55
+%wave = OpConstant %float 0.45
+%green = OpConstant %float 2.1
+%blue = OpConstant %float 4.2
+; How fast the blur fades, and one over all of its 17 parts together.
+%fades = OpConstant %float -0.03125
+%share = OpConstant %float 0.103152619
+%strong = OpConstant %float 1.8
+%colors = OpConstantComposite %v4 %f0 %green %blue %f0
+%dims = OpConstantComposite %v4 %dim %dim %dim %f1
+%waves = OpConstantComposite %v4 %wave %wave %wave %f0
+%nothing = OpConstantComposite %v4 %f0 %f0 %f0 %f0
+%shares = OpConstantComposite %v4 %share %share %share %share
+%back_r = OpConstant %float 0.05
+%back_g = OpConstant %float 0.04
+%back_b = OpConstant %float 0.07
+%back = OpConstantComposite %v4 %back_r %back_g %back_b %f1
+%brighter = OpConstantComposite %v4 %strong %strong %strong %f0
+%s0 = OpConstantComposite %v2 %f0 %f0
+%s1 = OpConstantComposite %v2 %f2 %f0
+%s2 = OpConstantComposite %v2 %f0 %f2
+%three_spots = OpConstantComposite %spots %s0 %s1 %s2
+%flip = OpConstantComposite %v2 %f2 %n2
+%shift = OpConstantComposite %v2 %n1 %f1
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%tint = OpVariable %out_v4 Output
+%tint_in = OpVariable %in_v4 Input
+%on = OpVariable %out_v2 Output
+%on_in = OpVariable %in_v2 Input
+%color = OpVariable %out_v4 Output
+%handed = OpVariable %push_Handed PushConstant
+%from = OpVariable %is_image UniformConstant
+%smooth = OpVariable %is_sampler UniformConstant
+%corner = OpFunction %void None %fn
+%l1 = OpLabel
+%hp = OpAccessChain %push_v4 %handed %i0
+%h = OpLoad %v4 %hp
+%turn = OpCompositeExtract %float %h 0
+%number = OpCompositeExtract %float %h 1
+%fit = OpVectorShuffle %v2 %h %h 2 3
+%ci = OpLoad %int %index
+%cf = OpConvertSToF %float %ci
+%its = OpFMul %float %number %fifth
+%r1 = OpFMul %float %turn %slow
+%round = OpFAdd %float %r1 %its
+%o1 = OpFMul %float %turn %fast
+%o2 = OpFMul %float %cf %third
+%own = OpFAdd %float %o1 %o2
+%rs = OpExtInst %float %glsl Sin %round
+%rc = OpExtInst %float %glsl Cos %round
+%os = OpExtInst %float %glsl Sin %own
+%oc = OpExtInst %float %glsl Cos %own
+%rv = OpCompositeConstruct %v2 %rs %rc
+%ov = OpCompositeConstruct %v2 %os %oc
+%rv2 = OpVectorTimesScalar %v2 %rv %far
+%ov2 = OpVectorTimesScalar %v2 %ov %near
+%at1 = OpFAdd %v2 %rv2 %ov2
+%at = OpFMul %v2 %at1 %fit
+%place = OpCompositeConstruct %v4 %at %f0 %f1
+OpStore %out %place
+%nv = OpCompositeConstruct %v4 %its %its %its %its
+%cv = OpFAdd %v4 %nv %colors
+%cw = OpExtInst %v4 %glsl Cos %cv
+%cx = OpFMul %v4 %cw %waves
+%cy = OpFAdd %v4 %cx %dims
+OpStore %tint %cy
+OpReturn
+OpFunctionEnd
+%paint = OpFunction %void None %fn
+%l2 = OpLabel
+%pt = OpLoad %v4 %tint_in
+OpStore %color %pt
+OpReturn
+OpFunctionEnd
+%all_of_it = OpFunction %void None %fn
+%l3 = OpLabel
+%table = OpVariable %fn_spots Function %three_spots
+%ai = OpLoad %int %index
+%ap = OpAccessChain %fn_v2 %table %ai
+%spot = OpLoad %v2 %ap
+OpStore %on %spot
+%a1 = OpFMul %v2 %spot %flip
+%a2 = OpFAdd %v2 %a1 %shift
+%a3 = OpCompositeConstruct %v4 %a2 %f0 %f1
+OpStore %out %a3
+OpReturn
+OpFunctionEnd
+%blur = OpFunction %void None %fn
+%l4 = OpLabel
+%bp = OpAccessChain %push_v4 %handed %i0
+%bh = OpLoad %v4 %bp
+%apart = OpVectorShuffle %v2 %bh %bh 0 1
+%b_at = OpLoad %v2 %on_in
+%b_t = OpLoad %image %from
+%b_w = OpLoad %sampler %smooth
+OpBranch %head
+%head = OpLabel
+%i = OpPhi %int %from_i %l4 %next %go_on
+%sum = OpPhi %v4 %nothing %l4 %sum2 %go_on
+%less = OpSLessThanEqual %bool %i %to_i
+OpLoopMerge %done %go_on None
+OpBranchConditional %less %body %done
+%body = OpLabel
+%fi = OpConvertSToF %float %i
+%fii = OpFMul %float %fi %fi
+%fe = OpFMul %float %fii %fades
+%part = OpExtInst %float %glsl Exp %fe
+%away = OpVectorTimesScalar %v2 %apart %fi
+%there = OpFAdd %v2 %b_at %away
+%b_b = OpSampledImage %both %b_t %b_w
+%b_c = OpImageSampleExplicitLod %v4 %b_b %there Lod %f0
+%b_p = OpVectorTimesScalar %v4 %b_c %part
+%sum2 = OpFAdd %v4 %sum %b_p
+OpBranch %go_on
+%go_on = OpLabel
+%next = OpIAdd %int %i %i1
+OpBranch %head
+%done = OpLabel
+%b_all = OpFMul %v4 %sum %shares
+OpStore %color %b_all
+OpReturn
+OpFunctionEnd
+%shine = OpFunction %void None %fn
+%l5 = OpLabel
+%s_at = OpLoad %v2 %on_in
+%s_t = OpLoad %image %from
+%s_w = OpLoad %sampler %smooth
+%s_b = OpSampledImage %both %s_t %s_w
+%s_c = OpImageSampleImplicitLod %v4 %s_b %s_at
+%s_m = OpFMul %v4 %s_c %brighter
+%s_all = OpFAdd %v4 %s_m %back
+OpStore %color %s_all
+OpReturn
+OpFunctionEnd
