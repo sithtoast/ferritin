@@ -3,7 +3,7 @@ namespace ichor
 
 @repr(C) @derive(Copy)
 pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
-@repr(C) @derive(Copy)
+@repr(C) @derive(Copy, Eq)
 priv struct Point { x: f64, y: f64 }
 @repr(C) @derive(Copy)
 priv struct Size { w: f64, h: f64 }
@@ -40,6 +40,12 @@ pub shareable extern service Mac {
     priv fn close_pool(pool: u64) = "objc_autoreleasePoolPop"
     @target(os: "macos")
     priv fn on_main() -> i32 = "pthread_main_np"
+    /// Whether the pointer goes where the mouse does.
+    @target(os: "macos")
+    priv fn join_pointer(on: u32) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+    /// Puts the pointer somewhere, in points from the top left of the first screen.
+    @target(os: "macos")
+    priv fn put_pointer(move at: Point) -> i32 = "CGWarpMouseCursorPosition"
 
     @target(os: "macos")
     priv fn send(to: u64, s: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"

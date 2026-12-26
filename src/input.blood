@@ -39,6 +39,9 @@ pub enum Event {
     Button { button: Button, down: bool, x: f32, y: f32 },
     /// The mouse is somewhere else now. While a button is held, that can be outside of the window.
     Moved { x: f32, y: f32 },
+    /// How far the mouse went while `lock_mouse` keeps the pointer where it is. This comes in place of `Moved`, and moving
+    /// to the right and down is above 0.
+    MovedBy { x: f32, y: f32 },
     /// The wheel turned, in its own steps: up and to the left are above 0. A trackpad gives small parts of a step.
     Wheel { x: f32, y: f32 },
 }
@@ -68,6 +71,35 @@ priv fn note_move(mut i: Input, x: f32, y: f32) {
     let n: u64 = i.events.len()
     if n > 0 && i.events[n - 1] is .Moved { .. } { i.events.truncate(n - 1) }
     i.events.push(.Moved { x, y })
+}
+
+/// Those that follow each other add up.
+priv fn note_move_by(mut i: Input, x: f32, y: f32) {
+    let n: u64 = i.events.len()
+    let (all_x, all_y) = (x, y)
+    if n > 0 && i.events[n - 1] is .MovedBy { x: a, y: b } { all_x += a; all_y += b; i.events.truncate(n - 1) }
+    i.events.push(.MovedBy { x: all_x, y: all_y })
+}
+
+/// What a program wants of the pointer, and how it is.
+@derive(Copy)
+priv struct Pointer {
+    lock: bool = false
+    hide: bool = false
+    locked: bool = false
+    hidden: bool = false
+    /// Where it was before, and where it's kept, in points from the top left of the first screen.
+    from: Point = Point { x: 0.0, y: 0.0 }
+    middle: Point = Point { x: 0.0, y: 0.0 }
+    /// The next move has the way that this package has put the pointer in it.
+    jumped: bool = false
+}
+
+/// Whether the pointer should be locked and hidden now. It's only ever kept from someone who uses this window. `busy` is
+/// that a button is held that didn't go down in the picture, such as on the title, to move the window.
+priv fn pointer_wants(p: Pointer, has_keys: bool, busy: bool, inside: bool) -> (bool, bool) {
+    let locked: bool = p.lock && has_keys && (p.locked || !busy)
+    (locked, locked || (p.hide && has_keys && inside))
 }
 
 /// Lets go of everything. Once another window has the keys, nobody says when they go up.

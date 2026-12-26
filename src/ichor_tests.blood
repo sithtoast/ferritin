@@ -565,3 +565,29 @@ test "tells the buttons of the mouse apart" {
     assert button_of(25, 2) == .Middle
     assert button_of(26, 3) == .Other { number: 3 }
 }
+
+test "how far a locked mouse goes adds up" {
+    let i = new_input()
+    note_move_by(mut i, 1.0f32, -2.0f32)
+    note_move_by(mut i, 3.0f32, 0.5f32)
+    note_key(mut i, .W, true, false)
+    note_move_by(mut i, -1.0f32, 0.0f32)
+    let want: [Event; 3] = [.MovedBy { x: 4.0f32, y: -1.5f32 }, .Key { key: .W, down: true, again: false }, .MovedBy { x: -1.0f32, y: 0.0f32 }]
+    assert told(mut i) == want
+}
+
+test "the pointer is only kept from someone who uses the window" {
+    let free = Pointer {}
+    assert pointer_wants(free, true, false, true) == (false, false)
+    let lock = Pointer { lock: true }
+    assert pointer_wants(lock, true, false, false) == (true, true)
+    assert pointer_wants(lock, false, false, true) == (false, false)
+    // Someone is moving the window by its title. A click while it's locked already changes nothing.
+    assert pointer_wants(lock, true, true, false) == (false, false)
+    assert pointer_wants(Pointer { lock: true, locked: true }, true, true, true) == (true, true)
+    assert pointer_wants(Pointer { lock: true, locked: true, hidden: true }, false, false, true) == (false, false)
+    let hide = Pointer { hide: true }
+    assert pointer_wants(hide, true, false, true) == (false, true)
+    assert pointer_wants(hide, true, false, false) == (false, false)
+    assert pointer_wants(hide, false, false, true) == (false, false)
+}

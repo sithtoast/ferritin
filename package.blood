@@ -12,8 +12,9 @@ Package {
             "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "class_addIvar",
             "object_getInstanceVariable", "object_setInstanceVariable",
             "memcpy", "pthread_main_np",
+            "CGAssociateMouseAndMouseCursorPosition", "CGWarpMouseCursorPosition",
             "ichor_window_closing",
         ]
-        macos: Link { frameworks: ["AppKit", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
     }
 }

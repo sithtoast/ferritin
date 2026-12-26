@@ -1,5 +1,6 @@
 /// Two cubes that turn, one through the other, in a window. Drag them or hold the arrow keys to look from elsewhere, turn
-/// the wheel to come nearer, and press space to stop them. Escape closes the window, and so does `ICHOR_SECONDS=3` after that
+/// the wheel to come nearer, and press space to stop them. M locks the mouse, to look around by moving
+/// it, and lets go of it again. Escape closes the window, and so does `ICHOR_SECONDS=3` after that
 /// long.
 namespace ichor.examples.cube
 
@@ -103,6 +104,7 @@ priv struct View {
     above: f32 = 0.0f32
     away: f32 = 4.0f32
     stopped: bool = false
+    locked: bool = false
     done: bool = false
     /// Where the mouse was.
     x: f32 = 0.0f32
@@ -110,11 +112,13 @@ priv struct View {
 }
 
 /// Goes by what was done with the keys and the mouse, `passed` seconds after the last time.
-priv fn look_around(mut v: View, mut window: ichor.Window, passed: f32) {
+priv fn look_around(mut v: View, mut window: ichor.Window, passed: f32) needs { ichor.Mac } {
     for event in window.take_events() {
         match event {
             .Key { key: .Escape, down: true, .. } => v.done = true,
             .Key { key: .Space, down: true, again: false } => v.stopped = !v.stopped,
+            .Key { key: .M, down: true, again: false } => { v.locked = !v.locked; window.lock_mouse(v.locked) },
+            .MovedBy { x, y } => { v.around -= x * 0.002f32; v.above -= y * 0.002f32 },
             .Button { x, y, .. } => { v.x = x; v.y = y },
             .Moved { x, y } => {
                 if window.is_pressed(.Left) { v.around -= (x - v.x) * 0.005f32; v.above -= (y - v.y) * 0.005f32 }
