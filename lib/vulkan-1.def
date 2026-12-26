@@ -4,12 +4,16 @@ LIBRARY vulkan-1.dll
 EXPORTS
     vkAcquireNextImageKHR
     vkAllocateCommandBuffers
+    vkAllocateDescriptorSets
     vkAllocateMemory
     vkBeginCommandBuffer
     vkBindBufferMemory
     vkBindImageMemory
     vkCmdBeginRenderPass
+    vkCmdBindDescriptorSets
     vkCmdBindPipeline
+    vkCmdClearColorImage
+    vkCmdCopyBufferToImage
     vkCmdCopyImageToBuffer
     vkCmdDraw
     vkCmdEndRenderPass
@@ -19,6 +23,8 @@ EXPORTS
     vkCmdSetViewport
     vkCreateBuffer
     vkCreateCommandPool
+    vkCreateDescriptorPool
+    vkCreateDescriptorSetLayout
     vkCreateDevice
     vkCreateFence
     vkCreateFramebuffer
@@ -28,12 +34,15 @@ EXPORTS
     vkCreateInstance
     vkCreatePipelineLayout
     vkCreateRenderPass
+    vkCreateSampler
     vkCreateSemaphore
     vkCreateShaderModule
     vkCreateSwapchainKHR
     vkCreateWin32SurfaceKHR
     vkDestroyBuffer
     vkDestroyCommandPool
+    vkDestroyDescriptorPool
+    vkDestroyDescriptorSetLayout
     vkDestroyDevice
     vkDestroyFence
     vkDestroyFramebuffer
@@ -43,6 +52,7 @@ EXPORTS
     vkDestroyPipeline
     vkDestroyPipelineLayout
     vkDestroyRenderPass
+    vkDestroySampler
     vkDestroySemaphore
     vkDestroyShaderModule
     vkDestroySurfaceKHR
@@ -53,6 +63,7 @@ EXPORTS
     vkFreeMemory
     vkGetBufferMemoryRequirements
     vkGetDeviceQueue
+    vkGetFenceStatus
     vkGetImageMemoryRequirements
     vkGetPhysicalDeviceMemoryProperties
     vkGetPhysicalDeviceProperties
@@ -66,4 +77,5 @@ EXPORTS
     vkQueueSubmit
     vkQueueWaitIdle
     vkResetFences
+    vkUpdateDescriptorSets
     vkWaitForFences

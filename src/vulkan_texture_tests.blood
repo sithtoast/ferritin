@@ -1,0 +1,273 @@
+/// Has Vulkan's shaders read textures, and looks at the pixels. These need Windows, and pass elsewhere without drawing
+/// anything.
+namespace ichor
+
+/// `vulkan_texture_tests.spvasm`: `cover` covers the whole picture, `show` paints texture 0, `four` the red of all four, and
+/// `ways` the red of texture 0 in each way to read it.
+priv const VK_TEXTURE_SHADERS: [u32; 719] = [
+    0x07230203, 0x00010300, 0x00070000, 0x0000007b, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+    0x0009000f, 0x00000000, 0x00000001, 0x65766f63, 0x00000072, 0x00000002, 0x00000003, 0x00000004, 0x00000005, 0x0007000f,
+    0x00000004, 0x00000006, 0x776f6873, 0x00000000, 0x00000007, 0x00000008, 0x0008000f, 0x00000004, 0x00000009, 0x72756f66,
+    0x00000000, 0x00000007, 0x0000000a, 0x00000008, 0x0006000f, 0x00000004, 0x0000000b, 0x73796177, 0x00000000, 0x00000008,
+    0x00030010, 0x00000006, 0x00000007, 0x00030010, 0x00000009, 0x00000007, 0x00030010, 0x0000000b, 0x00000007, 0x00040047,
+    0x00000002, 0x0000000b, 0x0000002a, 0x00040047, 0x00000003, 0x0000000b, 0x00000000, 0x00040047, 0x00000004, 0x0000001e,
+    0x00000000, 0x00040047, 0x00000005, 0x0000001e, 0x00000001, 0x00040047, 0x00000007, 0x0000001e, 0x00000000, 0x00040047,
+    0x0000000a, 0x0000001e, 0x00000001, 0x00040047, 0x00000008, 0x0000001e, 0x00000000, 0x00030047, 0x0000000c, 0x00000002,
+    0x00050048, 0x0000000c, 0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x0000000d, 0x00000022, 0x00000000, 0x00040047,
+    0x0000000d, 0x00000021, 0x00000000, 0x00040047, 0x0000000e, 0x00000022, 0x00000001, 0x00040047, 0x0000000e, 0x00000021,
+    0x00000000, 0x00040047, 0x0000000f, 0x00000022, 0x00000002, 0x00040047, 0x0000000f, 0x00000021, 0x00000000, 0x00040047,
+    0x00000010, 0x00000022, 0x00000003, 0x00040047, 0x00000010, 0x00000021, 0x00000000, 0x00040047, 0x00000011, 0x00000022,
+    0x00000000, 0x00040047, 0x00000011, 0x00000021, 0x00000001, 0x00040047, 0x00000012, 0x00000022, 0x00000000, 0x00040047,
+    0x00000012, 0x00000021, 0x00000002, 0x00040047, 0x00000013, 0x00000022, 0x00000000, 0x00040047, 0x00000013, 0x00000021,
+    0x00000003, 0x00040047, 0x00000014, 0x00000022, 0x00000000, 0x00040047, 0x00000014, 0x00000021, 0x00000004, 0x00020013,
+    0x00000015, 0x00030021, 0x00000016, 0x00000015, 0x00040015, 0x00000017, 0x00000020, 0x00000001, 0x00040015, 0x00000018,
+    0x00000020, 0x00000000, 0x00030016, 0x00000019, 0x00000020, 0x00040017, 0x0000001a, 0x00000019, 0x00000002, 0x00040017,
+    0x0000001b, 0x00000019, 0x00000004, 0x0004002b, 0x00000018, 0x0000001c, 0x00000006, 0x0004001c, 0x0000001d, 0x0000001b,
+    0x0000001c, 0x0003001e, 0x0000000c, 0x0000001a, 0x00090019, 0x0000001e, 0x00000019, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000001, 0x00000000, 0x0002001a, 0x0000001f, 0x0003001b, 0x00000020, 0x0000001e, 0x00040020, 0x00000021,
+    0x00000001, 0x00000017, 0x00040020, 0x00000022, 0x00000001, 0x00000019, 0x00040020, 0x00000023, 0x00000001, 0x0000001a,
+    0x00040020, 0x00000024, 0x00000003, 0x00000019, 0x00040020, 0x00000025, 0x00000003, 0x0000001a, 0x00040020, 0x00000026,
+    0x00000003, 0x0000001b, 0x00040020, 0x00000027, 0x00000009, 0x0000000c, 0x00040020, 0x00000028, 0x00000009, 0x0000001a,
+    0x00040020, 0x00000029, 0x00000000, 0x0000001e, 0x00040020, 0x0000002a, 0x00000000, 0x0000001f, 0x00040020, 0x0000002b,
+    0x00000007, 0x0000001d, 0x00040020, 0x0000002c, 0x00000007, 0x0000001b, 0x0004002b, 0x00000019, 0x0000002d, 0xbf800000,
+    0x0004002b, 0x00000019, 0x0000002e, 0x00000000, 0x0004002b, 0x00000019, 0x0000002f, 0x3f000000, 0x0004002b, 0x00000019,
+    0x00000030, 0xbf000000, 0x0004002b, 0x00000019, 0x00000031, 0x3f800000, 0x0004002b, 0x00000017, 0x00000032, 0x00000000,
+    0x0005002c, 0x0000001a, 0x00000033, 0x0000002e, 0x0000002e, 0x0005002c, 0x0000001a, 0x00000034, 0x0000002f, 0x0000002f,
+    0x0005002c, 0x0000001a, 0x00000035, 0x0000002f, 0x00000030, 0x0007002c, 0x0000001b, 0x00000036, 0x0000002d, 0x0000002d,
+    0x0000002e, 0x00000031, 0x0007002c, 0x0000001b, 0x00000037, 0x00000031, 0x0000002d, 0x0000002e, 0x00000031, 0x0007002c,
+    0x0000001b, 0x00000038, 0x0000002d, 0x00000031, 0x0000002e, 0x00000031, 0x0007002c, 0x0000001b, 0x00000039, 0x00000031,
+    0x00000031, 0x0000002e, 0x00000031, 0x0009002c, 0x0000001d, 0x0000003a, 0x00000036, 0x00000037, 0x00000038, 0x00000038,
+    0x00000037, 0x00000039, 0x0004003b, 0x00000021, 0x00000002, 0x00000001, 0x0004003b, 0x00000026, 0x00000003, 0x00000003,
+    0x0004003b, 0x00000025, 0x00000004, 0x00000003, 0x0004003b, 0x00000024, 0x00000005, 0x00000003, 0x0004003b, 0x00000023,
+    0x00000007, 0x00000001, 0x0004003b, 0x00000022, 0x0000000a, 0x00000001, 0x0004003b, 0x00000026, 0x00000008, 0x00000003,
+    0x0004003b, 0x00000027, 0x0000003b, 0x00000009, 0x0004003b, 0x00000029, 0x0000000d, 0x00000000, 0x0004003b, 0x00000029,
+    0x0000000e, 0x00000000, 0x0004003b, 0x00000029, 0x0000000f, 0x00000000, 0x0004003b, 0x00000029, 0x00000010, 0x00000000,
+    0x0004003b, 0x0000002a, 0x00000011, 0x00000000, 0x0004003b, 0x0000002a, 0x00000012, 0x00000000, 0x0004003b, 0x0000002a,
+    0x00000013, 0x00000000, 0x0004003b, 0x0000002a, 0x00000014, 0x00000000, 0x00050036, 0x00000015, 0x00000001, 0x00000000,
+    0x00000016, 0x000200f8, 0x0000003c, 0x0005003b, 0x0000002b, 0x0000003d, 0x00000007, 0x0000003a, 0x0004003d, 0x00000017,
+    0x0000003e, 0x00000002, 0x00050041, 0x0000002c, 0x0000003f, 0x0000003d, 0x0000003e, 0x0004003d, 0x0000001b, 0x00000040,
+    0x0000003f, 0x0003003e, 0x00000003, 0x00000040, 0x0007004f, 0x0000001a, 0x00000041, 0x00000040, 0x00000040, 0x00000000,
+    0x00000001, 0x00050085, 0x0000001a, 0x00000042, 0x00000041, 0x00000035, 0x00050081, 0x0000001a, 0x00000043, 0x00000042,
+    0x00000034, 0x0003003e, 0x00000004, 0x00000043, 0x0004003d, 0x0000001e, 0x00000044, 0x00000010, 0x0004003d, 0x0000001f,
+    0x00000045, 0x00000011, 0x00050056, 0x00000020, 0x00000046, 0x00000044, 0x00000045, 0x00070058, 0x0000001b, 0x00000047,
+    0x00000046, 0x00000033, 0x00000002, 0x0000002e, 0x00050051, 0x00000019, 0x00000048, 0x00000047, 0x00000000, 0x0003003e,
+    0x00000005, 0x00000048, 0x000100fd, 0x00010038, 0x00050036, 0x00000015, 0x00000006, 0x00000000, 0x00000016, 0x000200f8,
+    0x00000049, 0x0004003d, 0x0000001a, 0x0000004a, 0x00000007, 0x0004003d, 0x0000001e, 0x0000004b, 0x0000000d, 0x0004003d,
+    0x0000001f, 0x0000004c, 0x00000011, 0x00050056, 0x00000020, 0x0000004d, 0x0000004b, 0x0000004c, 0x00050057, 0x0000001b,
+    0x0000004e, 0x0000004d, 0x0000004a, 0x00050051, 0x00000019, 0x0000004f, 0x0000004e, 0x00000000, 0x0003003e, 0x00000008,
+    0x0000004e, 0x000100fd, 0x00010038, 0x00050036, 0x00000015, 0x00000009, 0x00000000, 0x00000016, 0x000200f8, 0x00000050,
+    0x0004003d, 0x0000001a, 0x00000051, 0x00000007, 0x0004003d, 0x0000001e, 0x00000052, 0x0000000d, 0x0004003d, 0x0000001f,
+    0x00000053, 0x00000011, 0x00050056, 0x00000020, 0x00000054, 0x00000052, 0x00000053, 0x00050057, 0x0000001b, 0x00000055,
+    0x00000054, 0x00000051, 0x00050051, 0x00000019, 0x00000056, 0x00000055, 0x00000000, 0x0004003d, 0x0000001e, 0x00000057,
+    0x0000000e, 0x0004003d, 0x0000001f, 0x00000058, 0x00000011, 0x00050056, 0x00000020, 0x00000059, 0x00000057, 0x00000058,
+    0x00050057, 0x0000001b, 0x0000005a, 0x00000059, 0x00000051, 0x00050051, 0x00000019, 0x0000005b, 0x0000005a, 0x00000000,
+    0x0004003d, 0x0000001e, 0x0000005c, 0x0000000f, 0x0004003d, 0x0000001f, 0x0000005d, 0x00000011, 0x00050056, 0x00000020,
+    0x0000005e, 0x0000005c, 0x0000005d, 0x00050057, 0x0000001b, 0x0000005f, 0x0000005e, 0x00000051, 0x00050051, 0x00000019,
+    0x00000060, 0x0000005f, 0x00000000, 0x0004003d, 0x00000019, 0x00000061, 0x0000000a, 0x00070050, 0x0000001b, 0x00000062,
+    0x00000056, 0x0000005b, 0x00000060, 0x00000061, 0x0003003e, 0x00000008, 0x00000062, 0x000100fd, 0x00010038, 0x00050036,
+    0x00000015, 0x0000000b, 0x00000000, 0x00000016, 0x000200f8, 0x00000063, 0x00050041, 0x00000028, 0x00000064, 0x0000003b,
+    0x00000032, 0x0004003d, 0x0000001a, 0x00000065, 0x00000064, 0x0004003d, 0x0000001e, 0x00000066, 0x0000000d, 0x0004003d,
+    0x0000001f, 0x00000067, 0x00000011, 0x00050056, 0x00000020, 0x00000068, 0x00000066, 0x00000067, 0x00050057, 0x0000001b,
+    0x00000069, 0x00000068, 0x00000065, 0x00050051, 0x00000019, 0x0000006a, 0x00000069, 0x00000000, 0x0004003d, 0x0000001e,
+    0x0000006b, 0x0000000d, 0x0004003d, 0x0000001f, 0x0000006c, 0x00000012, 0x00050056, 0x00000020, 0x0000006d, 0x0000006b,
+    0x0000006c, 0x00050057, 0x0000001b, 0x0000006e, 0x0000006d, 0x00000065, 0x00050051, 0x00000019, 0x0000006f, 0x0000006e,
+    0x00000000, 0x0004003d, 0x0000001e, 0x00000070, 0x0000000d, 0x0004003d, 0x0000001f, 0x00000071, 0x00000013, 0x00050056,
+    0x00000020, 0x00000072, 0x00000070, 0x00000071, 0x00050057, 0x0000001b, 0x00000073, 0x00000072, 0x00000065, 0x00050051,
+    0x00000019, 0x00000074, 0x00000073, 0x00000000, 0x0004003d, 0x0000001e, 0x00000075, 0x0000000d, 0x0004003d, 0x0000001f,
+    0x00000076, 0x00000014, 0x00050056, 0x00000020, 0x00000077, 0x00000075, 0x00000076, 0x00050057, 0x0000001b, 0x00000078,
+    0x00000077, 0x00000065, 0x00050051, 0x00000019, 0x00000079, 0x00000078, 0x00000000, 0x00070050, 0x0000001b, 0x0000007a,
+    0x0000006a, 0x0000006f, 0x00000074, 0x00000079, 0x0003003e, 0x00000008, 0x0000007a, 0x000100fd, 0x00010038,
+]
+
+/// The pixels of a frame of `w` by `h` with texture `t`, painted by `fragment`, which is handed `floats`.
+priv fn vk_shown(d: VkDevice, w: u32, h: u32, fragment: str, floats: [f32], t: VkTexture) -> Vec<u8> needs { Vulkan } fails { Error } {
+    let p = d.pipeline(VK_TEXTURE_SHADERS, "cover", fragment)?
+    defer p.close()
+    let out = d.target(w, h)?
+    defer out.close()
+    let f = out.begin(Color { r: 1.0 })?
+    f.use_pipeline(p)
+    f.set_texture(0, t)
+    f.set_floats(floats)
+    f.draw(0, 6)
+    f.finish()?
+    out.read()
+}
+
+test "Vulkan shows textures of each format" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        // Each pixel is another, so that nothing is turned or upside down, and 5 wide isn't a round number of bytes.
+        let t = d.texture(5, 3, .Bgra8)?
+        defer t.close()
+        assert t.size() == (5, 3)
+        let pixels: Vec<u8> = Vec.filled(60, 0u8)
+        for i in 0..60u64 { pixels[i] = (i * 4).to_u8() }
+        t.write(pixels)?
+        assert vk_shown(d, 5, 3, "show", [0.0f32], t)? == pixels
+        // Alpha, red, green and blue.
+        let colors: Vec<u32> = Vec.filled(15, 0xff112233u32)
+        colors[14] = 0x80fedcba
+        t.write_colors(colors)?
+        let all = vk_shown(d, 5, 3, "show", [0.0f32], t)?
+        assert vk_pixel(all, 5, 0, 0) == (0x33, 0x22, 0x11, 0xff)
+        assert vk_pixel(all, 5, 4, 2) == (0xba, 0xdc, 0xfe, 0x80)
+
+        let one = d.texture(3, 2, .R8)?
+        defer one.close()
+        one.write([10u8, 20, 30, 40, 50, 60])?
+        let all = vk_shown(d, 3, 2, "show", [0.0f32], one)?
+        for i in 0..6u64 { assert vk_pixel(all, 3, i % 3, i / 3) == (0, 0, (i * 10 + 10).to_u8(), 255) }
+        let two = d.texture(3, 1, .Rg8)?
+        defer two.close()
+        two.write([10u8, 20, 30, 40, 50, 60])?
+        assert vk_pixel(vk_shown(d, 3, 1, "show", [0.0f32], two)?, 3, 2, 0) == (0, 60, 50, 255)
+        // sRGB's 188 is half of the light, and alpha is as it is.
+        let light = d.texture(1, 1, .Bgra8Srgb)?
+        defer light.close()
+        light.write([188u8, 0, 255, 188])?
+        let (b, g, r, a) = vk_pixel(vk_shown(d, 1, 1, "show", [0.0f32], light)?, 1, 0, 0)
+        assert b >= 127 && b <= 129 && g == 0 && r == 255 && a == 188
+    }
+}
+
+test "Vulkan writes parts of a texture" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let t = d.texture(6, 4, .Bgra8)?
+        defer t.close()
+        // All of it is 0 before.
+        for v in vk_shown(d, 6, 4, "show", [0.0f32], t)? { assert v == 0 }
+        // Two rows of 2 pixels, from rows of 3.
+        t.write_colors_part(Part { x: 3, y: 1, w: 2, h: 2 }, [1u32, 2, 99, 3, 4], 3)?
+        t.write_part(Part { x: 0, y: 3, w: 1, h: 1 }, [5u8, 0, 0, 0], 4)?
+        let all = vk_shown(d, 6, 4, "show", [0.0f32], t)?
+        for i in 0..24u64 {
+            let want: u8 = match (i % 6, i / 6) { (3, 1) => 1, (4, 1) => 2, (3, 2) => 3, (4, 2) => 4, (0, 3) => 5, _ => 0 }
+            assert vk_pixel(all, 6, i % 6, i / 6) == (want, 0, 0, 0)
+        }
+    }
+}
+
+test "Vulkan reads a texture in four ways" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let t = d.texture(2, 1, .R8)?
+        defer t.close()
+        t.write([0u8, 200])?
+        // Where to read, and what the nearest pixel, a smooth one, and the same with a picture that repeats have there.
+        for (x, want) in [(0.25f32, [0u8, 0, 0, 0]), (0.4f32, [0u8, 60, 0, 60]), (0.75f32, [200u8, 200, 200, 200]), (1.25f32, [200u8, 200, 0, 0]), (1.0f32, [200u8, 200, 0, 100]), (-0.25f32, [0u8, 0, 200, 200])] {
+            let all = vk_shown(d, 1, 1, "ways", [x, 0.5f32], t)?
+            // Blue, green, red and alpha are ways 3, 2, 1 and 4.
+            for (i, way) in [(2u64, 0u64), (1, 1), (0, 2), (3, 3)] {
+                let (is, wants) = (all[i].to_i32(), want[way].to_i32())
+                assert (is - wants).abs() <= 1
+            }
+        }
+    }
+}
+
+test "Vulkan hands shaders four textures, and nothing where there is none" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_TEXTURE_SHADERS, "cover", "four")?
+        defer p.close()
+        let (a, b) = (d.texture(1, 1, .R8)?, d.texture(1, 1, .R8)?)
+        defer a.close()
+        defer b.close()
+        a.write([100u8])?
+        b.write([200u8])?
+        let out = d.target(2, 1)?
+        defer out.close()
+        let f = out.begin(Color {})?
+        f.use_pipeline(p)
+        f.draw(0, 6)
+        f.finish()?
+        assert vk_pixel(out.read(), 2, 1, 0) == (0, 0, 0, 0)
+        // The vertex shader reads the last one. Each draw has the textures that were handed over before it.
+        let f = out.begin(Color {})?
+        f.set_texture(0, a)
+        f.set_texture(1, b)
+        f.use_pipeline(p)
+        f.draw(0, 6)
+        f.set_texture(3, b)
+        f.set_texture(2, a)
+        f.draw(3, 3)
+        f.finish()?
+        assert vk_pixel(out.read(), 2, 1, 0) == (100, 200, 100, 200)
+        // And none of that is left in the next.
+        let f = out.begin(Color {})?
+        f.use_pipeline(p)
+        f.set_texture(1, a)
+        f.draw(0, 6)
+        f.finish()?
+        assert vk_pixel(out.read(), 2, 1, 0) == (0, 100, 0, 0)
+    }
+}
+
+test "frames show what was written before they were finished, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_TEXTURE_SHADERS, "cover", "show")?
+        defer p.close()
+        let t = d.texture(700, 500, .R8)?
+        defer t.close()
+        let out = d.target(1, 1)?
+        defer out.close()
+        // More writes in a row than can wait.
+        for i in 0..40u64 { t.write(Vec.filled(350000, i.to_u8()))? }
+        let f = out.begin(Color {})?
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 6)
+        f.finish()?
+        assert out.read()[2] == 39
+        // It had begun already.
+        let f = out.begin(Color {})?
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 6)
+        let wrote = try t.write(Vec.filled(350000, 77u8))
+        f.finish()?
+        wrote?
+        assert out.read()[2] == 77
+        assert t.rooms.len() <= VK_ROOMS
+    }
+}
+
+test "Vulkan says what's wrong with textures and what's written" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        for (w, h) in [(0u32, 5u32), (5, 0), (4097, 1)] {
+            let why: str = try { d.texture(w, h, .R8)?.close(); "" } catch { Error { what } => what }
+            assert why == "a texture can't be $w by $h pixels"
+        }
+        let t = d.texture(4, 4, .Rg8)?
+        defer t.close()
+        let few: str = try { t.write(Vec.filled(31, 0u8))?; "" } catch { Error { what } => what }
+        assert few == "there are 31 bytes of pixels, and it takes 32"
+        let outside: str = try { t.write_part(Part { x: 3, y: 0, w: 2, h: 1 }, Vec.filled(99, 0u8), 4)?; "" } catch { Error { what } => what }
+        assert outside == "there is no part of 2 by 1 at 3, 0 in a texture of 4 by 4"
+        let close: str = try { t.write_part(Part { w: 2, h: 2 }, Vec.filled(99, 0u8), 3)?; "" } catch { Error { what } => what }
+        assert close == "rows can't be 3 bytes apart for 2 pixels of Rg8"
+        let colors: str = try { t.write_colors(Vec.filled(16, 0u32))?; "" } catch { Error { what } => what }
+        assert colors == "colours don't go in a texture of Rg8"
+        // The biggest one there can be.
+        let big = d.texture(4096, 4096, .R8)?
+        defer big.close()
+        big.write_part(Part { x: 4095, y: 4095, w: 1, h: 1 }, [9u8], 1)?
+        assert vk_shown(d, 1, 1, "ways", [1.0f32, 1.0f32], big)?[2] == 9
+    }
+}
