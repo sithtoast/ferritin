@@ -21,11 +21,13 @@ blood build ichor.examples.swarm.main -o swarm
 ./swarm
 blood build ichor.examples.smoke.main -o smoke
 ./smoke
+blood build ichor.examples.lamps.main -o lamps
+./lamps
 blood build ichor.examples.writing.main -o writing
 ./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The last one shows in the terminal what you write in its window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The lamps are brighter than white, which only the right half of their window keeps. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -126,12 +128,12 @@ picture.write(pixels)?
 frame.set_texture(0, picture)
 ```
 
-- The formats are `R8`, `Rg8`, `Bgra8` and `Bgra8Srgb`. Those of four bytes also take a `u32` for each pixel, with `write_colors`.
+- The formats with 8 bits for each part are `R8`, `Rg8`, `Bgra8` and `Bgra8Srgb`. The last two also take a `u32` for each pixel, with `write_colors`. Those with 16 bits are below.
 - `write_part` and `write_colors_part` replace a part, from rows that can be further apart than they are long.
 - Write as often as you like: the pixels are copied, and frames that the chip still draws keep the old ones. On an M5 Pro that takes about 0.2 ms for 1280 by 400 colours, 0.4 ms for 1920 by 1080 and 2 ms for 3840 by 2160.
 - How a texture is read is up to the shader, with a `constexpr sampler`.
 
-Those of `Bgra8` and `Bgra8Srgb` can also be drawn on, for a glow, a mirror, or a game that's drawn small and made larger:
+Those of `Bgra8`, `Bgra8Srgb` and `Rgba16Float` can also be drawn on, for a glow, a mirror, or a game that's drawn small and made larger:
 
 ```blood
 let small = device.texture(320, 200, .Bgra8)?
@@ -148,6 +150,24 @@ frame.set_texture(0, small)
 - `finish` doesn't wait for the chip here. Frames that are finished later show what was drawn, as with `write`.
 - `begin` clears all of it. What's written after that stays on top.
 - A frame can't read the texture that it draws on. To go over a picture again, as a blur does, draw from one texture on another and back.
+
+### More than 8 bits
+
+`R16` and `Rg16` have finer steps, such as for films with 10 or 12 bits, and `Rgba16Float` can hold light that's brighter than white:
+
+```blood
+let film = device.texture(1920, 1080, .R16)?
+defer film.close()
+film.write_samples(brightness)?
+let light = device.texture(1920, 1080, .Rgba16Float)?
+defer light.close()
+let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, ichor.How { mix: .Add })?
+```
+
+- `write_shorts` takes `u16` and `write_samples` `i16`, one number for each part of a pixel. With `_part`, rows can be further apart than they are long.
+- In a shader, 1 is 65535 for `R16` and `Rg16`. Multiply by `65535.0 / 1023` for numbers of 10 bits, and by `65535.0 / 4095` for 12.
+- `Rgba16Float` holds any number, also below 0, in steps that are finer near 0. Draw light on it as bright as it is, and make it fit the screen in the last shader, as [the lamps](examples/src/lamps.blood) do. It takes 8 bytes a pixel.
+- On an M5 Pro, writing a film's picture of 3840 by 2160 with 10 bits takes about 1.3 ms, with its colours at half size.
 
 ### Buffers
 
@@ -211,7 +231,8 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How {
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Textures with more than 8 bits for a colour, or with smaller copies of themselves for the distance.
+- Show light that's brighter than white on a screen that can: a window can have `Rgba16Float`, but still ends at white.
+- Textures with smaller copies of themselves for the distance.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.

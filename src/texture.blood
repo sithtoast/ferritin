@@ -1,18 +1,29 @@
 /// Pictures that shaders read, and that can be drawn on first.
 namespace ichor
 
-/// What a pixel of a texture is made of, 8 bits for each part. A shader gets each as a number from 0 to 1.
+/// What a pixel of a texture is made of. A shader gets each part as a number from 0 to 1, but for `Rgba16Float`.
 ///
-/// `R8` has one part, such as brightness or a place in a palette, and `Rg8` two. `Bgra8` has blue, green, red and alpha, and
-/// `Bgra8Srgb` the same, which the chip turns from sRGB into light when a shader reads it.
+/// `R8` has one part of 8 bits, such as brightness or a place in a palette, and `Rg8` two. `Bgra8` has blue, green, red and
+/// alpha, and `Bgra8Srgb` the same, which the chip turns from sRGB into light when a shader reads it.
+///
+/// `R16` and `Rg16` are like `R8` and `Rg8` with 16 bits, for finer steps. 1 is 65535 there, so a shader has to make numbers of
+/// 10 bits, as films have them, 65535.0 / 1023 times larger. `Rgba16Float` has red, green, blue and alpha as numbers of 16 bits
+/// with a fraction, which can also be more than 1 or less than 0.
 @derive(Copy, Eq, Show)
-pub enum TextureFormat { R8, Rg8, Bgra8, Bgra8Srgb }
+pub enum TextureFormat { R8, Rg8, Bgra8, Bgra8Srgb, R16, Rg16, Rgba16Float }
 
 /// How many bytes a pixel takes.
-pub fn TextureFormat.pixel_bytes(f: TextureFormat) -> u64 { match f { .R8 => 1, .Rg8 => 2, .Bgra8 | .Bgra8Srgb => 4 } }
+pub fn TextureFormat.pixel_bytes(f: TextureFormat) -> u64 { match f { .R8 => 1, .Rg8 | .R16 => 2, .Bgra8 | .Bgra8Srgb | .Rg16 => 4, .Rgba16Float => 8 } }
 
-priv fn texture_name(f: TextureFormat) -> str { match f { .R8 => "R8", .Rg8 => "Rg8", .Bgra8 => "Bgra8", .Bgra8Srgb => "Bgra8Srgb" } }
-priv fn texture_number(f: TextureFormat) -> u64 { match f { .R8 => 10, .Rg8 => 30, .Bgra8 => 80, .Bgra8Srgb => 81 } }
+/// Whether it can be drawn on.
+pub fn TextureFormat.is_drawable(f: TextureFormat) -> bool { f is .Bgra8 | .Bgra8Srgb | .Rgba16Float }
+
+priv fn texture_name(f: TextureFormat) -> str {
+    match f { .R8 => "R8", .Rg8 => "Rg8", .Bgra8 => "Bgra8", .Bgra8Srgb => "Bgra8Srgb", .R16 => "R16", .Rg16 => "Rg16", .Rgba16Float => "Rgba16Float" }
+}
+priv fn texture_number(f: TextureFormat) -> u64 {
+    match f { .R8 => 10, .Rg8 => 30, .Bgra8 => 80, .Bgra8Srgb => 81, .R16 => 20, .Rg16 => 60, .Rgba16Float => 115 }
+}
 
 /// A part of a texture, in pixels from the top left.
 @derive(Copy, Eq, Show)
@@ -36,15 +47,15 @@ priv const LONGEST_ROW: u64 = 32767
 /// Makes a texture. What's in it is not defined until all of it has been written, or it has been drawn on.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
     if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
-    // Shaders read it, those of four bytes can be drawn on too, and it's in the chip's own memory.
-    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, if format.pixel_bytes() == 4 { 5 } else { 1 }, 2)
+    // Shaders read it, some can be drawn on too, and it's in the chip's own memory.
+    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, if format.is_drawable() { 5 } else { 1 }, 2)
     if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
     Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d) }
 }
 
 /// The same with depth for what's drawn on it, as `surface_with_depth` has it. Shaders only read the colours.
 pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
-    if format.pixel_bytes() != 4 { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     let t = d.texture(w, h, format)?
     t.depth = new_depth(d.raw, w, h)
     if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
@@ -60,12 +71,12 @@ pub fn Texture.close(move t: Texture) needs { Mac } {
 
 pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
 
-/// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8` or `Bgra8Srgb`. Those of `R8` and
-/// `Rg8` can't be drawn on.
+/// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8`, `Bgra8Srgb` or `Rgba16Float`. The
+/// others can't be drawn on.
 ///
 /// It goes as with `write`: frames that were finished before this one still show the old picture, and those that are
 /// finished after it the new one, also if they had begun.
-pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.pixel_bytes() == 4 {
+pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.is_drawable() {
     let pool: u64 = open_pool()
     let frame: Option<Frame> = start(t.rooms.queue, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
     close_pool(pool)
@@ -96,13 +107,49 @@ pub fn Texture.write_colors(mut t: Texture, pixels: [u32]) needs { Mac } fails {
 
 /// The same for a part of it. A row of `pixels` starts `row` pixels after the one above it.
 pub fn Texture.write_colors_part(mut t: Texture, part: Part, pixels: [u32], row: u64) needs { Mac } fails { Error } {
-    if t.format.pixel_bytes() != 4 { fail Error { what: "colours don't go in a texture of ${texture_name(t.format)}" } }
+    if !(t.format is .Bgra8 | .Bgra8Srgb) { fail Error { what: "colours don't go in a texture of ${texture_name(t.format)}" } }
     if row > LONGEST_ROW { fail Error { what: "a row of $row pixels is too long" } }
     let size: u64 = t.needed(part, pixels.len() * 4, row * 4)?
     if !(std.os.target() is .MacOs) { return }
     let room: u64 = find_room(mut t.rooms, size)?
     let _ = Mac.put_colors(room_address(t.rooms, room), pixels, size)
     t.take(room, part, row * 4)?
+}
+
+/// Replaces the whole picture, with a number of 16 bits for each part of each pixel: one for `R16`, two for `Rg16` and four for
+/// `Rgba16Float`. Those of `Rgba16Float` are the bits of a number with a fraction: 1.0 is 0x3c00 and 2.0 is 0x4000.
+pub fn Texture.write_shorts(mut t: Texture, pixels: [u16]) needs { Mac } fails { Error } {
+    t.write_shorts_part(Part { w: t.w, h: t.h }, pixels, t.w.to_u64() * t.format.pixel_bytes() / 2)?
+}
+
+/// The same for a part of it. A row of `pixels` starts `row` numbers after the one above it.
+pub fn Texture.write_shorts_part(mut t: Texture, part: Part, pixels: [u16], row: u64) needs { Mac } fails { Error } {
+    let size: u64 = t.needed_shorts(part, pixels.len(), row)?
+    if !(std.os.target() is .MacOs) { return }
+    let room: u64 = find_room(mut t.rooms, size)?
+    let _ = Mac.put_shorts(room_address(t.rooms, room), pixels, size)
+    t.take(room, part, row * 2)?
+}
+
+/// As `write_shorts`, with numbers that have a sign, which is how decoders of films often keep them. None should be less than 0.
+pub fn Texture.write_samples(mut t: Texture, pixels: [i16]) needs { Mac } fails { Error } {
+    t.write_samples_part(Part { w: t.w, h: t.h }, pixels, t.w.to_u64() * t.format.pixel_bytes() / 2)?
+}
+
+/// The same for a part of it. A row of `pixels` starts `row` numbers after the one above it.
+pub fn Texture.write_samples_part(mut t: Texture, part: Part, pixels: [i16], row: u64) needs { Mac } fails { Error } {
+    let size: u64 = t.needed_shorts(part, pixels.len(), row)?
+    if !(std.os.target() is .MacOs) { return }
+    let room: u64 = find_room(mut t.rooms, size)?
+    let _ = Mac.put_samples(room_address(t.rooms, room), pixels, size)
+    t.take(room, part, row * 2)?
+}
+
+/// `needed` for numbers of 16 bits, which it also counts `row` in.
+priv fn Texture.needed_shorts(t: Texture, part: Part, given: u64, row: u64) -> u64 fails { Error } {
+    if !(t.format is .R16 | .Rg16 | .Rgba16Float) { fail Error { what: "numbers of 16 bits don't go in a texture of ${texture_name(t.format)}" } }
+    if row > LONGEST_ROW * 4 { fail Error { what: "a row of $row numbers is too long" } }
+    t.needed(part, given * 2, row * 2)?
 }
 
 /// How many bytes of the `given` ones a write reads, if it can be done at all.

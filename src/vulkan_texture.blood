@@ -43,7 +43,7 @@ priv struct VkRoom { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 
 /// but not while a frame that uses it is unfinished.
 pub linear struct VkTexture { priv base: VkBase, priv pass: u64, priv chip: u64, priv picture: VkPicture, priv rooms: Vec<VkRoom>, priv w: u32, priv h: u32, priv format: TextureFormat }
 
-priv fn vk_format(f: TextureFormat) -> u32 { match f { .R8 => 9, .Rg8 => 16, .Bgra8 => VK_BGRA8, .Bgra8Srgb => 50 } }
+priv fn vk_format(f: TextureFormat) -> u32 { match f { .R8 => 9, .Rg8 => 16, .Bgra8 => VK_BGRA8, .Bgra8Srgb => 50, .R16 | .Rg16 | .Rgba16Float => 0 } }
 
 /// Says what a set has in it, with the four ways to read, which `samplers` keeps.
 priv fn vk_say_sets(device: u64, room: u64, mut samplers: [u64; 4], mut layout: u64) needs { Vulkan } fails { Error } {
@@ -66,9 +66,10 @@ priv fn vk_say_sets(device: u64, room: u64, mut samplers: [u64; 4], mut layout: 
 /// Two numbers of 32 bits, as they follow each other in memory.
 priv fn vk_two(a: u32, b: u32) -> u64 { a.to_u64() | (b.to_u64() << 32) }
 
-/// Makes a texture. It's all 0 until it's written or drawn on.
+/// Makes a texture. It's all 0 until it's written or drawn on. Those of 16 bits are only there with Metal so far.
 pub fn VkDevice.texture(d: VkDevice, w: u32, h: u32, format: TextureFormat) -> VkTexture needs { Vulkan } fails { Error } {
     if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
+    if vk_format(format) == 0 { fail Error { what: "Vulkan has no textures of ${texture_name(format)} here so far" } }
     let t: VkTexture = VkTexture { base: d.base, pass: if format is .Bgra8Srgb { d.light } else { d.base.pass }, chip: d.chip, picture: VkPicture {}, rooms: [], w, h, format }
     let why: str = try { vk_texture(mut t)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }

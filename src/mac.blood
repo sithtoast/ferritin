@@ -15,7 +15,7 @@ priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
 /// Metal's `MTLSize` and `MTLOrigin`.
 @repr(C) @derive(Copy)
 priv struct Three { a: u64, b: u64, c: u64 }
-/// A colour to clear to. Each part is from 0 to 1.
+/// A colour to clear to. Each part is from 0 to 1, or anything for `Rgba16Float`.
 @repr(C) @derive(Copy)
 pub struct Color { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: f64 = 1.0 }
 
@@ -69,6 +69,10 @@ pub shareable extern service Mac {
     priv fn put_colors(to: u64, @ptr colors: [u32], size: u64) -> u64 = "memcpy"
     @target(os: "macos")
     priv fn put_floats(to: u64, @ptr floats: [f32], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put_shorts(to: u64, @ptr shorts: [u16], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put_samples(to: u64, @ptr samples: [i16], size: u64) -> u64 = "memcpy"
     @target(os: "macos")
     priv fn copy_to_texture(to: u64, s: u64, from: u64, start: u64, row: u64, picture: u64, move size: Three, texture: u64, slice: u64, level: u64, move at: Three) = "objc_msgSend"
     @target(os: "macos")

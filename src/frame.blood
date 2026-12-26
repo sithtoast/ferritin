@@ -123,9 +123,10 @@ pub fn Target.begin(mut t: Target, clear: Color) -> Option<Frame> needs { Mac } 
     move frame
 }
 
-/// The pixels, from the top left, row by row: blue, green, red and alpha of each.
+/// The pixels, from the top left, row by row: blue, green, red and alpha of each. With `Rgba16Float` they are red, green, blue
+/// and alpha, of two bytes each, the lower first.
 pub fn Target.read(t: Target) -> Vec<u8> needs { Mac } {
-    let row: u64 = t.w.to_u64() * 4
+    let row: u64 = t.w.to_u64() * (if t.format == format_number(.Rgba16Float) { 8 } else { 4 })
     let out: Vec<u8> = Vec.filled(row * t.h.to_u64(), 0u8)
     if !(std.os.target() is .MacOs) { return out }
     Mac.get_pixels(t.texture, Mac.selector(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"), mut out, row, Region { x: 0, y: 0, z: 0, w: t.w.to_u64(), h: t.h.to_u64(), d: 1 }, 0)
