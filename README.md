@@ -24,7 +24,7 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 ```blood
 deps: [Dep {
     name: "ichor"
-    source: .Git { url: "https://github.com/sithtoast/ichor", rev: "bd809614039e92d09ffe6533daecb29762d50d7d" }
+    source: .Git { url: "https://github.com/sithtoast/ichor", rev: "c31bff897d7a4fe57685604fc5fc51308c4a7195" }
     allow_ffi: true
     allow_callbacks: ["ichor_window_closing"]
 }]
