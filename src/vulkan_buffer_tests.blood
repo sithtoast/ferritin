@@ -1,0 +1,270 @@
+/// Has Vulkan's shaders read buffers, goes by depth, and looks at the pixels. These need Windows, and pass elsewhere without
+/// drawing anything.
+namespace ferritin
+
+/// `vulkan_buffer_tests.spvasm`: `corner` takes the place and the colour of each corner from buffer 1, for `paint`. `first`
+/// paints a number of each of the four, and `far` one from far past the end of buffer 0. `all_of_it` covers everything.
+priv const VK_BUFFER_SHADERS: [u32; 540] = [
+    0x07230203, 0x00010300, 0x00070000, 0x00000059, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+    0x0008000f, 0x00000000, 0x00000001, 0x6e726f63, 0x00007265, 0x00000002, 0x00000003, 0x00000004, 0x0007000f, 0x00000004,
+    0x00000005, 0x6e696170, 0x00000074, 0x00000006, 0x00000007, 0x0008000f, 0x00000000, 0x00000008, 0x5f6c6c61, 0x695f666f,
+    0x00000074, 0x00000002, 0x00000003, 0x0006000f, 0x00000004, 0x00000009, 0x73726966, 0x00000074, 0x00000007, 0x0005000f,
+    0x00000004, 0x0000000a, 0x00726166, 0x00000007, 0x00030010, 0x00000005, 0x00000007, 0x00030010, 0x00000009, 0x00000007,
+    0x00030010, 0x0000000a, 0x00000007, 0x00040047, 0x00000002, 0x0000000b, 0x0000002a, 0x00040047, 0x00000003, 0x0000000b,
+    0x00000000, 0x00040047, 0x00000004, 0x0000001e, 0x00000000, 0x00040047, 0x00000006, 0x0000001e, 0x00000000, 0x00040047,
+    0x00000007, 0x0000001e, 0x00000000, 0x00040047, 0x0000000b, 0x00000006, 0x00000004, 0x00030047, 0x0000000c, 0x00000002,
+    0x00050048, 0x0000000c, 0x00000000, 0x00000023, 0x00000000, 0x00040048, 0x0000000c, 0x00000000, 0x00000018, 0x00040047,
+    0x0000000d, 0x00000022, 0x00000004, 0x00040047, 0x0000000d, 0x00000021, 0x00000000, 0x00040047, 0x0000000e, 0x00000022,
+    0x00000005, 0x00040047, 0x0000000e, 0x00000021, 0x00000000, 0x00040047, 0x0000000f, 0x00000022, 0x00000006, 0x00040047,
+    0x0000000f, 0x00000021, 0x00000000, 0x00040047, 0x00000010, 0x00000022, 0x00000007, 0x00040047, 0x00000010, 0x00000021,
+    0x00000000, 0x00020013, 0x00000011, 0x00030021, 0x00000012, 0x00000011, 0x00040015, 0x00000013, 0x00000020, 0x00000001,
+    0x00030016, 0x00000014, 0x00000020, 0x00040017, 0x00000015, 0x00000014, 0x00000004, 0x0003001d, 0x0000000b, 0x00000014,
+    0x0003001e, 0x0000000c, 0x0000000b, 0x00040020, 0x00000016, 0x0000000c, 0x0000000c, 0x00040020, 0x00000017, 0x0000000c,
+    0x00000014, 0x00040020, 0x00000018, 0x00000001, 0x00000013, 0x00040020, 0x00000019, 0x00000001, 0x00000015, 0x00040020,
+    0x0000001a, 0x00000003, 0x00000015, 0x0004002b, 0x00000013, 0x0000001b, 0x00000000, 0x0004002b, 0x00000013, 0x0000001c,
+    0x00000001, 0x0004002b, 0x00000013, 0x0000001d, 0x00000002, 0x0004002b, 0x00000013, 0x0000001e, 0x00000003, 0x0004002b,
+    0x00000013, 0x0000001f, 0x00000004, 0x0004002b, 0x00000013, 0x00000020, 0x00000005, 0x0004002b, 0x00000013, 0x00000021,
+    0x00000006, 0x0004002b, 0x00000013, 0x00000022, 0x05f5e100, 0x0004002b, 0x00000014, 0x00000023, 0x3f800000, 0x0004002b,
+    0x00000014, 0x00000024, 0x40800000, 0x0004002b, 0x00000014, 0x00000025, 0xbf800000, 0x0004002b, 0x00000014, 0x00000026,
+    0x00000000, 0x0004003b, 0x00000018, 0x00000002, 0x00000001, 0x0004003b, 0x0000001a, 0x00000003, 0x00000003, 0x0004003b,
+    0x0000001a, 0x00000004, 0x00000003, 0x0004003b, 0x00000019, 0x00000006, 0x00000001, 0x0004003b, 0x0000001a, 0x00000007,
+    0x00000003, 0x0004003b, 0x00000016, 0x0000000d, 0x0000000c, 0x0004003b, 0x00000016, 0x0000000e, 0x0000000c, 0x0004003b,
+    0x00000016, 0x0000000f, 0x0000000c, 0x0004003b, 0x00000016, 0x00000010, 0x0000000c, 0x00050036, 0x00000011, 0x00000001,
+    0x00000000, 0x00000012, 0x000200f8, 0x00000027, 0x0004003d, 0x00000013, 0x00000028, 0x00000002, 0x00050084, 0x00000013,
+    0x00000029, 0x00000028, 0x00000021, 0x00050080, 0x00000013, 0x0000002a, 0x00000029, 0x0000001b, 0x00060041, 0x00000017,
+    0x0000002b, 0x0000000e, 0x0000001b, 0x0000002a, 0x0004003d, 0x00000014, 0x0000002c, 0x0000002b, 0x00050080, 0x00000013,
+    0x0000002d, 0x00000029, 0x0000001c, 0x00060041, 0x00000017, 0x0000002e, 0x0000000e, 0x0000001b, 0x0000002d, 0x0004003d,
+    0x00000014, 0x0000002f, 0x0000002e, 0x00050080, 0x00000013, 0x00000030, 0x00000029, 0x0000001d, 0x00060041, 0x00000017,
+    0x00000031, 0x0000000e, 0x0000001b, 0x00000030, 0x0004003d, 0x00000014, 0x00000032, 0x00000031, 0x00050080, 0x00000013,
+    0x00000033, 0x00000029, 0x0000001e, 0x00060041, 0x00000017, 0x00000034, 0x0000000e, 0x0000001b, 0x00000033, 0x0004003d,
+    0x00000014, 0x00000035, 0x00000034, 0x00050080, 0x00000013, 0x00000036, 0x00000029, 0x0000001f, 0x00060041, 0x00000017,
+    0x00000037, 0x0000000e, 0x0000001b, 0x00000036, 0x0004003d, 0x00000014, 0x00000038, 0x00000037, 0x00050080, 0x00000013,
+    0x00000039, 0x00000029, 0x00000020, 0x00060041, 0x00000017, 0x0000003a, 0x0000000e, 0x0000001b, 0x00000039, 0x0004003d,
+    0x00000014, 0x0000003b, 0x0000003a, 0x00070050, 0x00000015, 0x0000003c, 0x0000002c, 0x0000002f, 0x00000032, 0x00000023,
+    0x0003003e, 0x00000003, 0x0000003c, 0x00070050, 0x00000015, 0x0000003d, 0x00000035, 0x00000038, 0x0000003b, 0x00000023,
+    0x0003003e, 0x00000004, 0x0000003d, 0x000100fd, 0x00010038, 0x00050036, 0x00000011, 0x00000005, 0x00000000, 0x00000012,
+    0x000200f8, 0x0000003e, 0x0004003d, 0x00000015, 0x0000003f, 0x00000006, 0x0003003e, 0x00000007, 0x0000003f, 0x000100fd,
+    0x00010038, 0x00050036, 0x00000011, 0x00000008, 0x00000000, 0x00000012, 0x000200f8, 0x00000040, 0x0004003d, 0x00000013,
+    0x00000041, 0x00000002, 0x000500c7, 0x00000013, 0x00000042, 0x00000041, 0x0000001c, 0x000500c3, 0x00000013, 0x00000043,
+    0x00000041, 0x0000001c, 0x0004006f, 0x00000014, 0x00000044, 0x00000042, 0x0004006f, 0x00000014, 0x00000045, 0x00000043,
+    0x00050085, 0x00000014, 0x00000046, 0x00000044, 0x00000024, 0x00050085, 0x00000014, 0x00000047, 0x00000045, 0x00000024,
+    0x00050081, 0x00000014, 0x00000048, 0x00000046, 0x00000025, 0x00050081, 0x00000014, 0x00000049, 0x00000047, 0x00000025,
+    0x00070050, 0x00000015, 0x0000004a, 0x00000048, 0x00000049, 0x00000026, 0x00000023, 0x0003003e, 0x00000003, 0x0000004a,
+    0x000100fd, 0x00010038, 0x00050036, 0x00000011, 0x00000009, 0x00000000, 0x00000012, 0x000200f8, 0x0000004b, 0x00060041,
+    0x00000017, 0x0000004c, 0x0000000d, 0x0000001b, 0x0000001b, 0x0004003d, 0x00000014, 0x0000004d, 0x0000004c, 0x00060041,
+    0x00000017, 0x0000004e, 0x0000000e, 0x0000001b, 0x0000001c, 0x0004003d, 0x00000014, 0x0000004f, 0x0000004e, 0x00060041,
+    0x00000017, 0x00000050, 0x0000000f, 0x0000001b, 0x0000001d, 0x0004003d, 0x00000014, 0x00000051, 0x00000050, 0x00060041,
+    0x00000017, 0x00000052, 0x00000010, 0x0000001b, 0x0000001e, 0x0004003d, 0x00000014, 0x00000053, 0x00000052, 0x00070050,
+    0x00000015, 0x00000054, 0x0000004d, 0x0000004f, 0x00000051, 0x00000053, 0x0003003e, 0x00000007, 0x00000054, 0x000100fd,
+    0x00010038, 0x00050036, 0x00000011, 0x0000000a, 0x00000000, 0x00000012, 0x000200f8, 0x00000055, 0x00060041, 0x00000017,
+    0x00000056, 0x0000000d, 0x0000001b, 0x00000022, 0x0004003d, 0x00000014, 0x00000057, 0x00000056, 0x00070050, 0x00000015,
+    0x00000058, 0x00000057, 0x00000057, 0x00000057, 0x00000057, 0x0003003e, 0x00000007, 0x00000058, 0x000100fd, 0x00010038,
+]
+
+/// Four corners, from the left to the right and over all of the height, `far` away and in one colour.
+priv fn vk_block(left: f32, right: f32, far: f32, r: f32, g: f32, b: f32) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for (x, y) in [(left, 1.0f32), (right, 1.0f32), (left, -1.0f32), (right, -1.0f32)] { for v in [x, y, far, r, g, b] { all.push(v) } }
+    all
+}
+
+test "Vulkan draws corners from a buffer, in the order that another says" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_BUFFER_SHADERS, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(4, 2)?
+        defer t.close()
+        // The left half in red, then the right half in blue.
+        let corners = d.buffer(192)?
+        defer corners.close()
+        assert corners.size() == 192
+        corners.write_floats(0, vk_block(-1.0f32, 0.0f32, 0.5f32, 1.0f32, 0.0f32, 0.0f32))?
+        corners.write_floats(96, vk_block(0.0f32, 1.0f32, 0.5f32, 0.0f32, 0.0f32, 1.0f32))?
+        let order = d.buffer(48)?
+        defer order.close()
+        order.write_indices(0, [0u32, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7])?
+        let (red, blue, none) = ((0u8, 0u8, 255u8, 255u8), (255u8, 0u8, 0u8, 255u8), (0u8, 0u8, 0u8, 255u8))
+        for (first, count, left, right) in [(0u64, 12u64, red, blue), (6, 6, none, blue), (0, 6, red, none), (12, 0, none, none)] {
+            let f = t.begin(Color {})?
+            f.use_pipeline(p)
+            f.set_buffer(1, corners)
+            f.draw_indexed(order, first, count)
+            f.finish()?
+            let all = t.read()
+            for i in 0..8u64 { assert vk_pixel(all, 4, i % 4, i / 4) == (if i % 4 < 2 { left } else { right }) }
+        }
+        // The same without the other, from corner 4 on: the first triangle of the right half.
+        let f = t.begin(Color {})?
+        f.use_pipeline(p)
+        f.set_buffer(1, corners)
+        f.draw(4, 3)
+        f.finish()?
+        assert vk_pixel(t.read(), 4, 2, 0) == blue
+        assert vk_pixel(t.read(), 4, 1, 0) == none
+    }
+}
+
+test "Vulkan replaces part of a buffer, and only that" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_BUFFER_SHADERS, "corner", "paint", .Bgra8)?
+        defer p.close()
+        let t = d.target(1, 1)?
+        defer t.close()
+        let b = d.buffer(96)?
+        defer b.close()
+        b.write_floats(0, vk_block(-1.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32))?
+        let order = d.buffer(24)?
+        defer order.close()
+        order.write_indices(0, [0u32, 1, 2, 2, 1, 3])?
+        let f = t.begin(Color {})?
+        f.use_pipeline(p)
+        f.set_buffer(1, b)
+        f.draw_indexed(order, 0, 6)
+        // The green of each corner, more often than there is memory to wait in. 1.0 is 0x3f800000, lowest byte first.
+        let written = try { for _ in 0..8u64 { for i in 0..4u64 { b.write(i * 24 + 16, [0u8, 0, 0x80, 0x3f])? } } }
+        f.finish()?
+        written?
+        assert vk_pixel(t.read(), 1, 0, 0) == (0, 255, 255, 255)
+        assert b.rooms.all.len() <= VK_ROOMS
+    }
+}
+
+test "Vulkan hands shaders four buffers, and nothing where there is none" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_BUFFER_SHADERS, "all_of_it", "first", .Bgra8)?
+        defer p.close()
+        let far = d.pipeline(VK_BUFFER_SHADERS, "all_of_it", "far", .Bgra8)?
+        defer far.close()
+        let t = d.target(1, 1)?
+        defer t.close()
+        let (a, b, new) = (d.buffer(16)?, d.buffer(1024)?, d.buffer(16)?)
+        defer a.close()
+        defer b.close()
+        defer new.close()
+        a.write_floats(0, [0.2f32, 0.4, 0.6, 0.8])?
+        b.write_floats(0, [1.0f32, 1.0, 1.0, 1.0])?
+        let red: (u8, u8, u8, u8) = (0, 0, 255, 255)
+        // Red is there before. Without any it's all 0, and so is one that nothing was written to.
+        for (n, want) in [(0u64, (0u8, 0u8, 0u8, 0u8)), (1, (0, 0, 51, 0)), (2, (0, 255, 51, 0)), (3, (153, 255, 51, 0)), (4, (153, 255, 51, 255)), (5, (0, 255, 51, 255))] {
+            let f = t.begin(Color { r: 1.0 })?
+            f.use_pipeline(p)
+            if n > 0 { f.set_buffer(0, a) }
+            if n > 1 { f.set_buffer(1, b) }
+            if n > 2 { f.set_buffer(2, a) }
+            if n > 3 { f.set_buffer(3, b) }
+            if n > 4 { f.set_buffer(2, new) }
+            f.draw(0, 3)
+            f.finish()?
+            assert vk_pixel(t.read(), 1, 0, 0) == want
+        }
+        // Reading far past the end gives something, and the chip goes on.
+        let f = t.begin(Color { r: 1.0 })?
+        f.use_pipeline(far)
+        f.set_buffer(0, a)
+        f.draw(0, 3)
+        f.finish()?
+        t.begin(Color { r: 1.0 })?.finish()?
+        assert vk_pixel(t.read(), 1, 0, 0) == red
+    }
+}
+
+test "Vulkan refuses buffers and writes that don't fit" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        for size in [0u64, 6, VK_MOST_BUFFER + 4, std.u64.MAX] {
+            assert (try { d.buffer(size)?.close(); "" } catch { Error { what } => what }) == "a buffer can't be $size bytes"
+        }
+        let b = d.buffer(8)?
+        defer b.close()
+        assert (try { b.write(0, [0u8; 3])?; "" } catch { Error { what } => what }).contains("multiples of 4")
+        assert (try { b.write(2, [0u8; 4])?; "" } catch { Error { what } => what }).contains("multiples of 4")
+        assert (try { b.write_floats(0, [0.0f32; 3])?; "" } catch { Error { what } => what }) == "12 bytes at 0 don't fit in a buffer of 8"
+        assert (try { b.write_indices(8, [0u32])?; "" } catch { Error { what } => what }) == "4 bytes at 8 don't fit in a buffer of 8"
+        assert (try { b.write(std.u64.MAX - 3, [0u8; 4])?; "" } catch { Error { what } => what }).contains("don't fit")
+        // Nothing fits anywhere in it, also at its end.
+        b.write(8, Vec.filled(0, 0u8))?
+        // The biggest one there can be.
+        let big = d.buffer(VK_MOST_BUFFER)?
+        defer big.close()
+        big.write(VK_MOST_BUFFER - 4, [1u8, 2, 3, 4])?
+    }
+}
+
+/// Draws something near and red, and then something blue, further away, as `p` and `q` say.
+priv fn vk_red_then_blue(mut f: VkFrame, p: VkPipeline, q: VkPipeline, b: VkBuffer) needs { Vulkan } {
+    f.use_pipeline(p)
+    f.set_buffer(1, b)
+    f.draw(0, 3)
+    f.use_pipeline(q)
+    f.draw(4, 3)
+}
+
+test "with Vulkan, what's further away stays hidden, unless the pipeline says otherwise" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let b = d.buffer(192)?
+        defer b.close()
+        // Wide enough for one triangle to cover the middle of the pixel.
+        b.write_floats(0, vk_block(-1.0f32, 3.0f32, 0.25f32, 1.0f32, 0.0f32, 0.0f32))?
+        b.write_floats(96, vk_block(-1.0f32, 3.0f32, 0.75f32, 0.0f32, 0.0f32, 1.0f32))?
+        let t = d.target_with_depth(1, 1)?
+        defer t.close()
+        let (red, blue) = ((0u8, 0u8, 255u8, 255u8), (255u8, 0u8, 0u8, 255u8))
+        for (first, second, want) in [(Depth {}, Depth {}, red), (Depth { keep: false }, Depth {}, blue), (Depth {}, Depth { hide: false }, blue), (Depth { hide: false }, Depth {}, red)] {
+            let p = d.pipeline_with_depth(VK_BUFFER_SHADERS, "corner", "paint", .Bgra8, first)?
+            defer p.close()
+            let q = d.pipeline_with_depth(VK_BUFFER_SHADERS, "corner", "paint", .Bgra8, second)?
+            defer q.close()
+            // The second time shows that the first left nothing behind.
+            for _ in 0..2u64 {
+                let f = t.begin(Color {})?
+                vk_red_then_blue(mut f, p, q, b)
+                f.finish()?
+                assert vk_pixel(t.read(), 1, 0, 0) == want
+            }
+        }
+    }
+}
+
+test "a texture can have depth to be drawn on, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let b = d.buffer(192)?
+        defer b.close()
+        b.write_floats(0, vk_block(-1.0f32, 3.0f32, 0.25f32, 1.0f32, 0.0f32, 0.0f32))?
+        b.write_floats(96, vk_block(-1.0f32, 3.0f32, 0.75f32, 0.0f32, 0.0f32, 1.0f32))?
+        for (format, texture) in [(Format.Bgra8, TextureFormat.Bgra8), (.Bgra8Srgb, .Bgra8Srgb)] {
+            let p = d.pipeline_with_depth(VK_BUFFER_SHADERS, "corner", "paint", format, Depth {})?
+            defer p.close()
+            let t = d.texture_with_depth(300, 200, texture)?
+            defer t.close()
+            // Many in a row, that the chip can still be at while the next one comes.
+            for _ in 0..30u64 {
+                let f = t.begin(Color { g: 1.0 })?
+                vk_red_then_blue(mut f, p, p, b)
+                f.finish()?
+            }
+            assert vk_pixel(vk_shown(d, 1, 1, "show", [0.0f32], t)?, 1, 0, 0) == (0, 0, 255, 255)
+        }
+        // Rg16 has four bytes too, as Bgra8 does.
+        for format in [TextureFormat.R8, .Rg16] {
+            assert (try { d.texture_with_depth(4, 4, format)?.close(); "" } catch { Error { what } => what }) == "a texture of ${texture_name(format)} can't be drawn on"
+        }
+        assert (try { d.texture_with_depth(4, 4, .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "Vulkan has no textures of Rgba16Float here so far"
+    }
+}

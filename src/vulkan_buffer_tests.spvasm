@@ -1,0 +1,135 @@
+; The shaders in vulkan_buffer_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those.
+; `corner` reads six numbers for each corner from buffer 1: its place and its colour, which `paint` paints. `all_of_it`
+; covers everything, and `first` paints the first number of buffer 0, the second of 1, the third of 2 and the fourth of 3.
+; `far` paints what buffer 0 has far past its end.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %corner "corner" %index %out %tint
+OpEntryPoint Fragment %paint "paint" %tint_in %color
+OpEntryPoint Vertex %all_of_it "all_of_it" %index %out
+OpEntryPoint Fragment %first "first" %color
+OpEntryPoint Fragment %far "far" %color
+OpExecutionMode %paint OriginUpperLeft
+OpExecutionMode %first OriginUpperLeft
+OpExecutionMode %far OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %tint Location 0
+OpDecorate %tint_in Location 0
+OpDecorate %color Location 0
+OpDecorate %many ArrayStride 4
+OpDecorate %Numbers Block
+OpMemberDecorate %Numbers 0 Offset 0
+OpMemberDecorate %Numbers 0 NonWritable
+OpDecorate %b0 DescriptorSet 4
+OpDecorate %b0 Binding 0
+OpDecorate %b1 DescriptorSet 5
+OpDecorate %b1 Binding 0
+OpDecorate %b2 DescriptorSet 6
+OpDecorate %b2 Binding 0
+OpDecorate %b3 DescriptorSet 7
+OpDecorate %b3 Binding 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%many = OpTypeRuntimeArray %float
+%Numbers = OpTypeStruct %many
+%buf = OpTypePointer StorageBuffer %Numbers
+%buf_float = OpTypePointer StorageBuffer %float
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%i0 = OpConstant %int 0
+%i1 = OpConstant %int 1
+%i2 = OpConstant %int 2
+%i3 = OpConstant %int 3
+%i4 = OpConstant %int 4
+%i5 = OpConstant %int 5
+%i6 = OpConstant %int 6
+%i_far = OpConstant %int 100000000
+%f1 = OpConstant %float 1
+%f4 = OpConstant %float 4
+%n1 = OpConstant %float -1
+%f0 = OpConstant %float 0
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%tint = OpVariable %out_v4 Output
+%tint_in = OpVariable %in_v4 Input
+%color = OpVariable %out_v4 Output
+%b0 = OpVariable %buf StorageBuffer
+%b1 = OpVariable %buf StorageBuffer
+%b2 = OpVariable %buf StorageBuffer
+%b3 = OpVariable %buf StorageBuffer
+%corner = OpFunction %void None %fn
+%l1 = OpLabel
+%ci = OpLoad %int %index
+%c0 = OpIMul %int %ci %i6
+%m0 = OpIAdd %int %c0 %i0
+%p0 = OpAccessChain %buf_float %b1 %i0 %m0
+%q0 = OpLoad %float %p0
+%m1 = OpIAdd %int %c0 %i1
+%p1 = OpAccessChain %buf_float %b1 %i0 %m1
+%q1 = OpLoad %float %p1
+%m2 = OpIAdd %int %c0 %i2
+%p2 = OpAccessChain %buf_float %b1 %i0 %m2
+%q2 = OpLoad %float %p2
+%m3 = OpIAdd %int %c0 %i3
+%p3 = OpAccessChain %buf_float %b1 %i0 %m3
+%q3 = OpLoad %float %p3
+%m4 = OpIAdd %int %c0 %i4
+%p4 = OpAccessChain %buf_float %b1 %i0 %m4
+%q4 = OpLoad %float %p4
+%m5 = OpIAdd %int %c0 %i5
+%p5 = OpAccessChain %buf_float %b1 %i0 %m5
+%q5 = OpLoad %float %p5
+%at = OpCompositeConstruct %v4 %q0 %q1 %q2 %f1
+OpStore %out %at
+%rgb = OpCompositeConstruct %v4 %q3 %q4 %q5 %f1
+OpStore %tint %rgb
+OpReturn
+OpFunctionEnd
+%paint = OpFunction %void None %fn
+%l2 = OpLabel
+%pt = OpLoad %v4 %tint_in
+OpStore %color %pt
+OpReturn
+OpFunctionEnd
+%all_of_it = OpFunction %void None %fn
+%l3 = OpLabel
+%ai = OpLoad %int %index
+%a1 = OpBitwiseAnd %int %ai %i1
+%a2 = OpShiftRightArithmetic %int %ai %i1
+%af1 = OpConvertSToF %float %a1
+%af2 = OpConvertSToF %float %a2
+%ax = OpFMul %float %af1 %f4
+%ay = OpFMul %float %af2 %f4
+%ax2 = OpFAdd %float %ax %n1
+%ay2 = OpFAdd %float %ay %n1
+%aat = OpCompositeConstruct %v4 %ax2 %ay2 %f0 %f1
+OpStore %out %aat
+OpReturn
+OpFunctionEnd
+%first = OpFunction %void None %fn
+%l4 = OpLabel
+%g0 = OpAccessChain %buf_float %b0 %i0 %i0
+%h0 = OpLoad %float %g0
+%g1 = OpAccessChain %buf_float %b1 %i0 %i1
+%h1 = OpLoad %float %g1
+%g2 = OpAccessChain %buf_float %b2 %i0 %i2
+%h2 = OpLoad %float %g2
+%g3 = OpAccessChain %buf_float %b3 %i0 %i3
+%h3 = OpLoad %float %g3
+%fall = OpCompositeConstruct %v4 %h0 %h1 %h2 %h3
+OpStore %color %fall
+OpReturn
+OpFunctionEnd
+%far = OpFunction %void None %fn
+%l5 = OpLabel
+%fp = OpAccessChain %buf_float %b0 %i0 %i_far
+%fv = OpLoad %float %fp
+%fo = OpCompositeConstruct %v4 %fv %fv %fv %fv
+OpStore %color %fo
+OpReturn
+OpFunctionEnd

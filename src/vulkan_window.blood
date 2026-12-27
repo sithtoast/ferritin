@@ -11,8 +11,9 @@ priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
 
 /// A window, and the pictures that it shows. Release it with `close`, before its device.
 ///
-/// `w` and `h` are the size of the pictures, and `stale` says that they no longer fit the window.
-pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv stale: bool, priv input: Input, priv heard: VkHeard, priv pointer: Pointer }
+/// All pictures have the same `deep`, if there is depth, as one is drawn at a time. `w` and `h` are the size of the pictures,
+/// and `stale` says that they no longer fit the window.
+pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv stale: bool, priv input: Input, priv heard: VkHeard, priv pointer: Pointer }
 
 /// Titled, with the three buttons, and resizable.
 priv const WIN_STYLE: u32 = 0xcf0000
@@ -27,9 +28,15 @@ priv const VK_PATIENCE: u64 = 1000000000
 
 /// Opens a window, `w` by `h` inside. That's in pixels of a display at 100%, and more on one that makes things bigger, as
 /// `size` says. The thread that opens a window has to be the one that uses it.
-pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } {
+pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, false)? }
+
+/// The same with depth: what is further away stays hidden behind what is nearer, whichever is drawn first. It takes
+/// pipelines of `pipeline_with_depth`.
+pub fn VkDevice.window_with_depth(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, true)? }
+
+priv fn vk_open_window(d: VkDevice, title: str, w: u32, h: u32, depth: bool) -> VkWindow needs { Vulkan } fails { Error } {
     if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a window can't be $w by $h" } }
-    let win: VkWindow = VkWindow { raw: 0, instance: d.instance, chip: d.chip, pass: d.shown, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} }
+    let win: VkWindow = VkWindow { raw: 0, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(VK_WINDOW, depth)], depth, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} }
     let why: str = try { vk_window(mut win, d.family, title, w.to_i32(), h.to_i32())?; "" } catch { Error { what } => what }
     if !why.is_empty() { win.close(); fail Error { what: why } }
     move win
@@ -41,7 +48,9 @@ priv fn vk_window(mut win: VkWindow, family: u32, title: str, w: i32, h: i32) ne
     let _ = Vulkan.real_pixels(-4)
     let program: u64 = Vulkan.program(0)
     // The name, for a moment in the room, and the arrow (32512). A second window finds the class there, which is fine.
-    let name: u64 = Vulkan.put_words(win.base.room, [0x006f006800630069, 0x72], 16)
+    let words: [u64; 3] = [0; 3]
+    for i in 0..WIN_CLASS.len() { words[i / 4] = words[i / 4] | (WIN_CLASS[i].to_u64() << (i % 4 * 16)) }
+    let name: u64 = Vulkan.put_words(win.base.room, words, 24)
     let _ = Vulkan.add_class(WinClass { handler: std.ffi.CFn.raw(Vulkan.default_handler()), program, cursor: Vulkan.cursor(0, 32512), name })
     let text: Vec<u16> = std.utf16.utf8_to_utf16(title)
     text.push(0)
@@ -134,6 +143,8 @@ priv fn vk_drop_pictures(mut win: VkWindow) needs { Vulkan } {
         Vulkan.destroy_semaphore(win.base.device, shot.drawn, 0)
     }
     win.shots.clear()
+    vk_drop_picture(win.base.device, win.deep)
+    win.deep = VkPicture {}
 }
 
 /// Makes pictures of the size that the window has now. There are none if it has no size.
@@ -161,14 +172,15 @@ priv fn vk_make_pictures(mut win: VkWindow) needs { Vulkan } fails { Error } {
     let got: i32 = Vulkan.chain_images(device, chain, mut n, mut images)
     vk_check(got, "get a window's pictures")?
     if got != 0 { fail Error { what: "the window has too many pictures" } }
+    if win.depth { vk_new_depth(win.chip, device, win.w, win.h, mut win.deep)? }
     for i in 0..n.to_u64() {
         // It's in the list before it's whole, so that what there is of it is let go of if something fails.
         win.shots.push(VkShot {})
         let shot: VkShot = VkShot {}
         let result: i32 = Vulkan.create_view(device, VkViewInfo { image: images[i] }, 0, mut shot.view)
         if result >= 0 {
-            let views: u64 = Vulkan.put_words(win.base.room, [shot.view], 8)
-            result = Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: win.pass, views, w: win.w, h: win.h }, 0, mut shot.framebuffer)
+            let views: u64 = Vulkan.put_words(win.base.room, [shot.view, win.deep.view], 16)
+            result = Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: win.pass, count: if win.depth { 2 } else { 1 }, views, w: win.w, h: win.h }, 0, mut shot.framebuffer)
         }
         if result >= 0 { result = Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut shot.drawn) }
         win.shots[i] = shot
@@ -200,7 +212,7 @@ pub fn VkWindow.begin(mut win: VkWindow, clear: Color) -> Option<VkFrame> needs 
     let shot: VkShot = win.shots[index.to_u64()]
     vk_check(vk_start(base, win.commands, win.pass, shot.framebuffer, win.w, win.h, clear), "begin a picture")?
     let shown: VkShown = VkShown { chain: win.chain, index, there: win.there, drawn: shot.drawn, fence: win.fence }
-    .Some(VkFrame { base, shown, commands: win.commands, image: 0, buffer: 0, format: VK_BGRA8, w: win.w, h: win.h, ready: false })
+    .Some(VkFrame { base, shown, commands: win.commands, image: 0, buffer: 0, format: VK_BGRA8, deep: win.depth, w: win.w, h: win.h, ready: false })
 }
 
 /// Has the chip draw the picture, and then the display show it.

@@ -247,7 +247,7 @@ test "frames show what was written before they were finished, with Vulkan" {
         f.finish()?
         wrote?
         assert out.read()[2] == 77
-        assert t.rooms.len() <= VK_ROOMS
+        assert t.rooms.all.len() <= VK_ROOMS
     }
 }
 
@@ -351,7 +351,7 @@ test "textures that are drawn from each other go in turn, with Vulkan" {
         for _ in 0..100u64 { vk_draw_from(mut b, a, p)?; vk_draw_from(mut a, b, p)? }
         let all = vk_shown(d, 1024, 1024, "show", [0.0f32], a)?
         for (x, y) in [(0u64, 0u64), (1023, 0), (512, 511), (1023, 1023)] { assert vk_pixel(all, 1024, x, y) == (200, 200, 200, 200) }
-        assert a.rooms.len() <= VK_ROOMS
+        assert a.rooms.all.len() <= VK_ROOMS
     }
 }
 

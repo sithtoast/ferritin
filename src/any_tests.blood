@@ -1,0 +1,330 @@
+/// Draws the same with `ferritin.any` on macOS and Windows, and looks at the pixels. These need one of the two, and pass
+/// elsewhere without drawing anything.
+namespace ferritin
+
+priv fn nothing_to_draw_with() -> bool { !(std.os.target() is .MacOs) && !(std.os.target() is .Windows) }
+
+/// What `VK_MIX_SHADERS` has, in Metal's language.
+priv const ANY_MIX: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Look { packed_float4 color; float far; };
+struct Corner { float4 at [[position]]; float4 color [[flat]]; };
+vertex float4 all(uint i [[vertex_id]], constant Look &look [[buffer(4)]]) {
+    return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, look.far, 1);
+}
+fragment float4 paint(constant Look &look [[buffer(4)]]) { return float4(look.color); }
+fragment float4 show(float4 at [[position]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(at.xy)); }
+vertex Corner column(uint i [[vertex_id]], uint copy [[instance_id]], const device packed_float3 *colors [[buffer(0)]]) {
+    return { float4((copy + (i & 1)) * 0.5 - 1, i & 2 ? 1 : i & 4 ? -1 : 0, 0, 1), float4(float3(colors[copy]), 1) };
+}
+fragment float4 tinted(Corner in [[stage_in]]) { return in.color; }
+"
+
+/// `corner`, `paint`, `all_of_it` and `first` of `VK_BUFFER_SHADERS`.
+priv const ANY_BUFFER: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 at [[position]]; float4 color [[flat]]; };
+struct Given { packed_float3 at, color; };
+vertex Corner corner(uint i [[vertex_id]], const device Given *all [[buffer(1)]]) {
+    return { float4(float3(all[i].at), 1), float4(float3(all[i].color), 1) };
+}
+fragment float4 paint(Corner in [[stage_in]]) { return in.color; }
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4((i & 1) * 4.0 - 1, (i >> 1) * 4.0 - 1, 0, 1); }
+fragment float4 first(const device float *a [[buffer(0)]], const device float *b [[buffer(1)]],
+    const device float *c [[buffer(2)]], const device float *d [[buffer(3)]])
+{
+    return float4(a[0], b[1], c[2], d[3]);
+}
+"
+
+/// `cover`, `show` and `four` of `VK_TEXTURE_SHADERS`.
+priv const ANY_TEXTURE: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Place { float4 at [[position]]; float2 from; };
+struct PlaceAndFirst { float4 at [[position]]; float2 from; float first; };
+constexpr sampler nearest_one(filter::nearest);
+static float2 corner_of(uint i) {
+    const float2 at[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
+    return at[i];
+}
+vertex Place cover(uint i [[vertex_id]]) {
+    float2 at = corner_of(i);
+    return { float4(at, 0, 1), at * float2(0.5, -0.5) + 0.5 };
+}
+vertex PlaceAndFirst cover_four(uint i [[vertex_id]], texture2d<float> d [[texture(3)]]) {
+    float2 at = corner_of(i);
+    return { float4(at, 0, 1), at * float2(0.5, -0.5) + 0.5, d.read(uint2(0, 0)).r };
+}
+fragment float4 show(Place in [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.sample(nearest_one, in.from); }
+fragment float4 four(PlaceAndFirst in [[stage_in]], texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]],
+    texture2d<float> c [[texture(2)]])
+{
+    return float4(a.sample(nearest_one, in.from).r, b.sample(nearest_one, in.from).r, c.sample(nearest_one, in.from).r, in.first);
+}
+"
+
+/// What a texture of `w` by `h` shows.
+priv fn any_shown(d: any.Device, w: u32, h: u32, t: any.Texture) -> Vec<u8> needs { any.Chip } fails { Error } {
+    let s = d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "cover", "show", .Bgra8)?
+    defer p.close()
+    let out = d.target(w, h)?
+    defer out.close()
+    let .Some(f) = out.begin(Color { r: 1.0 })? else { fail Error { what: "there was no frame" } }
+    f.use_pipeline(p)
+    f.set_texture(0, t)
+    f.draw(0, 6)
+    f.finish()?
+    out.read()
+}
+
+test "with either chip, a picture has a size and is cleared" {
+    if nothing_to_draw_with() {
+        provide { any.Chip } { assert (try { any.open()?.close(); "" } catch { Error { what } => what }) == "ferritin only draws on macOS and Windows so far" }
+        return
+    }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        assert !d.name().is_empty()
+        let t = d.target(37, 5)?
+        defer t.close()
+        let .Some(f) = t.begin(Color { r: 1.0, b: 0.2 })? else { assert false; return }
+        assert f.size() == (37, 5)
+        f.finish()?
+        let all = t.read()
+        assert all.len() == 37 * 5 * 4
+        for i in 0..37 * 5u64 { assert vk_pixel(all, 37, i % 37, i / 37) == (51, 0, 255, 255) }
+    }
+}
+
+test "with either chip, corners come from a buffer, in the order that another says" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile(ANY_BUFFER, VK_BUFFER_SHADERS)?
+        let made = try d.pipeline(s, "corner", "paint", .Bgra8)
+        // The pipeline goes on without them.
+        s.close()
+        let p = made?
+        defer p.close()
+        let t = d.target(4, 2)?
+        defer t.close()
+        let corners = d.buffer(192)?
+        defer corners.close()
+        assert corners.size() == 192
+        corners.write_floats(0, vk_block(-1.0f32, 0.0f32, 0.5f32, 1.0f32, 0.0f32, 0.0f32))?
+        corners.write_floats(96, vk_block(0.0f32, 1.0f32, 0.5f32, 0.0f32, 0.0f32, 1.0f32))?
+        let order = d.buffer(48)?
+        defer order.close()
+        order.write_indices(0, [0u32, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7])?
+        let (red, yellow, blue, none) = ((0u8, 0u8, 255u8, 255u8), (0u8, 255u8, 255u8, 255u8), (255u8, 0u8, 0u8, 255u8), (0u8, 0u8, 0u8, 255u8))
+        for (first, count, left, right) in [(0u64, 12u64, red, blue), (6, 6, none, blue), (0, 6, red, none), (12, 0, none, none)] {
+            let .Some(f) = t.begin(Color {})? else { assert false; return }
+            f.use_pipeline(p)
+            f.set_buffer(1, corners)
+            f.draw_indexed(order, first, count)
+            f.finish()?
+            let all = t.read()
+            for i in 0..8u64 { assert vk_pixel(all, 4, i % 4, i / 4) == (if i % 4 < 2 { left } else { right }) }
+        }
+        // Part of it is replaced while a frame has begun: the green of the left corners. 1.0 is 0x3f800000, lowest byte first.
+        let .Some(f) = t.begin(Color {})? else { assert false; return }
+        f.use_pipeline(p)
+        f.set_buffer(1, corners)
+        f.draw_indexed(order, 0, 12)
+        let written = try { for i in 0..4u64 { corners.write(i * 24 + 16, [0u8, 0, 0x80, 0x3f])? } }
+        f.finish()?
+        written?
+        assert vk_pixel(t.read(), 4, 0, 0) == yellow
+        assert vk_pixel(t.read(), 4, 3, 1) == blue
+    }
+}
+
+test "with either chip, shaders find four buffers and four textures" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let t = d.target(1, 1)?
+        defer t.close()
+        let s = d.compile(ANY_BUFFER, VK_BUFFER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "first", .Bgra8)?
+        defer p.close()
+        let (a, b) = (d.buffer(16)?, d.buffer(16)?)
+        defer a.close()
+        defer b.close()
+        a.write_floats(0, [0.2f32, 0.4, 0.6, 0.8])?
+        b.write_floats(0, [1.0f32, 1.0, 1.0, 1.0])?
+        let .Some(f) = t.begin(Color {})? else { assert false; return }
+        f.use_pipeline(p)
+        for (i, second) in [(0u64, false), (1, true), (2, false), (3, true)] { if second { f.set_buffer(i, b) } else { f.set_buffer(i, a) } }
+        f.draw(0, 3)
+        f.finish()?
+        assert vk_pixel(t.read(), 1, 0, 0) == (153, 255, 51, 255)
+
+        let s = d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?
+        defer s.close()
+        // With Metal, `cover` can't read a texture that a frame may not have, so there's another that does.
+        let q = d.pipeline(s, if std.os.target() is .Windows { "cover" } else { "cover_four" }, "four", .Bgra8)?
+        defer q.close()
+        let (one, two) = (d.texture(1, 1, .R8)?, d.texture(1, 1, .R8)?)
+        defer one.close()
+        defer two.close()
+        one.write([100u8])?
+        two.write([200u8])?
+        let .Some(f) = t.begin(Color {})? else { assert false; return }
+        f.use_pipeline(q)
+        for (i, second) in [(0u64, false), (1, true), (2, false), (3, true)] { if second { f.set_texture(i, two) } else { f.set_texture(i, one) } }
+        f.draw(0, 6)
+        f.finish()?
+        assert vk_pixel(t.read(), 1, 0, 0) == (100, 200, 100, 200)
+    }
+}
+
+test "with either chip, textures show what was written, whole and in part" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        // Each pixel is another, so that nothing is turned or upside down.
+        let t = d.texture(5, 3, .Bgra8)?
+        defer t.close()
+        assert t.size() == (5, 3)
+        let pixels: Vec<u8> = Vec.filled(60, 0u8)
+        for i in 0..60u64 { pixels[i] = (i * 4).to_u8() }
+        t.write(pixels)?
+        assert any_shown(d, 5, 3, t)? == pixels
+        t.write_colors(Vec.filled(15, 0xff112233u32))?
+        // Two rows of 2 pixels, from rows of 3, and one by itself.
+        t.write_colors_part(Part { x: 3, y: 1, w: 2, h: 2 }, [1u32, 2, 99, 3, 4], 3)?
+        t.write_part(Part { x: 0, y: 2, w: 1, h: 1 }, [5u8, 0, 0, 0], 4)?
+        let all = any_shown(d, 5, 3, t)?
+        for i in 0..15u64 {
+            let want: (u8, u8, u8, u8) = match (i % 5, i / 5) { (3, 1) => (1, 0, 0, 0), (4, 1) => (2, 0, 0, 0), (3, 2) => (3, 0, 0, 0), (4, 2) => (4, 0, 0, 0), (0, 2) => (5, 0, 0, 0), _ => (0x33, 0x22, 0x11, 0xff) }
+            assert vk_pixel(all, 5, i % 5, i / 5) == want
+        }
+        let two = d.texture(3, 1, .Rg8)?
+        defer two.close()
+        two.write([10u8, 20, 30, 40, 50, 60])?
+        assert vk_pixel(any_shown(d, 3, 1, two)?, 3, 2, 0) == (0, 60, 50, 255)
+    }
+}
+
+test "with either chip, many copies are drawn, each with its own number" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "column", "tinted", .Bgra8)?
+        defer p.close()
+        let t = d.target(4, 2)?
+        defer t.close()
+        let colors = d.buffer(48)?
+        defer colors.close()
+        colors.write_floats(0, [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])?
+        let order = d.buffer(24)?
+        defer order.close()
+        order.write_indices(0, [4u32, 5, 6, 6, 5, 7])?
+        let want: [(u8, u8, u8, u8); 4] = [(0, 0, 255, 255), (0, 255, 0, 255), (255, 0, 0, 255), (255, 255, 255, 255)]
+        for copies in [0u64, 1, 3, 4] {
+            for indexed in [false, true] {
+                let .Some(f) = t.begin(Color {})? else { assert false; return }
+                f.use_pipeline(p)
+                f.set_buffer(0, colors)
+                if indexed { f.draw_indexed_many(order, 0, 6, copies) } else { f.draw_many(4, 3, copies); f.draw_many(5, 3, copies) }
+                f.finish()?
+                let all = t.read()
+                for i in 0..8u64 { assert vk_pixel(all, 4, i % 4, i / 4) == (if i % 4 < copies { want[i % 4] } else { (0, 0, 0, 255) }) }
+            }
+        }
+    }
+}
+
+test "with either chip, colours mix and go by depth, in memory and on textures" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
+        defer s.close()
+        let t = d.target_with_depth(1, 1)?
+        defer t.close()
+        for (format, kind) in [(Format.Bgra8, TextureFormat.Bgra8), (.Bgra8Srgb, .Bgra8Srgb)] {
+            let solid = d.pipeline_with_depth(s, "all", "paint", format, Depth {})?
+            defer solid.close()
+            let glass = d.pipeline_with(s, "all", "paint", format, How { mix: .Add, depth: .Some(Depth { keep: false }) })?
+            defer glass.close()
+            let on = d.texture_with_depth(1, 1, kind)?
+            defer on.close()
+            for in_memory in [true, false] {
+                // Pictures in memory only have the first format.
+                if in_memory && format == .Bgra8Srgb { continue }
+                let .Some(f) = (if in_memory { t.begin(Color {})? } else { on.begin(Color {})? }) else { assert false; return }
+                f.use_pipeline(solid)
+                f.set_floats([0.0f32, 0.0, 1.0, 1.0, 0.5])
+                f.draw(0, 3)
+                f.use_pipeline(glass)
+                // The green is behind the blue. The reds are before it, and the nearer one doesn't hide the other.
+                for look in [[0.0f32, 1.0, 0.0, 1.0, 0.75], [1.0f32, 0.0, 0.0, 0.25, 0.1], [1.0f32, 0.0, 0.0, 0.25, 0.3]] {
+                    f.set_floats(look)
+                    f.draw(0, 3)
+                }
+                f.finish()?
+                let all = if in_memory { t.read() } else { any_shown(d, 1, 1, on)? }
+                assert close_to(vk_pixel(all, 1, 0, 0), (255, 0, 128, 255))
+            }
+        }
+        // Over what's there, in a frame without depth.
+        let over = d.pipeline_with(s, "all", "paint", .Bgra8, How { mix: .Over })?
+        defer over.close()
+        let flat = d.target(1, 1)?
+        defer flat.close()
+        let .Some(f) = flat.begin(Color { b: 1.0 })? else { assert false; return }
+        f.use_pipeline(over)
+        f.set_floats([1.0f32, 0.0, 0.0, 0.25, 0.0])
+        f.draw(0, 3)
+        f.finish()?
+        assert close_to(vk_pixel(flat.read(), 1, 0, 0), (191, 0, 64, 255))
+    }
+}
+
+test "either chip refuses the same, and says the same" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        for size in [0u64, 6, 0x800_0004, std.u64.MAX] {
+            assert (try { d.buffer(size)?.close(); "" } catch { Error { what } => what }) == "a buffer can't be $size bytes"
+        }
+        for (w, h) in [(0u32, 4u32), (4, 0), (4097, 4), (4, 4097)] {
+            assert (try { d.texture(w, h, .Bgra8)?.close(); "" } catch { Error { what } => what }) == "a texture can't be $w by $h pixels"
+            assert (try { d.texture_with_depth(w, h, .Bgra8)?.close(); "" } catch { Error { what } => what }) == "a texture can't be $w by $h pixels"
+            assert (try { d.target(w, h)?.close(); "" } catch { Error { what } => what }) == "a picture can't be $w by $h pixels"
+            assert (try { d.target_with_depth(w, h)?.close(); "" } catch { Error { what } => what }) == "a picture can't be $w by $h pixels"
+        }
+        assert (try { d.texture_with_depth(4, 4, .R8)?.close(); "" } catch { Error { what } => what }) == "a texture of R8 can't be drawn on"
+        // Metal has these, and Vulkan doesn't here.
+        for format in [TextureFormat.R16, .Rg16, .Rgba16Float] {
+            let why: str = "ferritin.any has no textures of ${texture_name(format)} so far"
+            assert (try { d.texture(4, 4, format)?.close(); "" } catch { Error { what } => what }) == why
+            assert (try { d.texture_with_depth(4, 4, format)?.close(); "" } catch { Error { what } => what }) == why
+        }
+        let b = d.buffer(8)?
+        defer b.close()
+        assert (try { b.write(2, [0u8; 4])?; "" } catch { Error { what } => what }) == "4 bytes at 2 can't be written: both have to be multiples of 4"
+        assert (try { b.write_floats(0, [0.0f32; 3])?; "" } catch { Error { what } => what }) == "12 bytes at 0 don't fit in a buffer of 8"
+        let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
+        defer s.close()
+        assert (try { d.pipeline(s, "all", "paint", .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "ferritin.any doesn't draw on Rgba16Float so far"
+        assert (try { d.pipeline(s, "nobody", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }).contains("called nobody")
+    }
+}
