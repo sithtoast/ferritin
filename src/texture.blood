@@ -1,5 +1,5 @@
 /// Pictures that shaders read, and that can be drawn on first.
-namespace ichor
+namespace ferritin
 
 /// What a pixel of a texture is made of. A shader gets each part as a number from 0 to 1, but for `Rgba16Float`.
 ///

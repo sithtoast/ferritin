@@ -1,5 +1,5 @@
-/// Ten thousand small cubes that circle, in a window, all drawn at once. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.swarm
+/// Ten thousand small cubes that circle, in a window, all drawn at once. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.swarm
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
@@ -50,17 +50,17 @@ priv const SIDES: [u32; 36] = [
 ]
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("swarm: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
-    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
     defer pipeline.close()
     let corners = device.buffer(CORNERS.len() * 4)?
     defer corners.close()
@@ -73,7 +73,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     each.write_floats(0, places())?
     let surface = device.surface_with_depth(.Bgra8)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Swarm", 640, 480)?
+    let window = ferritin.open_window(surface, "Swarm", 640, 480)?
     defer window.close()
 
     let limit: f64 = seconds()
@@ -85,7 +85,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
         let (w, h) = window.size()
         surface.resize(w, h)
-        if surface.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
+        if surface.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
             frame.use_pipeline(pipeline)
             frame.set_buffer(0, corners, 0)
             frame.set_buffer(1, each, 0)
@@ -117,6 +117,6 @@ priv fn places() -> Vec<f32> {
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

@@ -1,5 +1,5 @@
 /// Memory that what a program writes waits in, until the chip has copied it to where it goes.
-namespace ichor
+namespace ferritin
 
 /// How many, as in the arrays below. A surface has as many pictures: one that shows, one that comes next and one being drawn.
 priv const ROOMS: u64 = 3

@@ -1,4 +1,4 @@
-# Finds out each day whether Ichor works with the newest Blood, and opens an issue if it doesn't. It checks with the
+# Finds out each day whether Ferritin works with the newest Blood, and opens an issue if it doesn't. It checks with the
 # version that the README names too: if that fails as well, it isn't the new Blood's doing.
 name: Newest Blood
 on:
@@ -28,7 +28,7 @@ jobs:
 
   check:
     needs: versions
-    # The oldest macOS that Ichor is for, on Apple silicon.
+    # The oldest macOS that Ferritin is for, on Apple silicon.
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -58,7 +58,7 @@ jobs:
           BLOOD: ${{ matrix.blood }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Ichor's check fails with Blood $BLOOD"
+          title="Ferritin's check fails with Blood $BLOOD"
           open=$(gh issue list --state open --limit 200 --json title | jq --arg t "$title" 'map(select(.title == $t)) | length')
           if [ "$open" != 0 ]; then echo "There's an issue already."; exit 0; fi
           {

@@ -1,6 +1,6 @@
 /// Fire, 320 by 200 with 256 colours, as a program from 1994 would draw it: the processor makes a byte for each pixel, and
-/// the chip gives those their colours and makes them as big as the window. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.fire
+/// the chip gives those their colours and makes them as big as the window. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.fire
 
 priv const W: u64 = 320
 priv const H: u64 = 200
@@ -29,13 +29,13 @@ fragment float4 paint(Corner in [[stage_in]], texture2d<float> fire [[texture(0)
 "
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("fire: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
@@ -48,12 +48,12 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     palette.write_colors(colors())?
     let surface = device.surface(.Bgra8)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Fire", 640, 480)?
+    let window = ferritin.open_window(surface, "Fire", 640, 480)?
     defer window.close()
 
     let heat: Vec<u8> = Vec.filled(W * H, 0u8)
     let dice: u32 = 1
-    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("ICHOR_SECONDS") ?? "") ?? 0).to_f64()
+    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("FERRITIN_SECONDS") ?? "") ?? 0).to_f64()
     let start: u64 = std.sys.Clock.now()
     let steps: u64 = 0
     let frames: u64 = 0
@@ -70,7 +70,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         }
         let (w, h) = window.size()
         surface.resize(w, h)
-        if surface.begin(ichor.Color {}) is .Some(frame) {
+        if surface.begin(ferritin.Color {}) is .Some(frame) {
             frame.use_pipeline(pipeline)
             frame.set_floats(0, [w.to_f32() / std.num.max(h, 1).to_f32()])
             frame.set_texture(0, picture)

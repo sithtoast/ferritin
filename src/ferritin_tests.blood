@@ -1,5 +1,5 @@
 /// Draws on pictures in memory with the real graphics chip, and looks at the pixels. These need a Mac.
-namespace ichor
+namespace ferritin
 
 priv const TEST_SHADERS: str = "
 #include <metal_stdlib>
@@ -129,7 +129,7 @@ priv fn resize_and_draw() -> (bool, bool, bool) needs { Mac } fails { Error } {
     defer d.close()
     let s = d.surface(.Bgra8)?
     defer s.close()
-    let mark: u64 = mac_text("ichor's test")
+    let mark: u64 = mac_text("ferritin's test")
     defer release(mark)
     let changes: u64 = class(c"CATransaction")
     s.resize(32, 32)

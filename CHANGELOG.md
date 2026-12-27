@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The package is called `ferritin` now. Until now it was `ichor`, as are other projects in Blood. A program that uses it has to change the name in its `package.blood`, in its code, and in `allow_callbacks`, where it's `ferritin_window_closing`. It's at https://github.com/sithtoast/ferritin.
 - `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
 - `pipeline_with` makes pipelines that mix a colour with what's there, for glass, smoke, soft edges and light, with depth or without. There's an example with smoke and sparks.
 - Textures with 16 bits: `R16` and `Rg16`, for films with 10 bits or more, and `Rgba16Float`, which can be drawn on and holds light brighter than white. `write_shorts` and `write_samples` fill them. There's an example with lamps.

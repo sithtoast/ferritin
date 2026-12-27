@@ -1,5 +1,5 @@
 /// The calls to macOS. Everything else in the package goes through the functions below, which do nothing on other systems.
-namespace ichor
+namespace ferritin
 
 @repr(C) @derive(Copy)
 pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
@@ -23,7 +23,7 @@ pub struct Color { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: 
 @repr(C, nopad) @derive(Copy)
 priv struct Callback { tag: u8 }
 
-/// macOS itself. A program that uses `ichor` puts this in its `provide`.
+/// macOS itself. A program that uses `ferritin` puts this in its `provide`.
 ///
 /// Objects take messages, all through one function, which has a line here for each shape of call.
 pub shareable extern service Mac {
@@ -115,7 +115,7 @@ pub shareable extern service Mac {
     @target(os: "macos")
     priv fn set_field(o: u64, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
     /// `window_closing`, in `window.blood`.
-    @target(os: "macos") @c_symbol("ichor_window_closing")
+    @target(os: "macos") @c_symbol("ferritin_window_closing")
     priv fn window_closing_address() -> std.ffi.CFn<Callback>
 }
 

@@ -1,6 +1,6 @@
-/// `ichor`: draws with Metal, in Blood alone. There is no C or Objective-C here: every call goes straight to macOS.
+/// `ferritin`: draws with Metal, in Blood alone. There is no C or Objective-C here: every call goes straight to macOS.
 Package {
-    name: "ichor"
+    name: "ferritin"
     version: "0.1.0"
     caps: []
     test_caps: [.Scheduler]
@@ -13,7 +13,7 @@ Package {
             "object_getInstanceVariable", "object_setInstanceVariable",
             "memcpy", "pthread_main_np",
             "CGAssociateMouseAndMouseCursorPosition", "CGColorSpaceCreateWithName", "CGWarpMouseCursorPosition",
-            "ichor_window_closing",
+            "ferritin_window_closing",
             // Only on Windows.
             "AdjustWindowRectExForDpi", "ClientToScreen", "ClipCursor", "CreateWindowExW", "DefWindowProcW",
             "DestroyWindow", "DispatchMessageW", "GetCapture", "GetClientRect", "GetCursorPos", "GetDpiForWindow",

@@ -1,6 +1,6 @@
 /// Shows in the terminal what someone writes in the window, also with accents or in Japanese. The bar in the window is where
 /// the next letter goes. What isn't finished yet is in brackets. Return begins a new line, and escape closes the window.
-namespace ichor.examples.writing
+namespace ferritin.examples.writing
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
@@ -13,13 +13,13 @@ fragment float4 paint() { return float4(1.0, 0.65, 0.2, 1); }
 "
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("writing: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
@@ -30,7 +30,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     corners.write_indices(0, [0u32, 1, 2, 2, 1, 3])?
     let surface = device.surface(.Bgra8)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Writing", 640, 200)?
+    let window = ferritin.open_window(surface, "Writing", 640, 200)?
     defer window.close()
     std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
 
@@ -58,7 +58,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         // Twenty pixels for each letter, as nothing here knows how wide they are.
         let x: f32 = std.num.min(40.0f32 + letters(line).to_f32() * 20.0f32, std.num.max(w.to_f32() - 40.0f32, 40.0f32))
         window.write_at(x, 60.0f32, 48.0f32)
-        if surface.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
+        if surface.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
             frame.use_pipeline(pipeline)
             let (wide, high) = (w.to_f32() / 2.0f32, h.to_f32() / 2.0f32)
             frame.set_floats(0, [x / wide - 1.0f32, 1.0f32 - 60.0f32 / high, (x + 4.0f32) / wide - 1.0f32, 1.0f32 - 108.0f32 / high])
@@ -83,6 +83,6 @@ priv fn drop_last(mut s: str) {
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

@@ -1,5 +1,5 @@
-/// Smoke that can be seen through, and sparks that light it up, in a window. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.smoke
+/// Smoke that can be seen through, and sparks that light it up, in a window. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.smoke
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
@@ -55,23 +55,23 @@ priv const PUFFS: u64 = 160
 priv const SPARKS: u64 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("smoke: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
-    let smoke = device.pipeline_with(shaders, "puff", "soft", .Bgra8, ichor.How { mix: .Over })?
+    let smoke = device.pipeline_with(shaders, "puff", "soft", .Bgra8, ferritin.How { mix: .Over })?
     defer smoke.close()
-    let sparks = device.pipeline_with(shaders, "spark", "glow", .Bgra8, ichor.How { mix: .Add })?
+    let sparks = device.pipeline_with(shaders, "spark", "glow", .Bgra8, ferritin.How { mix: .Add })?
     defer sparks.close()
     let surface = device.surface(.Bgra8)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Smoke", 640, 480)?
+    let window = ferritin.open_window(surface, "Smoke", 640, 480)?
     defer window.close()
 
     let limit: f64 = seconds()
@@ -83,7 +83,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
         let (w, h) = window.size()
         surface.resize(w, h)
-        if surface.begin(ichor.Color { r: 0.05, g: 0.05, b: 0.08 }) is .Some(frame) {
+        if surface.begin(ferritin.Color { r: 0.05, g: 0.05, b: 0.08 }) is .Some(frame) {
             let wide: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(smoke)
             frame.set_floats(0, look(passed, 28.0, PUFFS, wide))
@@ -108,6 +108,6 @@ priv fn look(passed: f64, rate: f64, many: u64, wide: f32) -> [f32; 4] {
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }
