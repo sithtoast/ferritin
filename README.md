@@ -208,6 +208,36 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How {
 - A texture that was cleared with `Color { a: 0.0 }` and drawn on with `.Over` has colours that are multiplied by their alpha already. Draw it on something else with `.OverMultiplied`.
 - With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ichor.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
 
+### macOS and Windows
+
+With `ichor.any`, the same program draws with Metal on macOS and with Vulkan on Windows. It's as new as the Vulkan it uses, which is an experiment. Put `ichor.any.Chip` in the `provide` of your `main`, in place of `ichor.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
+
+```blood
+let device = ichor.any.open()?
+defer device.close()
+let shaders = device.compile(METAL, SPIRV)?
+defer shaders.close()
+let pipeline = device.pipeline(shaders, "corner", "paint", .Bgra8)?
+defer pipeline.close()
+let window = device.window("Triangle", 640, 480)?
+defer window.close()
+
+while window.poll() {
+    if window.begin(ichor.Color { b: 0.1 })? is .Some(frame) {
+        let (w, h) = frame.size()
+        frame.use_pipeline(pipeline)
+        frame.set_floats([turn, w.to_f32() / h.to_f32()])
+        frame.draw(0, 3)
+        frame.finish()?
+    }
+}
+```
+
+- Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
+- A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(3)]]`. `Device.compile` says where they are in SPIR-V.
+- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, four textures, and pictures of up to 4096 by 4096 pixels.
+- Only the program's first thread draws, and there's no `set_bytes`, `write_at` or layer for a window of your own. For those, use `ichor.Device` on macOS.
+
 ## What it can't do yet
 
 - Read a buffer or the depth back.
@@ -216,7 +246,7 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How {
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ichor.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ichor goes the same way with what it calls things, and may one day stand behind that.
 

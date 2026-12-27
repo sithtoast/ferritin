@@ -1,0 +1,390 @@
+/// One set of names for macOS and Windows, over Metal and Vulkan: `ichor.any`. A program that uses it is the same for both.
+///
+/// It has what both can do, with the smaller limits, and neither `ichor.Device` nor `ichor.VkDevice` has changed for it. Each
+/// type here holds one of each, and only that of the system it runs on is in use: Blood can't choose a type by the system, and
+/// what's in an enum can't be changed in place. The other is empty, which `no_...` makes and any `close` takes.
+namespace ichor
+
+priv fn on_windows() -> bool { std.os.target() is .Windows }
+
+/// On macOS a window shows a surface, and on Windows it has its own pictures.
+priv linear struct MacWindow { surface: Surface, window: Window }
+
+priv fn no_rooms() -> Rooms { Rooms { device: 0, queue: 0, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
+priv fn no_vk_rooms() -> VkRooms { VkRooms { base: VkBase {}, chip: 0, all: [] } }
+priv fn no_device() -> Device { Device { raw: 0, queue: 0 } }
+priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
+priv fn no_shaders() -> Shaders { Shaders { raw: 0 } }
+priv fn no_pipeline() -> Pipeline { Pipeline { raw: 0, depth: 0, format: 0 } }
+priv fn no_vk_pipeline() -> VkPipeline { VkPipeline { raw: 0, base: VkBase {}, format: 0, deep: false } }
+priv fn no_buffer() -> Buffer { Buffer { raw: 0, size: 0, rooms: no_rooms() } }
+priv fn no_vk_buffer() -> VkBuffer { VkBuffer { numbers: VkNumbers {}, size: 0, rooms: no_vk_rooms() } }
+priv fn no_texture() -> Texture { Texture { raw: 0, depth: 0, w: 0, h: 0, format: .Bgra8, rooms: no_rooms() } }
+priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {}, deep: VkPicture {}, rooms: no_vk_rooms(), w: 0, h: 0, format: .Bgra8 } }
+priv fn no_target() -> Target { Target { texture: 0, queue: 0, depth: 0, format: 0, w: 0, h: 0 } }
+priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
+priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
+priv fn no_mac_window() -> MacWindow {
+    MacWindow { surface: Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 }, window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
+}
+priv fn no_frame() -> Frame { Frame { commands: 0, encoder: 0, onto: Onto { texture: 0, format: 0, depth: 0 } } }
+priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false } }
+/// A frame ends with `finish`, which an empty one can't.
+priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
+priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
+
+priv fn open_mac_window(d: Device, title: str, w: u32, h: u32, depth: bool) -> MacWindow needs { Mac } fails { Error } {
+    let surface = if depth { d.surface_with_depth(.Bgra8)? } else { d.surface(.Bgra8)? }
+    errdefer surface.close()
+    let window = open_window(surface, title, w, h)?
+    MacWindow { surface, window }
+}
+priv fn MacWindow.close(move m: MacWindow) needs { Mac } {
+    let MacWindow { surface, window } = move m
+    window.close()
+    surface.close()
+}
+
+namespace ichor.any
+
+/// Both systems. It goes in the `provide` of a `main`, and in the `needs` of what draws.
+pub bundle Chip = { ichor.Mac, ichor.Vulkan }
+
+/// How many buffers and textures a frame can have at a time, each.
+pub const MOST: u64 = 4
+/// The most numbers that `set_floats` takes.
+pub const MOST_FLOATS: u64 = 32
+/// The most bytes that a buffer can have: 128 MB.
+priv const MOST_BUFFER: u64 = 0x800_0000
+/// The widest and highest that a picture in memory and a texture can be.
+priv const MOST_PIXELS: u32 = 4096
+/// Where Metal's shaders find the numbers of `set_floats`: after the buffers.
+priv const FLOATS_AT: u64 = 4
+
+/// The graphics chip. Release it with `close`, after everything that was made from it. That, and all that's made from it, is
+/// for the program's first thread.
+pub linear struct Device { priv mac: ichor.Device, priv vk: ichor.VkDevice }
+/// Shaders that have been read. Release them with `close`. Pipelines go on without them.
+pub linear struct Shaders { priv mac: ichor.Shaders, priv spirv: Vec<u32> }
+/// How to draw: a vertex and a fragment shader, for one format, and for frames with depth or without. Release it with `close`.
+pub linear struct Pipeline { priv mac: ichor.Pipeline, priv vk: ichor.VkPipeline }
+/// Memory that shaders read. Release it with `close`, but not while a frame that uses it is unfinished.
+pub linear struct Buffer { priv mac: ichor.Buffer, priv vk: ichor.VkBuffer }
+/// A picture that shaders read, and that can be drawn on first. Release it with `close`, but not while a frame that uses it is
+/// unfinished.
+pub linear struct Texture { priv mac: ichor.Texture, priv vk: ichor.VkTexture }
+/// A picture in memory, which can be read back. Release it with `close`.
+pub linear struct Target { priv mac: ichor.Target, priv vk: ichor.VkTarget, priv w: u32, priv h: u32 }
+/// A window, and what it shows. Release it with `close`.
+pub linear struct Window { priv mac: ichor.MacWindow, priv vk: ichor.VkWindow }
+/// One picture while it's being drawn. It has to end with `finish`.
+pub linear struct Frame { priv mac: ichor.Frame, priv vk: ichor.VkFrame, priv w: u32, priv h: u32, priv ready: bool }
+
+/// Finds the graphics chip, with Metal on macOS and with Vulkan on Windows. It fails on other systems.
+pub fn open() -> Device needs { Chip } fails { ichor.Error } {
+    match std.os.target() {
+        .MacOs => Device { mac: ichor.open()?, vk: ichor.no_vk_device() }
+        .Windows => Device { mac: ichor.no_device(), vk: ichor.open_vulkan()? }
+        _ => { fail ichor.Error { what: "ichor only draws on macOS and Windows so far" } }
+    }
+}
+
+pub fn Device.close(move d: Device) needs { Chip } {
+    let Device { mac, vk } = move d
+    mac.close()
+    vk.close()
+}
+
+/// What the chip is called.
+pub fn Device.name(d: Device) -> str needs { Chip } { if ichor.on_windows() { d.vk.name() } else { d.mac.name() } }
+
+/// Takes the same shaders twice, with the same names: `metal` is the source in Metal's language, for macOS, and `spirv` is for
+/// Vulkan, as numbers. Both find what a frame hands them at these places:
+///
+/// - `set_floats`: `[[buffer(4)]]`, and the push constants.
+/// - `set_buffer(i, ...)`: `[[buffer(i)]]`, and set 4 + `i` at binding 0, which has to say that it's only read.
+/// - `set_texture(i, ...)`: `[[texture(i)]]`, and set `i` at binding 0. There are four samplers next to it in SPIR-V, at
+///   bindings 1 to 4, for the nearest pixel, a smooth one, and the same for a picture that repeats. Metal's shaders have
+///   their own.
+///
+/// Where a frame wasn't given one, shaders must not read it.
+pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Shaders { mac: ichor.no_shaders(), spirv: spirv.to_vec() } }
+    Shaders { mac: d.mac.compile(metal)?, spirv: [] }
+}
+
+pub fn Shaders.close(move s: Shaders) needs { Chip } {
+    let Shaders { mac, .. } = move s
+    mac.close()
+}
+
+/// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`. Windows and pictures in
+/// memory have `Bgra8`. -1, -1 is the bottom left of a picture.
+pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: ichor.Format) -> Pipeline needs { Chip } fails { ichor.Error } {
+    d.pipeline_with(s, vertex, fragment, format, ichor.How {})?
+}
+
+/// The same for frames with depth, of `window_with_depth`, `target_with_depth` and `texture_with_depth`. Those take no other
+/// pipelines, and other frames don't take these.
+pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: str, format: ichor.Format, depth: ichor.Depth) -> Pipeline needs { Chip } fails { ichor.Error } {
+    d.pipeline_with(s, vertex, fragment, format, ichor.How { depth: .Some(depth) })?
+}
+
+/// The same, with all that can be chosen, such as to draw what can be seen through.
+pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, format: ichor.Format, how: ichor.How) -> Pipeline needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Pipeline { mac: ichor.no_pipeline(), vk: d.vk.pipeline_with(s.spirv, vertex, fragment, format, how)? } }
+    Pipeline { mac: d.mac.pipeline_with(s.mac, vertex, fragment, format, how)?, vk: ichor.no_vk_pipeline() }
+}
+
+pub fn Pipeline.close(move p: Pipeline) needs { Chip } {
+    let Pipeline { mac, vk } = move p
+    mac.close()
+    vk.close()
+}
+
+/// Makes a buffer of `size` bytes, which is a multiple of 4, up to 128 MB. What's in it is not defined until it's written.
+pub fn Device.buffer(d: Device, size: u64) -> Buffer needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Buffer { mac: ichor.no_buffer(), vk: d.vk.buffer(size)? } }
+    if size > MOST_BUFFER { fail ichor.Error { what: "a buffer can't be $size bytes" } }
+    Buffer { mac: d.mac.buffer(size)?, vk: ichor.no_vk_buffer() }
+}
+
+pub fn Buffer.close(move b: Buffer) needs { Chip } {
+    let Buffer { mac, vk } = move b
+    mac.close()
+    vk.close()
+}
+
+/// How many bytes it has.
+pub fn Buffer.size(b: Buffer) -> u64 { if ichor.on_windows() { b.vk.size() } else { b.mac.size() } }
+
+/// Replaces what is there from the byte `at` on. Both `at` and the number of bytes are multiples of 4.
+///
+/// The bytes are copied, and frames that were finished before still use the old ones. Those that are finished after it use the
+/// new ones, also if they had begun.
+pub fn Buffer.write(mut b: Buffer, at: u64, bytes: [u8]) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { b.vk.write(at, bytes)? } else { b.mac.write(at, bytes)? }
+}
+
+/// The same with numbers. `at` is still in bytes, and a number takes 4.
+pub fn Buffer.write_floats(mut b: Buffer, at: u64, floats: [f32]) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { b.vk.write_floats(at, floats)? } else { b.mac.write_floats(at, floats)? }
+}
+
+/// The same with whole numbers, such as those that `Frame.draw_indexed` takes.
+pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { b.vk.write_indices(at, indices)? } else { b.mac.write_indices(at, indices)? }
+}
+
+/// Makes a texture, up to 4096 pixels wide and high. What's in it is not defined until it's written or drawn on.
+pub fn Device.texture(d: Device, w: u32, h: u32, format: ichor.TextureFormat) -> Texture needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Texture { mac: ichor.no_texture(), vk: d.vk.texture(w, h, format)? } }
+    fits(w, h, "a texture")?
+    Texture { mac: d.mac.texture(w, h, format)?, vk: ichor.no_vk_texture() }
+}
+
+/// The same with depth for what's drawn on it, as `window_with_depth` has it. Shaders only read the colours.
+pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: ichor.TextureFormat) -> Texture needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Texture { mac: ichor.no_texture(), vk: d.vk.texture_with_depth(w, h, format)? } }
+    fits(w, h, "a texture")?
+    Texture { mac: d.mac.texture_with_depth(w, h, format)?, vk: ichor.no_vk_texture() }
+}
+
+/// Metal takes bigger ones.
+priv fn fits(w: u32, h: u32, what: str) fails { ichor.Error } {
+    if w > MOST_PIXELS || h > MOST_PIXELS { fail ichor.Error { what: "$what can't be $w by $h pixels" } }
+}
+
+pub fn Texture.close(move t: Texture) needs { Chip } {
+    let Texture { mac, vk } = move t
+    mac.close()
+    vk.close()
+}
+
+pub fn Texture.size(t: Texture) -> (u32, u32) { if ichor.on_windows() { t.vk.size() } else { t.mac.size() } }
+
+/// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8` or `Bgra8Srgb`. Those of `R8` and
+/// `Rg8` can't be drawn on. Frames that are finished after this one show what was drawn, also if they had begun.
+pub fn Texture.begin(mut t: Texture, clear: ichor.Color) -> Option<Frame> needs { Chip } fails { ichor.Error } {
+    let (w, h) = t.size()
+    if ichor.on_windows() { return .Some(on_vulkan(t.vk.begin(clear)?, w, h)) }
+    let .Some(f) = t.mac.begin(clear) else { return .None }
+    .Some(on_metal(move f, w, h))
+}
+
+/// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
+///
+/// The pixels are copied, and frames that were finished before still show the old picture. Those that are finished after it
+/// show the new one, also if they had begun.
+pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { t.vk.write(pixels)? } else { t.mac.write(pixels)? }
+}
+
+/// Replaces part of the picture. A row of `pixels` starts `row` bytes after the one above it.
+pub fn Texture.write_part(mut t: Texture, part: ichor.Part, pixels: [u8], row: u64) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { t.vk.write_part(part, pixels, row)? } else { t.mac.write_part(part, pixels, row)? }
+}
+
+/// Replaces the whole picture, with a number for each pixel: alpha in its highest 8 bits, then red, green and blue.
+pub fn Texture.write_colors(mut t: Texture, pixels: [u32]) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { t.vk.write_colors(pixels)? } else { t.mac.write_colors(pixels)? }
+}
+
+/// The same for a part of it. A row of `pixels` starts `row` pixels after the one above it.
+pub fn Texture.write_colors_part(mut t: Texture, part: ichor.Part, pixels: [u32], row: u64) needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { t.vk.write_colors_part(part, pixels, row)? } else { t.mac.write_colors_part(part, pixels, row)? }
+}
+
+/// Makes a picture in memory to draw on, up to 4096 pixels wide and high, of the format `Bgra8`.
+pub fn Device.target(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Target { mac: ichor.no_target(), vk: d.vk.target(w, h)?, w, h } }
+    fits(w, h, "a picture")?
+    Target { mac: d.mac.target(w, h, .Bgra8)?, vk: ichor.no_vk_target(), w, h }
+}
+
+/// The same with depth, as `window_with_depth` has it. Only the colours can be read back.
+pub fn Device.target_with_depth(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Target { mac: ichor.no_target(), vk: d.vk.target_with_depth(w, h)?, w, h } }
+    fits(w, h, "a picture")?
+    Target { mac: d.mac.target_with_depth(w, h, .Bgra8)?, vk: ichor.no_vk_target(), w, h }
+}
+
+pub fn Target.close(move t: Target) needs { Chip } {
+    let Target { mac, vk, .. } = move t
+    mac.close()
+    vk.close()
+}
+
+/// Starts drawing on the picture again, all in the colour `clear`.
+pub fn Target.begin(mut t: Target, clear: ichor.Color) -> Option<Frame> needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return .Some(on_vulkan(t.vk.begin(clear)?, t.w, t.h)) }
+    let .Some(f) = t.mac.begin(clear) else { return .None }
+    .Some(on_metal(move f, t.w, t.h))
+}
+
+/// The pixels, from the top left, row by row: blue, green, red and alpha of each.
+pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } { if ichor.on_windows() { t.vk.read() } else { t.mac.read() } }
+
+/// Opens a window, `w` by `h` inside. That's in points of the display, and `size` says how many pixels it has.
+pub fn Device.window(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Window { mac: ichor.no_mac_window(), vk: d.vk.window(title, w, h)? } }
+    Window { mac: ichor.open_mac_window(d.mac, title, w, h, false)?, vk: ichor.no_vk_window() }
+}
+
+/// The same with depth: what is further away stays hidden behind what is nearer, whichever is drawn first. It takes
+/// pipelines of `pipeline_with_depth`.
+pub fn Device.window_with_depth(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() { return Window { mac: ichor.no_mac_window(), vk: d.vk.window_with_depth(title, w, h)? } }
+    Window { mac: ichor.open_mac_window(d.mac, title, w, h, true)?, vk: ichor.no_vk_window() }
+}
+
+pub fn Window.close(move w: Window) needs { Chip } {
+    let Window { mac, vk } = move w
+    mac.close()
+    vk.close()
+}
+
+/// Handles what was done with the window since the last time, and says whether it's still open. Call it before every frame.
+pub fn Window.poll(mut w: Window) -> bool needs { Chip } { if ichor.on_windows() { w.vk.poll() } else { w.mac.window.poll() } }
+
+/// How many pixels the window has inside.
+pub fn Window.size(w: Window) -> (u32, u32) needs { Chip } { if ichor.on_windows() { w.vk.size() } else { w.mac.window.size() } }
+
+/// The system's own number for it.
+pub fn Window.number(w: Window) -> u64 needs { Chip } { if ichor.on_windows() { w.vk.number() } else { w.mac.window.number() } }
+
+/// Starts the window's next picture, all in the colour `clear` and of the size that the window has. It waits until the
+/// display is ready for one, so a loop runs at its rate. There is none while the window has no size, and now and then
+/// otherwise: just go on with the loop.
+pub fn Window.begin(mut w: Window, clear: ichor.Color) -> Option<Frame> needs { Chip } fails { ichor.Error } {
+    if ichor.on_windows() {
+        let .Some(f) = w.vk.begin(clear)? else { return .None }
+        let (wide, high) = f.size()
+        return .Some(on_vulkan(move f, wide, high))
+    }
+    let (wide, high) = w.mac.window.size()
+    w.mac.surface.resize(wide, high)
+    let .Some(f) = w.mac.surface.begin(clear) else { return .None }
+    .Some(on_metal(move f, wide, high))
+}
+
+/// What was done with the keys and the mouse, in order. Take it after each `poll`: the next one drops what's left.
+pub fn Window.take_events(mut w: Window) -> Vec<ichor.Event> { if ichor.on_windows() { w.vk.take_events() } else { w.mac.window.take_events() } }
+
+/// Whether a key is held.
+pub fn Window.is_down(w: Window, key: ichor.Key) -> bool { if ichor.on_windows() { w.vk.is_down(key) } else { w.mac.window.is_down(key) } }
+
+/// Whether a button of the mouse is held.
+pub fn Window.is_pressed(w: Window, button: ichor.Button) -> bool { if ichor.on_windows() { w.vk.is_pressed(button) } else { w.mac.window.is_pressed(button) } }
+
+/// Whether the keys go to this window.
+pub fn Window.has_keys(w: Window) -> bool needs { Chip } { if ichor.on_windows() { w.vk.has_keys() } else { w.mac.window.has_keys() } }
+
+/// Where the mouse is, in pixels from the top left.
+pub fn Window.mouse(w: Window) -> (f32, f32) needs { Chip } { if ichor.on_windows() { w.vk.mouse() } else { w.mac.window.mouse() } }
+
+/// Hides the pointer and keeps it in the window, to look around: `Event.MovedBy` says how far the mouse went. It only lasts
+/// while the window has the keys, and comes back with them.
+pub fn Window.lock_mouse(mut w: Window, on: bool) needs { Chip } { if ichor.on_windows() { w.vk.lock_mouse(on) } else { w.mac.window.lock_mouse(on) } }
+
+/// Hides the pointer while it's over the picture, for a program that draws its own.
+pub fn Window.hide_mouse(mut w: Window, on: bool) needs { Chip } { if ichor.on_windows() { w.vk.hide_mouse(on) } else { w.mac.window.hide_mouse(on) } }
+
+/// Whether the mouse is locked right now.
+pub fn Window.is_mouse_locked(w: Window) -> bool { if ichor.on_windows() { w.vk.is_mouse_locked() } else { w.mac.window.is_mouse_locked() } }
+
+priv fn on_metal(move f: ichor.Frame, w: u32, h: u32) -> Frame { Frame { mac: f, vk: ichor.no_vk_frame(), w, h, ready: false } }
+priv fn on_vulkan(move f: ichor.VkFrame, w: u32, h: u32) -> Frame { Frame { mac: ichor.no_frame(), vk: f, w, h, ready: false } }
+
+/// How many pixels the picture has.
+pub fn Frame.size(f: Frame) -> (u32, u32) { (f.w, f.h) }
+
+/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth if that has it.
+pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Chip } {
+    if ichor.on_windows() { f.vk.use_pipeline(p.vk) } else { f.mac.use_pipeline(p.mac) }
+    f.ready = true
+}
+
+/// Hands numbers to both shaders, up to `MOST_FLOATS`. They are copied, so each draw can have others.
+pub fn Frame.set_floats(mut f: Frame, floats: [f32]) needs { Chip } requires floats.len() > 0 && floats.len() <= MOST_FLOATS {
+    if ichor.on_windows() { f.vk.set_floats(floats) } else { f.mac.set_floats(FLOATS_AT, floats) }
+}
+
+/// Hands a buffer to both shaders. `Device.compile` says where they find it.
+pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST {
+    if ichor.on_windows() { f.vk.set_buffer(index, b.vk) } else { f.mac.set_buffer(index, b.mac, 0) }
+}
+
+/// Hands a texture to both shaders. While a texture is drawn on, that frame can't read it.
+pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST {
+    if ichor.on_windows() { f.vk.set_texture(index, t.vk) } else { f.mac.set_texture(index, t.mac) }
+}
+
+/// Draws triangles, one for each three of `count` vertices from `first` on. Needs a pipeline, as all that follow do.
+pub fn Frame.draw(mut f: Frame, first: u64, count: u64) needs { Chip } requires f.ready {
+    if ichor.on_windows() { f.vk.draw(first.to_u32(), count.to_u32()) } else { f.mac.draw(first, count) }
+}
+
+/// The same `copies` times, all at once. The vertex shader gets the number of each copy, from 0 on, as its `[[instance_id]]`
+/// or `gl_InstanceIndex`.
+pub fn Frame.draw_many(mut f: Frame, first: u64, count: u64, copies: u64) needs { Chip } requires f.ready {
+    if ichor.on_windows() { f.vk.draw_many(first.to_u32(), count.to_u32(), copies.to_u32()) } else { f.mac.draw_many(first, count, copies) }
+}
+
+/// Draws triangles from corners that can be shared: `indices` has a `u32` for each, which the vertex shader gets as its
+/// `[[vertex_id]]` or `gl_VertexIndex`, up to 16777214. It draws one for each three of `count`, from number `first` on.
+pub fn Frame.draw_indexed(mut f: Frame, indices: Buffer, first: u64, count: u64) needs { Chip } requires f.ready {
+    if ichor.on_windows() { f.vk.draw_indexed(indices.vk, first, count) } else { f.mac.draw_indexed(indices.mac, first, count) }
+}
+
+/// The same `copies` times, all at once, as `draw_many` does it.
+pub fn Frame.draw_indexed_many(mut f: Frame, indices: Buffer, first: u64, count: u64, copies: u64) needs { Chip } requires f.ready {
+    if ichor.on_windows() { f.vk.draw_indexed_many(indices.vk, first, count, copies) } else { f.mac.draw_indexed_many(indices.mac, first, count, copies) }
+}
+
+/// Ends the picture. One in memory can be read after this. One of a window goes to the display when it's drawn, and this
+/// doesn't wait for that. It doesn't wait for a texture either, but frames that are finished later show it.
+pub fn Frame.finish(move f: Frame) needs { Chip } fails { ichor.Error } {
+    let Frame { mac, vk, .. } = move f
+    if ichor.on_windows() { ichor.drop_frame(move mac); vk.finish()? } else { ichor.drop_vk_frame(move vk); mac.finish()? }
+}
