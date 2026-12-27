@@ -328,3 +328,62 @@ test "either chip refuses the same, and says the same" {
         assert (try { d.pipeline(s, "nobody", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }).contains("called nobody")
     }
 }
+
+/// Draws on surfaces for `window` in the thread that this is called in, and says what went wrong.
+priv fn any_on_surfaces(window: u64) -> str needs { any.Chip } {
+    try {
+        let d = any.open()?
+        defer d.close()
+        let shaders = d.compile(ANY_MIX, VK_MIX_SHADERS)?
+        defer shaders.close()
+        for depth in [false, true] {
+            let s = if depth { d.surface_with_depth(window)? } else { d.surface(window)? }
+            defer s.close()
+            if (s.layer() == 0) != on_windows() { return "the layer is ${s.layer()}" }
+            let how: How = How { depth: if depth { .Some(Depth {}) } else { .None } }
+            let p = d.pipeline_with(shaders, "all", "paint", .Bgra8, how)?
+            defer p.close()
+            // On Windows it's as big as the window, whatever this says.
+            let size: (u32, u32) = if on_windows() { vk_inside(window) } else { (64, 48) }
+            let drawn: u64 = 0
+            for _ in 0..10u64 {
+                s.resize(64, 48)
+                if s.begin(Color {})? is .Some(f) {
+                    let got: (u32, u32) = f.size()
+                    f.use_pipeline(p)
+                    f.set_floats([0.0f32, 1.0, 0.0, 1.0, 0.5])
+                    f.draw(0, 3)
+                    f.finish()?
+                    if got != size { return "a picture is ${got.0} by ${got.1}, and not ${size.0} by ${size.1}" }
+                    drawn += 1
+                }
+            }
+            if drawn < 5 { return "only $drawn pictures" }
+        }
+        ""
+    } catch { Error { what } => what }
+}
+
+test "either chip draws in a window that the program has, in its thread and in another" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip, std.tasks.PoolTasks } {
+        let window: u64 = vk_a_window(200, 150)?
+        defer vk_end_window(window)
+        assert any_on_surfaces(window) == ""
+        let started = std.sync.WaitFlag.new()
+        defer started.close()
+        let done = std.sync.Atomic.new(false)
+        scope {
+            let t = fork {
+                started.notify_all()
+                let why: str = any_on_surfaces(window)
+                done.store(true, .SeqCst)
+                move why
+            }
+            // A `join` of one that no other thread has taken yet would do it in this thread.
+            assert started.wait_timeout(10_000_000_000)
+            while on_windows() && !done.load(.SeqCst) { vk_hear_messages() }
+            assert t.join_ok() == ""
+        }
+    }
+}

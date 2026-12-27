@@ -3,8 +3,9 @@
 /// buffers of `vulkan_buffer.blood`.
 ///
 /// Blood keeps `std.Unsafe` from packages that a project fetches, and calls to an address need that. So the functions are
-/// linked by name, from `lib/vulkan-1.lib`. Of Vulkan's extensions, `vulkan-1.dll` only has names for those that show
-/// pictures in windows. The others can't be called.
+/// linked by name, from `lib/ferritin-vulkan.lib`, which jumps to the addresses that `vk_find_all` finds in `vulkan-1.dll`.
+/// A program starts without that DLL, and only `open_vulkan` fails. Of Vulkan's extensions, it only has names for those
+/// that show pictures in windows. The others can't be called.
 ///
 /// Vulkan checks nothing by itself: a wrong number in one of these structs is a crash in the driver, or a wrong picture.
 namespace ferritin
@@ -88,6 +89,11 @@ priv const VK_ROOM: u64 = 4096
 pub shareable extern service Vulkan {
     @target(os: "windows")
     priv fn load(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    /// `name` is an address.
+    @target(os: "windows")
+    priv fn find(module: u64, name: u64) -> u64 = "GetProcAddress"
+    @target(os: "windows")
+    priv fn table() -> u64 = "ferritin_vulkan_table"
     @target(os: "windows")
     priv fn room(size: u64) -> u64 = "malloc"
     @target(os: "windows")
@@ -102,176 +108,178 @@ pub shareable extern service Vulkan {
     priv fn put_bytes(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
     @target(os: "windows")
     priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn get_words(@ptr mut to: [u64], from: u64, size: u64) -> u64 = "memcpy"
 
     @target(os: "windows")
-    priv fn create_instance(info: VkInstanceInfo, none: u64, mut instance: u64) -> i32 = "vkCreateInstance"
+    priv fn create_instance(info: VkInstanceInfo, none: u64, mut instance: u64) -> i32 = "ferritin_vkCreateInstance"
     @target(os: "windows")
-    priv fn destroy_instance(instance: u64, none: u64) = "vkDestroyInstance"
+    priv fn destroy_instance(instance: u64, none: u64) = "ferritin_vkDestroyInstance"
     @target(os: "windows")
-    priv fn chips(instance: u64, mut count: u32, mut first: u64) -> i32 = "vkEnumeratePhysicalDevices"
+    priv fn chips(instance: u64, mut count: u32, mut first: u64) -> i32 = "ferritin_vkEnumeratePhysicalDevices"
     @target(os: "windows")
-    priv fn about(chip: u64, @ptr mut all: [u8]) = "vkGetPhysicalDeviceProperties"
+    priv fn about(chip: u64, @ptr mut all: [u8]) = "ferritin_vkGetPhysicalDeviceProperties"
     @target(os: "windows")
-    priv fn families(chip: u64, mut count: u32, @ptr mut six_each: [u32]) = "vkGetPhysicalDeviceQueueFamilyProperties"
+    priv fn families(chip: u64, mut count: u32, @ptr mut six_each: [u32]) = "ferritin_vkGetPhysicalDeviceQueueFamilyProperties"
     @target(os: "windows")
-    priv fn memories(chip: u64, @ptr mut all: [u32]) = "vkGetPhysicalDeviceMemoryProperties"
+    priv fn memories(chip: u64, @ptr mut all: [u32]) = "ferritin_vkGetPhysicalDeviceMemoryProperties"
     @target(os: "windows")
-    priv fn create_device(chip: u64, info: VkDeviceInfo, none: u64, mut device: u64) -> i32 = "vkCreateDevice"
+    priv fn create_device(chip: u64, info: VkDeviceInfo, none: u64, mut device: u64) -> i32 = "ferritin_vkCreateDevice"
     @target(os: "windows")
-    priv fn destroy_device(device: u64, none: u64) = "vkDestroyDevice"
+    priv fn destroy_device(device: u64, none: u64) = "ferritin_vkDestroyDevice"
     @target(os: "windows")
-    priv fn queue(device: u64, family: u32, index: u32, mut queue: u64) = "vkGetDeviceQueue"
+    priv fn queue(device: u64, family: u32, index: u32, mut queue: u64) = "ferritin_vkGetDeviceQueue"
     @target(os: "windows")
-    priv fn allocate(device: u64, info: VkMemoryInfo, none: u64, mut memory: u64) -> i32 = "vkAllocateMemory"
+    priv fn allocate(device: u64, info: VkMemoryInfo, none: u64, mut memory: u64) -> i32 = "ferritin_vkAllocateMemory"
     @target(os: "windows")
-    priv fn free_memory(device: u64, memory: u64, none: u64) = "vkFreeMemory"
+    priv fn free_memory(device: u64, memory: u64, none: u64) = "ferritin_vkFreeMemory"
     @target(os: "windows")
-    priv fn map(device: u64, memory: u64, offset: u64, size: u64, flags: u32, mut at: u64) -> i32 = "vkMapMemory"
+    priv fn map(device: u64, memory: u64, offset: u64, size: u64, flags: u32, mut at: u64) -> i32 = "ferritin_vkMapMemory"
 
     @target(os: "windows")
-    priv fn create_image(device: u64, info: VkImageInfo, none: u64, mut image: u64) -> i32 = "vkCreateImage"
+    priv fn create_image(device: u64, info: VkImageInfo, none: u64, mut image: u64) -> i32 = "ferritin_vkCreateImage"
     @target(os: "windows")
-    priv fn destroy_image(device: u64, image: u64, none: u64) = "vkDestroyImage"
+    priv fn destroy_image(device: u64, image: u64, none: u64) = "ferritin_vkDestroyImage"
     @target(os: "windows")
-    priv fn image_needs(device: u64, image: u64, mut wants: VkNeeds) = "vkGetImageMemoryRequirements"
+    priv fn image_needs(device: u64, image: u64, mut wants: VkNeeds) = "ferritin_vkGetImageMemoryRequirements"
     @target(os: "windows")
-    priv fn bind_image(device: u64, image: u64, memory: u64, offset: u64) -> i32 = "vkBindImageMemory"
+    priv fn bind_image(device: u64, image: u64, memory: u64, offset: u64) -> i32 = "ferritin_vkBindImageMemory"
     @target(os: "windows")
-    priv fn create_view(device: u64, info: VkViewInfo, none: u64, mut view: u64) -> i32 = "vkCreateImageView"
+    priv fn create_view(device: u64, info: VkViewInfo, none: u64, mut view: u64) -> i32 = "ferritin_vkCreateImageView"
     @target(os: "windows")
-    priv fn destroy_view(device: u64, view: u64, none: u64) = "vkDestroyImageView"
+    priv fn destroy_view(device: u64, view: u64, none: u64) = "ferritin_vkDestroyImageView"
     @target(os: "windows")
-    priv fn create_buffer(device: u64, info: VkBufferInfo, none: u64, mut buffer: u64) -> i32 = "vkCreateBuffer"
+    priv fn create_buffer(device: u64, info: VkBufferInfo, none: u64, mut buffer: u64) -> i32 = "ferritin_vkCreateBuffer"
     @target(os: "windows")
-    priv fn destroy_buffer(device: u64, buffer: u64, none: u64) = "vkDestroyBuffer"
+    priv fn destroy_buffer(device: u64, buffer: u64, none: u64) = "ferritin_vkDestroyBuffer"
     @target(os: "windows")
-    priv fn buffer_needs(device: u64, buffer: u64, mut wants: VkNeeds) = "vkGetBufferMemoryRequirements"
+    priv fn buffer_needs(device: u64, buffer: u64, mut wants: VkNeeds) = "ferritin_vkGetBufferMemoryRequirements"
     @target(os: "windows")
-    priv fn bind_buffer(device: u64, buffer: u64, memory: u64, offset: u64) -> i32 = "vkBindBufferMemory"
+    priv fn bind_buffer(device: u64, buffer: u64, memory: u64, offset: u64) -> i32 = "ferritin_vkBindBufferMemory"
 
     @target(os: "windows")
-    priv fn create_pass(device: u64, info: VkPassInfo, none: u64, mut pass: u64) -> i32 = "vkCreateRenderPass"
+    priv fn create_pass(device: u64, info: VkPassInfo, none: u64, mut pass: u64) -> i32 = "ferritin_vkCreateRenderPass"
     @target(os: "windows")
-    priv fn destroy_pass(device: u64, pass: u64, none: u64) = "vkDestroyRenderPass"
+    priv fn destroy_pass(device: u64, pass: u64, none: u64) = "ferritin_vkDestroyRenderPass"
     @target(os: "windows")
-    priv fn create_framebuffer(device: u64, info: VkFramebufferInfo, none: u64, mut framebuffer: u64) -> i32 = "vkCreateFramebuffer"
+    priv fn create_framebuffer(device: u64, info: VkFramebufferInfo, none: u64, mut framebuffer: u64) -> i32 = "ferritin_vkCreateFramebuffer"
     @target(os: "windows")
-    priv fn destroy_framebuffer(device: u64, framebuffer: u64, none: u64) = "vkDestroyFramebuffer"
+    priv fn destroy_framebuffer(device: u64, framebuffer: u64, none: u64) = "ferritin_vkDestroyFramebuffer"
     @target(os: "windows")
-    priv fn create_module(device: u64, info: VkModuleInfo, none: u64, mut module: u64) -> i32 = "vkCreateShaderModule"
+    priv fn create_module(device: u64, info: VkModuleInfo, none: u64, mut module: u64) -> i32 = "ferritin_vkCreateShaderModule"
     @target(os: "windows")
-    priv fn destroy_module(device: u64, module: u64, none: u64) = "vkDestroyShaderModule"
+    priv fn destroy_module(device: u64, module: u64, none: u64) = "ferritin_vkDestroyShaderModule"
     @target(os: "windows")
-    priv fn create_layout(device: u64, info: VkLayoutInfo, none: u64, mut layout: u64) -> i32 = "vkCreatePipelineLayout"
+    priv fn create_layout(device: u64, info: VkLayoutInfo, none: u64, mut layout: u64) -> i32 = "ferritin_vkCreatePipelineLayout"
     @target(os: "windows")
-    priv fn destroy_layout(device: u64, layout: u64, none: u64) = "vkDestroyPipelineLayout"
+    priv fn destroy_layout(device: u64, layout: u64, none: u64) = "ferritin_vkDestroyPipelineLayout"
     @target(os: "windows")
-    priv fn create_pipeline(device: u64, cache: u64, count: u32, info: VkPipelineInfo, none: u64, mut pipeline: u64) -> i32 = "vkCreateGraphicsPipelines"
+    priv fn create_pipeline(device: u64, cache: u64, count: u32, info: VkPipelineInfo, none: u64, mut pipeline: u64) -> i32 = "ferritin_vkCreateGraphicsPipelines"
     @target(os: "windows")
-    priv fn destroy_pipeline(device: u64, pipeline: u64, none: u64) = "vkDestroyPipeline"
+    priv fn destroy_pipeline(device: u64, pipeline: u64, none: u64) = "ferritin_vkDestroyPipeline"
 
     @target(os: "windows")
-    priv fn create_pool(device: u64, info: VkPoolInfo, none: u64, mut pool: u64) -> i32 = "vkCreateCommandPool"
+    priv fn create_pool(device: u64, info: VkPoolInfo, none: u64, mut pool: u64) -> i32 = "ferritin_vkCreateCommandPool"
     @target(os: "windows")
-    priv fn destroy_pool(device: u64, pool: u64, none: u64) = "vkDestroyCommandPool"
+    priv fn destroy_pool(device: u64, pool: u64, none: u64) = "ferritin_vkDestroyCommandPool"
     @target(os: "windows")
-    priv fn create_commands(device: u64, info: VkCommandsInfo, mut commands: u64) -> i32 = "vkAllocateCommandBuffers"
+    priv fn create_commands(device: u64, info: VkCommandsInfo, mut commands: u64) -> i32 = "ferritin_vkAllocateCommandBuffers"
     @target(os: "windows")
-    priv fn free_commands(device: u64, pool: u64, count: u32, @ptr commands: [u64]) = "vkFreeCommandBuffers"
+    priv fn free_commands(device: u64, pool: u64, count: u32, @ptr commands: [u64]) = "ferritin_vkFreeCommandBuffers"
     @target(os: "windows")
-    priv fn begin(commands: u64, info: VkBeginInfo) -> i32 = "vkBeginCommandBuffer"
+    priv fn begin(commands: u64, info: VkBeginInfo) -> i32 = "ferritin_vkBeginCommandBuffer"
     @target(os: "windows")
-    priv fn end(commands: u64) -> i32 = "vkEndCommandBuffer"
+    priv fn end(commands: u64) -> i32 = "ferritin_vkEndCommandBuffer"
     @target(os: "windows")
-    priv fn begin_pass(commands: u64, info: VkPassBegin, contents: u32) = "vkCmdBeginRenderPass"
+    priv fn begin_pass(commands: u64, info: VkPassBegin, contents: u32) = "ferritin_vkCmdBeginRenderPass"
     @target(os: "windows")
-    priv fn end_pass(commands: u64) = "vkCmdEndRenderPass"
+    priv fn end_pass(commands: u64) = "ferritin_vkCmdEndRenderPass"
     @target(os: "windows")
-    priv fn set_view(commands: u64, first: u32, count: u32, @ptr view: [f32]) = "vkCmdSetViewport"
+    priv fn set_view(commands: u64, first: u32, count: u32, @ptr view: [f32]) = "ferritin_vkCmdSetViewport"
     @target(os: "windows")
-    priv fn set_edges(commands: u64, first: u32, count: u32, @ptr edges: [u32]) = "vkCmdSetScissor"
+    priv fn set_edges(commands: u64, first: u32, count: u32, @ptr edges: [u32]) = "ferritin_vkCmdSetScissor"
     @target(os: "windows")
-    priv fn use_pipeline(commands: u64, kind: u32, pipeline: u64) = "vkCmdBindPipeline"
+    priv fn use_pipeline(commands: u64, kind: u32, pipeline: u64) = "ferritin_vkCmdBindPipeline"
     @target(os: "windows")
-    priv fn push(commands: u64, layout: u64, stages: u32, offset: u32, size: u32, @ptr floats: [f32]) = "vkCmdPushConstants"
+    priv fn push(commands: u64, layout: u64, stages: u32, offset: u32, size: u32, @ptr floats: [f32]) = "ferritin_vkCmdPushConstants"
     @target(os: "windows")
-    priv fn draw(commands: u64, count: u32, times: u32, first: u32, first_time: u32) = "vkCmdDraw"
+    priv fn draw(commands: u64, count: u32, times: u32, first: u32, first_time: u32) = "ferritin_vkCmdDraw"
     @target(os: "windows")
-    priv fn copy(commands: u64, image: u64, layout: u32, buffer: u64, count: u32, part: VkCopy) = "vkCmdCopyImageToBuffer"
+    priv fn copy(commands: u64, image: u64, layout: u32, buffer: u64, count: u32, part: VkCopy) = "ferritin_vkCmdCopyImageToBuffer"
     @target(os: "windows")
-    priv fn barrier(commands: u64, after: u32, before: u32, flags: u32, count: u32, all: VkBarrier, none_count: u32, none: u64, none_count_2: u32, none_2: u64) = "vkCmdPipelineBarrier"
+    priv fn barrier(commands: u64, after: u32, before: u32, flags: u32, count: u32, all: VkBarrier, none_count: u32, none: u64, none_count_2: u32, none_2: u64) = "ferritin_vkCmdPipelineBarrier"
     @target(os: "windows")
-    priv fn turn_image(commands: u64, after: u32, before: u32, flags: u32, none_count: u32, none: u64, none_count_2: u32, none_2: u64, count: u32, all: VkImageBarrier) = "vkCmdPipelineBarrier"
+    priv fn turn_image(commands: u64, after: u32, before: u32, flags: u32, none_count: u32, none: u64, none_count_2: u32, none_2: u64, count: u32, all: VkImageBarrier) = "ferritin_vkCmdPipelineBarrier"
     @target(os: "windows")
-    priv fn copy_in(commands: u64, buffer: u64, image: u64, layout: u32, count: u32, part: VkCopy) = "vkCmdCopyBufferToImage"
+    priv fn copy_in(commands: u64, buffer: u64, image: u64, layout: u32, count: u32, part: VkCopy) = "ferritin_vkCmdCopyBufferToImage"
     /// `parts` is what of it: which aspect, the first level and how many, and the first layer and how many.
     @target(os: "windows")
-    priv fn clear_image(commands: u64, image: u64, layout: u32, @ptr color: [f32], count: u32, @ptr parts: [u32]) = "vkCmdClearColorImage"
+    priv fn clear_image(commands: u64, image: u64, layout: u32, @ptr color: [f32], count: u32, @ptr parts: [u32]) = "ferritin_vkCmdClearColorImage"
     @target(os: "windows")
-    priv fn create_sampler(device: u64, info: VkSamplerInfo, none: u64, mut sampler: u64) -> i32 = "vkCreateSampler"
+    priv fn create_sampler(device: u64, info: VkSamplerInfo, none: u64, mut sampler: u64) -> i32 = "ferritin_vkCreateSampler"
     @target(os: "windows")
-    priv fn destroy_sampler(device: u64, sampler: u64, none: u64) = "vkDestroySampler"
+    priv fn destroy_sampler(device: u64, sampler: u64, none: u64) = "ferritin_vkDestroySampler"
     @target(os: "windows")
-    priv fn create_set_layout(device: u64, info: VkSetLayoutInfo, none: u64, mut layout: u64) -> i32 = "vkCreateDescriptorSetLayout"
+    priv fn create_set_layout(device: u64, info: VkSetLayoutInfo, none: u64, mut layout: u64) -> i32 = "ferritin_vkCreateDescriptorSetLayout"
     @target(os: "windows")
-    priv fn destroy_set_layout(device: u64, layout: u64, none: u64) = "vkDestroyDescriptorSetLayout"
+    priv fn destroy_set_layout(device: u64, layout: u64, none: u64) = "ferritin_vkDestroyDescriptorSetLayout"
     @target(os: "windows")
-    priv fn create_set_pool(device: u64, info: VkSetPoolInfo, none: u64, mut pool: u64) -> i32 = "vkCreateDescriptorPool"
+    priv fn create_set_pool(device: u64, info: VkSetPoolInfo, none: u64, mut pool: u64) -> i32 = "ferritin_vkCreateDescriptorPool"
     @target(os: "windows")
-    priv fn destroy_set_pool(device: u64, pool: u64, none: u64) = "vkDestroyDescriptorPool"
+    priv fn destroy_set_pool(device: u64, pool: u64, none: u64) = "ferritin_vkDestroyDescriptorPool"
     @target(os: "windows")
-    priv fn create_set(device: u64, info: VkSetInfo, mut set: u64) -> i32 = "vkAllocateDescriptorSets"
+    priv fn create_set(device: u64, info: VkSetInfo, mut set: u64) -> i32 = "ferritin_vkAllocateDescriptorSets"
     @target(os: "windows")
-    priv fn fill_set(device: u64, count: u32, write: VkSetWrite, none_count: u32, none: u64) = "vkUpdateDescriptorSets"
+    priv fn fill_set(device: u64, count: u32, write: VkSetWrite, none_count: u32, none: u64) = "ferritin_vkUpdateDescriptorSets"
     @target(os: "windows")
-    priv fn use_sets(commands: u64, kind: u32, layout: u64, first: u32, count: u32, @ptr sets: [u64], none_count: u32, none: u64) = "vkCmdBindDescriptorSets"
+    priv fn use_sets(commands: u64, kind: u32, layout: u64, first: u32, count: u32, @ptr sets: [u64], none_count: u32, none: u64) = "ferritin_vkCmdBindDescriptorSets"
     @target(os: "windows")
-    priv fn copy_numbers(commands: u64, from: u64, to: u64, count: u32, part: VkBufferCopy) = "vkCmdCopyBuffer"
+    priv fn copy_numbers(commands: u64, from: u64, to: u64, count: u32, part: VkBufferCopy) = "ferritin_vkCmdCopyBuffer"
     @target(os: "windows")
-    priv fn fill_numbers(commands: u64, buffer: u64, at: u64, size: u64, number: u32) = "vkCmdFillBuffer"
+    priv fn fill_numbers(commands: u64, buffer: u64, at: u64, size: u64, number: u32) = "ferritin_vkCmdFillBuffer"
     @target(os: "windows")
-    priv fn use_indices(commands: u64, buffer: u64, at: u64, kind: u32) = "vkCmdBindIndexBuffer"
+    priv fn use_indices(commands: u64, buffer: u64, at: u64, kind: u32) = "ferritin_vkCmdBindIndexBuffer"
     @target(os: "windows")
-    priv fn draw_indexed(commands: u64, count: u32, times: u32, first: u32, more: i32, first_time: u32) = "vkCmdDrawIndexed"
+    priv fn draw_indexed(commands: u64, count: u32, times: u32, first: u32, more: i32, first_time: u32) = "ferritin_vkCmdDrawIndexed"
     @target(os: "windows")
-    priv fn submit(queue: u64, count: u32, info: VkSubmitInfo, fence: u64) -> i32 = "vkQueueSubmit"
+    priv fn submit(queue: u64, count: u32, info: VkSubmitInfo, fence: u64) -> i32 = "ferritin_vkQueueSubmit"
     @target(os: "windows")
-    priv fn wait(queue: u64) -> i32 = "vkQueueWaitIdle"
+    priv fn wait(queue: u64) -> i32 = "ferritin_vkQueueWaitIdle"
 
     @target(os: "windows")
-    priv fn create_surface(instance: u64, info: VkSurfaceInfo, none: u64, mut surface: u64) -> i32 = "vkCreateWin32SurfaceKHR"
+    priv fn create_surface(instance: u64, info: VkSurfaceInfo, none: u64, mut surface: u64) -> i32 = "ferritin_vkCreateWin32SurfaceKHR"
     @target(os: "windows")
-    priv fn destroy_surface(instance: u64, surface: u64, none: u64) = "vkDestroySurfaceKHR"
+    priv fn destroy_surface(instance: u64, surface: u64, none: u64) = "ferritin_vkDestroySurfaceKHR"
     @target(os: "windows")
-    priv fn shows(chip: u64, family: u32, surface: u64, mut yes: u32) -> i32 = "vkGetPhysicalDeviceSurfaceSupportKHR"
+    priv fn shows(chip: u64, family: u32, surface: u64, mut yes: u32) -> i32 = "ferritin_vkGetPhysicalDeviceSurfaceSupportKHR"
     @target(os: "windows")
-    priv fn surface_about(chip: u64, surface: u64, @ptr mut all: [u32]) -> i32 = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"
+    priv fn surface_about(chip: u64, surface: u64, @ptr mut all: [u32]) -> i32 = "ferritin_vkGetPhysicalDeviceSurfaceCapabilitiesKHR"
     @target(os: "windows")
-    priv fn surface_formats(chip: u64, surface: u64, mut count: u32, @ptr mut two_each: [u32]) -> i32 = "vkGetPhysicalDeviceSurfaceFormatsKHR"
+    priv fn surface_formats(chip: u64, surface: u64, mut count: u32, @ptr mut two_each: [u32]) -> i32 = "ferritin_vkGetPhysicalDeviceSurfaceFormatsKHR"
     @target(os: "windows")
-    priv fn create_chain(device: u64, info: VkChainInfo, none: u64, mut chain: u64) -> i32 = "vkCreateSwapchainKHR"
+    priv fn create_chain(device: u64, info: VkChainInfo, none: u64, mut chain: u64) -> i32 = "ferritin_vkCreateSwapchainKHR"
     @target(os: "windows")
-    priv fn destroy_chain(device: u64, chain: u64, none: u64) = "vkDestroySwapchainKHR"
+    priv fn destroy_chain(device: u64, chain: u64, none: u64) = "ferritin_vkDestroySwapchainKHR"
     @target(os: "windows")
-    priv fn chain_images(device: u64, chain: u64, mut count: u32, @ptr mut images: [u64]) -> i32 = "vkGetSwapchainImagesKHR"
+    priv fn chain_images(device: u64, chain: u64, mut count: u32, @ptr mut images: [u64]) -> i32 = "ferritin_vkGetSwapchainImagesKHR"
     @target(os: "windows")
-    priv fn next_image(device: u64, chain: u64, nanoseconds: u64, semaphore: u64, fence: u64, mut index: u32) -> i32 = "vkAcquireNextImageKHR"
+    priv fn next_image(device: u64, chain: u64, nanoseconds: u64, semaphore: u64, fence: u64, mut index: u32) -> i32 = "ferritin_vkAcquireNextImageKHR"
     @target(os: "windows")
-    priv fn present(queue: u64, info: VkPresentInfo) -> i32 = "vkQueuePresentKHR"
+    priv fn present(queue: u64, info: VkPresentInfo) -> i32 = "ferritin_vkQueuePresentKHR"
     @target(os: "windows")
-    priv fn create_semaphore(device: u64, info: VkSignalInfo, none: u64, mut semaphore: u64) -> i32 = "vkCreateSemaphore"
+    priv fn create_semaphore(device: u64, info: VkSignalInfo, none: u64, mut semaphore: u64) -> i32 = "ferritin_vkCreateSemaphore"
     @target(os: "windows")
-    priv fn destroy_semaphore(device: u64, semaphore: u64, none: u64) = "vkDestroySemaphore"
+    priv fn destroy_semaphore(device: u64, semaphore: u64, none: u64) = "ferritin_vkDestroySemaphore"
     @target(os: "windows")
-    priv fn create_fence(device: u64, info: VkSignalInfo, none: u64, mut fence: u64) -> i32 = "vkCreateFence"
+    priv fn create_fence(device: u64, info: VkSignalInfo, none: u64, mut fence: u64) -> i32 = "ferritin_vkCreateFence"
     @target(os: "windows")
-    priv fn destroy_fence(device: u64, fence: u64, none: u64) = "vkDestroyFence"
+    priv fn destroy_fence(device: u64, fence: u64, none: u64) = "ferritin_vkDestroyFence"
     @target(os: "windows")
-    priv fn wait_fence(device: u64, count: u32, @ptr fences: [u64], all: u32, nanoseconds: u64) -> i32 = "vkWaitForFences"
+    priv fn wait_fence(device: u64, count: u32, @ptr fences: [u64], all: u32, nanoseconds: u64) -> i32 = "ferritin_vkWaitForFences"
     @target(os: "windows")
-    priv fn fence_status(device: u64, fence: u64) -> i32 = "vkGetFenceStatus"
+    priv fn fence_status(device: u64, fence: u64) -> i32 = "ferritin_vkGetFenceStatus"
     @target(os: "windows")
-    priv fn reset_fence(device: u64, count: u32, @ptr fences: [u64]) -> i32 = "vkResetFences"
+    priv fn reset_fence(device: u64, count: u32, @ptr fences: [u64]) -> i32 = "ferritin_vkResetFences"
 
     // Windows' own, for a window.
     @target(os: "windows")
@@ -383,13 +391,30 @@ priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64
 /// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`.
 pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv deep: bool, priv w: u32, priv h: u32, priv ready: bool }
 
+/// Finds Vulkan's functions, and tells `lib/ferritin-vulkan.lib` where they are. Doing it again changes nothing.
+priv fn vk_find_all() needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return }
+    let module: u64 = Vulkan.load(VULKAN_DLL)
+    if module == 0 { fail Error { what: "this Windows has no Vulkan" } }
+    // Each has the address of its name, and then its own.
+    let row: u64 = Vulkan.table()
+    let name: [u64; 1] = [0]
+    let _ = Vulkan.get_words(mut name, row, 8)
+    while name[0] != 0 {
+        let at: u64 = Vulkan.find(module, name[0])
+        if at == 0 { fail Error { what: "this Windows has a Vulkan that is too old" } }
+        let _ = Vulkan.put_words(row + 8, [at], 8)
+        row += 16
+        let _ = Vulkan.get_words(mut name, row, 8)
+    }
+}
+
 /// Finds the first graphics chip that Vulkan has.
 ///
-/// Where Windows has no Vulkan, this fails if the program was linked with `/DELAYLOAD:vulkan-1.dll`. Without that, such a
-/// program doesn't even start there.
+/// It fails where Windows has no Vulkan, or no driver for it.
 pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
-    if Vulkan.load(VULKAN_DLL) == 0 { fail Error { what: "this Windows has no Vulkan" } }
+    vk_find_all()?
     let room: u64 = Vulkan.room(VK_ROOM)
     if room == 0 { fail Error { what: "there was no memory" } }
     let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
