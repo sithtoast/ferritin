@@ -1,5 +1,5 @@
-/// A triangle that turns, in a window on Windows, drawn with Vulkan. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.vulkan
+/// A triangle that turns, in a window on Windows, drawn with Vulkan. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.vulkan
 
 /// `vulkan.spvasm`.
 priv const SHADERS: [u32; 346] = [
@@ -41,13 +41,13 @@ priv const SHADERS: [u32; 346] = [
 ]
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Vulkan } {
+    provide { ferritin.Vulkan } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("vulkan: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open_vulkan()?
+priv fn show() needs { ferritin.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open_vulkan()?
     defer device.close()
     let pipeline = device.pipeline(SHADERS, "corner", "paint", .Bgra8)?
     defer pipeline.close()
@@ -62,7 +62,7 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     while window.poll() && (limit <= 0.0 || passed < limit) {
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
         let (w, h) = window.size()
-        if window.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
             let shape: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(pipeline)
             frame.set_floats([passed.to_f32(), if shape > 1.0 { 1.0 / shape } else { 1.0 }, if shape > 1.0 { 1.0 } else { shape }])
@@ -77,6 +77,6 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

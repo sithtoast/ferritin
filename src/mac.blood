@@ -1,5 +1,5 @@
 /// The calls to macOS. Everything else in the package goes through the functions below, which do nothing on other systems.
-namespace ichor
+namespace ferritin
 
 @repr(C) @derive(Copy)
 pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
@@ -15,7 +15,7 @@ priv struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
 /// Metal's `MTLSize` and `MTLOrigin`.
 @repr(C) @derive(Copy)
 priv struct Three { a: u64, b: u64, c: u64 }
-/// A colour to clear to. Each part is from 0 to 1.
+/// A colour to clear to. Each part is from 0 to 1, or anything for `Rgba16Float`.
 @repr(C) @derive(Copy)
 pub struct Color { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: f64 = 1.0 }
 
@@ -23,7 +23,7 @@ pub struct Color { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: 
 @repr(C, nopad) @derive(Copy)
 priv struct Callback { tag: u8 }
 
-/// macOS itself. A program that uses `ichor` puts this in its `provide`.
+/// macOS itself. A program that uses `ferritin` puts this in its `provide`.
 ///
 /// Objects take messages, all through one function, which has a line here for each shape of call.
 pub shareable extern service Mac {
@@ -50,6 +50,10 @@ pub shareable extern service Mac {
     @target(os: "macos")
     priv fn put_pointer(move at: Point) -> i32 = "CGWarpMouseCursorPosition"
 
+    /// What colours mean, from one of the names in macOS. It has to be released.
+    @target(os: "macos")
+    priv fn color_space(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+
     @target(os: "macos")
     priv fn send(to: u64, s: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
     @target(os: "macos")
@@ -69,6 +73,10 @@ pub shareable extern service Mac {
     priv fn put_colors(to: u64, @ptr colors: [u32], size: u64) -> u64 = "memcpy"
     @target(os: "macos")
     priv fn put_floats(to: u64, @ptr floats: [f32], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put_shorts(to: u64, @ptr shorts: [u16], size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put_samples(to: u64, @ptr samples: [i16], size: u64) -> u64 = "memcpy"
     @target(os: "macos")
     priv fn copy_to_texture(to: u64, s: u64, from: u64, start: u64, row: u64, picture: u64, move size: Three, texture: u64, slice: u64, level: u64, move at: Three) = "objc_msgSend"
     @target(os: "macos")
@@ -107,7 +115,7 @@ pub shareable extern service Mac {
     @target(os: "macos")
     priv fn set_field(o: u64, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
     /// `window_closing`, in `window.blood`.
-    @target(os: "macos") @c_symbol("ichor_window_closing")
+    @target(os: "macos") @c_symbol("ferritin_window_closing")
     priv fn window_closing_address() -> std.ffi.CFn<Callback>
 }
 

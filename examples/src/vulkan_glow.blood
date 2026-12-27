@@ -1,7 +1,7 @@
 /// Triangles that go round and glow, in a window on Windows, drawn with Vulkan: the example `glow` for another chip. They're
 /// drawn small on a texture first, which is then blurred by drawing it on another and back. The window shows that, with the
-/// triangles over it. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.vulkan_glow
+/// triangles over it. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.vulkan_glow
 
 /// `vulkan_glow.spvasm`.
 priv const SHADERS: [u32; 849] = [
@@ -97,13 +97,13 @@ priv const WIDE: u32 = 320
 priv const HIGH: u32 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Vulkan } {
+    provide { ferritin.Vulkan } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("vulkan_glow: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open_vulkan()?
+priv fn show() needs { ferritin.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open_vulkan()?
     defer device.close()
     let triangles = device.pipeline(SHADERS, "corner", "paint", .Bgra8)?
     defer triangles.close()
@@ -118,14 +118,14 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     let window = device.window("Glow", 640, 480)?
     defer window.close()
 
-    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("ICHOR_SECONDS") ?? "") ?? 0).to_f64()
+    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("FERRITIN_SECONDS") ?? "") ?? 0).to_f64()
     let start: u64 = std.sys.Clock.now()
     let frames: u64 = 0
     let passed: f64 = 0.0
     std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
     while window.poll() && (limit <= 0.0 || passed < limit) {
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
-        if window.begin(ichor.Color {})? is .Some(frame) {
+        if window.begin(ferritin.Color {})? is .Some(frame) {
             let (w, h) = frame.size()
             let shape: f32 = w.to_f32() / h.to_f32()
             // This frame shows the texture as it is when the frame is finished.
@@ -143,10 +143,10 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
 }
 
 /// Draws the triangles on `glow` and blurs them, along the rows on `other` and along the columns on the way back.
-priv fn make_glow(mut glow: ichor.VkTexture, mut other: ichor.VkTexture, triangles: ichor.VkPipeline, blur: ichor.VkPipeline, turn: f32, shape: f32)
-    needs { ichor.Vulkan } fails { ichor.Error }
+priv fn make_glow(mut glow: ferritin.VkTexture, mut other: ferritin.VkTexture, triangles: ferritin.VkPipeline, blur: ferritin.VkPipeline, turn: f32, shape: f32)
+    needs { ferritin.Vulkan } fails { ferritin.Error }
 {
-    let frame = glow.begin(ichor.Color {})?
+    let frame = glow.begin(ferritin.Color {})?
     draw_triangles(mut frame, triangles, turn, shape)
     frame.finish()?
     // Near first, and then further out from there.
@@ -156,8 +156,8 @@ priv fn make_glow(mut glow: ichor.VkTexture, mut other: ichor.VkTexture, triangl
     }
 }
 
-priv fn draw_blurred(mut to: ichor.VkTexture, from: ichor.VkTexture, blur: ichor.VkPipeline, x: f32, y: f32) needs { ichor.Vulkan } fails { ichor.Error } {
-    let frame = to.begin(ichor.Color {})?
+priv fn draw_blurred(mut to: ferritin.VkTexture, from: ferritin.VkTexture, blur: ferritin.VkPipeline, x: f32, y: f32) needs { ferritin.Vulkan } fails { ferritin.Error } {
+    let frame = to.begin(ferritin.Color {})?
     frame.use_pipeline(blur)
     frame.set_texture(0, from)
     frame.set_floats([x, y])
@@ -166,7 +166,7 @@ priv fn draw_blurred(mut to: ichor.VkTexture, from: ichor.VkTexture, blur: ichor
 }
 
 /// `shape` is how wide the window is for its height.
-priv fn draw_triangles(mut frame: ichor.VkFrame, triangles: ichor.VkPipeline, turn: f32, shape: f32) needs { ichor.Vulkan } {
+priv fn draw_triangles(mut frame: ferritin.VkFrame, triangles: ferritin.VkPipeline, turn: f32, shape: f32) needs { ferritin.Vulkan } {
     frame.use_pipeline(triangles)
     let (across, up): (f32, f32) = if shape > 1.0 { (1.0f32 / shape, 1.0f32) } else { (1.0f32, shape) }
     for number in 0..5u64 {

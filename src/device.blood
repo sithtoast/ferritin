@@ -1,15 +1,17 @@
 /// The graphics chip, and what it needs before it can draw.
-namespace ichor
+namespace ferritin
 
 /// Why something couldn't be made or done, in words.
 @derive(Show)
 pub struct Error { pub what: str }
 
-/// What a pixel is made of. Both have 8 bits each for blue, green, red and alpha.
+/// What a pixel that's drawn is made of. `Bgra8` and `Bgra8Srgb` have 8 bits each for blue, green, red and alpha, from 0 to 1.
+/// `Rgba16Float` has a number of 16 bits each for red, green, blue and alpha, which can also be more than 1, for light that's
+/// brighter than white, or less than 0.
 @derive(Copy, Eq, Show)
-pub enum Format { Bgra8, Bgra8Srgb }
+pub enum Format { Bgra8, Bgra8Srgb, Rgba16Float }
 
-priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81 } }
+priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81, .Rgba16Float => 115 } }
 
 /// How a pipeline goes by depth: how far away things are, which is the `z` that the vertex shader gives, divided by its
 /// `w`, from 0 for near to 1 for far.
@@ -55,7 +57,7 @@ pub linear struct Pipeline { priv raw: u64, priv depth: u64, priv format: u64 }
 
 /// Finds the graphics chip.
 pub fn open() -> Device needs { Mac } fails { Error } {
-    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    if !(std.os.target() is .MacOs) { fail Error { what: "ferritin only draws on macOS so far" } }
     let raw: u64 = Mac.default_device()
     if raw == 0 { fail Error { what: "this Mac has no graphics chip that Metal can use" } }
     let queue: u64 = ask(raw, c"newCommandQueue")
@@ -79,7 +81,7 @@ pub fn Device.name(d: Device) -> str needs { Mac } {
 
 /// Compiles shaders written in Metal's own language. The error has the compiler's messages.
 pub fn Device.compile(d: Device, source: str) -> Shaders needs { Mac } fails { Error } {
-    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    if !(std.os.target() is .MacOs) { fail Error { what: "ferritin only draws on macOS so far" } }
     let pool: u64 = open_pool()
     let text: u64 = mac_text(source)
     let error: u64 = 0
@@ -107,7 +109,7 @@ pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: 
 
 /// The same, with all that can be chosen, such as to draw what can be seen through.
 pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, format: Format, how: How) -> Pipeline needs { Mac } fails { Error } {
-    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only draws on macOS so far" } }
+    if !(std.os.target() is .MacOs) { fail Error { what: "ferritin only draws on macOS so far" } }
     let v: u64 = function(s, vertex)
     if v == 0 { fail Error { what: "there is no shader called $vertex" } }
     let f: u64 = function(s, fragment)

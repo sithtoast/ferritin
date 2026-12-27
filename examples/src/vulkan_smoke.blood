@@ -1,6 +1,6 @@
 /// Smoke that can be seen through, and sparks that light it up, in a window on Windows, drawn with Vulkan: the example `smoke`
-/// for another chip. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.vulkan_smoke
+/// for another chip. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.vulkan_smoke
 
 /// `vulkan_smoke.spvasm`.
 priv const SHADERS: [u32; 1548] = [
@@ -165,17 +165,17 @@ priv const PUFFS: u32 = 160
 priv const SPARKS: u32 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Vulkan } {
+    provide { ferritin.Vulkan } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("vulkan_smoke: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open_vulkan()?
+priv fn show() needs { ferritin.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open_vulkan()?
     defer device.close()
-    let smoke = device.pipeline_with(SHADERS, "puff", "soft", .Bgra8, ichor.How { mix: .Over })?
+    let smoke = device.pipeline_with(SHADERS, "puff", "soft", .Bgra8, ferritin.How { mix: .Over })?
     defer smoke.close()
-    let sparks = device.pipeline_with(SHADERS, "spark", "glow", .Bgra8, ichor.How { mix: .Add })?
+    let sparks = device.pipeline_with(SHADERS, "spark", "glow", .Bgra8, ferritin.How { mix: .Add })?
     defer sparks.close()
     let window = device.window("Smoke", 640, 480)?
     defer window.close()
@@ -187,7 +187,7 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
     while window.poll() && (limit <= 0.0 || passed < limit) {
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
-        if window.begin(ichor.Color { r: 0.05, g: 0.05, b: 0.08 })? is .Some(frame) {
+        if window.begin(ferritin.Color { r: 0.05, g: 0.05, b: 0.08 })? is .Some(frame) {
             let (w, h) = frame.size()
             let wide: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(smoke)
@@ -214,6 +214,6 @@ priv fn look(passed: f64, rate: f64, many: u32, wide: f32) -> [f32; 5] {
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

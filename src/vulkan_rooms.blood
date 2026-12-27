@@ -1,6 +1,6 @@
 /// Memory that what a program writes waits in on Windows, until the chip has copied it to where it goes. This is what
 /// `rooms.blood` is for Metal.
-namespace ichor
+namespace ferritin
 
 /// How many can be in use at a time. The next one waits until one of them is done.
 priv const VK_ROOMS: u64 = 8

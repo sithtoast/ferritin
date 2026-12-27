@@ -1,8 +1,8 @@
 /// Two cubes that turn, one through the other, in a window on macOS or Windows: the example `cube`, once for both. Drag them or
 /// hold the arrow keys to look from elsewhere, turn the wheel to come nearer, and press space to stop them. M locks the mouse,
-/// to look around by moving it, and lets go of it again. Escape closes the window, and so does `ICHOR_SECONDS=3` after that
+/// to look around by moving it, and lets go of it again. Escape closes the window, and so does `FERRITIN_SECONDS=3` after that
 /// long.
-namespace ichor.examples.any_cube
+namespace ferritin.examples.any_cube
 
 /// The shaders for macOS. For Windows the same ones are below.
 priv const METAL: str = "
@@ -128,17 +128,17 @@ priv const SIDES: [u32; 36] = [
 ]
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.any.Chip } {
+    provide { ferritin.any.Chip } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_cube: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.any.open()?
+priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
     defer device.close()
     let shaders = device.compile(METAL, SPIRV)?
     defer shaders.close()
-    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
     defer pipeline.close()
     let corners = device.buffer(CORNERS.len() * 4)?
     defer corners.close()
@@ -159,7 +159,7 @@ priv fn show() needs { ichor.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio
         let now: f64 = (std.sys.Clock.now() - start).to_f64() / 1e9
         look_around(mut view, mut window, (now - passed).to_f32())
         passed = now
-        if window.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
             let (w, h) = frame.size()
             let shape: f32 = w.to_f32() / h.to_f32()
             let (across, up): (f32, f32) = if shape > 1.0 { (1.0f32 / shape, 1.0f32) } else { (1.0f32, shape) }
@@ -192,7 +192,7 @@ priv struct View {
 }
 
 /// Goes by what was done with the keys and the mouse, `passed` seconds after the last time.
-priv fn look_around(mut v: View, mut window: ichor.any.Window, passed: f32) needs { ichor.any.Chip } {
+priv fn look_around(mut v: View, mut window: ferritin.any.Window, passed: f32) needs { ferritin.any.Chip } {
     for event in window.take_events() {
         match event {
             .Key { key: .Escape, down: true, .. } => v.done = true,
@@ -218,6 +218,6 @@ priv fn look_around(mut v: View, mut window: ichor.any.Window, passed: f32) need
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

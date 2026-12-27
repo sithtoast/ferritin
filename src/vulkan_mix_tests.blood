@@ -1,6 +1,6 @@
 /// Has Vulkan mix colours and draw many copies, and looks at the pixels. These need Windows, and pass elsewhere without drawing
 /// anything.
-namespace ichor
+namespace ferritin
 
 /// `vulkan_mix_tests.spvasm`: `all` covers everything, as far away as the last of five numbers says, and `paint` paints the
 /// colour in the first four. `show` paints texture 0. `column` gives each copy a column, which `tinted` paints.

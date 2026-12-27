@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- The package is called `ferritin` now. Until now it was `ichor`, as are other projects in Blood. A program that uses it has to change the name in its `package.blood`, in its code, and in `allow_callbacks`, where it's `ferritin_window_closing`. It's at https://github.com/sithtoast/ferritin.
 - `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
 - `pipeline_with` makes pipelines that mix a colour with what's there, for glass, smoke, soft edges and light, with depth or without. There's an example with smoke and sparks.
+- Textures with 16 bits: `R16` and `Rg16`, for films with 10 bits or more, and `Rgba16Float`, which can be drawn on and holds light brighter than white. `write_shorts` and `write_samples` fill them. There's an example with lamps.
+- Windows can show light brighter than white on screens for HDR, with a surface of `Rgba16Float`. `Window.brightness` says how bright that can be.
 - The experiment with Vulkan, on Windows only, also draws: `open_vulkan` draws triangles in a window or in a picture in memory, with shaders in SPIR-V. The window hears the keys and the mouse, with the same events as on macOS. Shaders can read up to four textures, which are written and drawn on as with Metal, and up to four buffers. Depth, mixing colours and drawing many copies work as with Metal too. The examples are `vulkan`, `vulkan_picture`, `vulkan_glow`, `vulkan_cube` and `vulkan_smoke`.
-- `ichor.any` has one set of names for macOS and Windows, over Metal and that experiment, so that a program is the same for both, but for its shaders. The example `any_cube` is the cube.
+- `ferritin.any` has one set of names for macOS and Windows, over Metal and that experiment, so that a program is the same for both, but for its shaders. The example `any_cube` is the cube.
 
 ## 0.1.0 - 2026-12-26
 

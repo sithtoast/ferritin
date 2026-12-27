@@ -7,7 +7,7 @@
 /// pictures in windows. The others can't be called.
 ///
 /// Vulkan checks nothing by itself: a wrong number in one of these structs is a crash in the driver, or a wrong picture.
-namespace ichor
+namespace ferritin
 
 // What Vulkan reads. `s` says which struct it is, and `next` would add another.
 @repr(C) @derive(Copy)
@@ -388,7 +388,7 @@ pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv command
 /// Where Windows has no Vulkan, this fails if the program was linked with `/DELAYLOAD:vulkan-1.dll`. Without that, such a
 /// program doesn't even start there.
 pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
     if Vulkan.load(VULKAN_DLL) == 0 { fail Error { what: "this Windows has no Vulkan" } }
     let room: u64 = Vulkan.room(VK_ROOM)
     if room == 0 { fail Error { what: "there was no memory" } }
@@ -410,7 +410,7 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
     if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
     if vk_about(d.chip).1 < VK_1_1 { fail Error { what: "the graphics chip's driver is too old, as it has no Vulkan 1.1" } }
-    if vk_most_sets(d.chip) < VK_MOST_TEXTURES + VK_MOST_BUFFERS { fail Error { what: "the graphics chip can't hand shaders as much as ichor needs" } }
+    if vk_most_sets(d.chip) < VK_MOST_TEXTURES + VK_MOST_BUFFERS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
 
     // The first family of queues that draws.
     let families: [u32; 96] = [0; 96]
@@ -653,7 +653,8 @@ pub fn VkDevice.pipeline_with_depth(d: VkDevice, spirv: [u32], vertex: str, frag
 
 /// The same, with all that can be chosen, such as to draw what can be seen through.
 pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: str, format: Format, how: How) -> VkPipeline needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
+    if format is .Rgba16Float { fail Error { what: "Vulkan doesn't draw on Rgba16Float here so far" } }
     if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
     if !vk_has(spirv, 0, vertex) { fail Error { what: "there is no vertex shader called $vertex" } }
     if !vk_has(spirv, 4, fragment) { fail Error { what: "there is no fragment shader called $fragment" } }
@@ -728,7 +729,7 @@ pub fn VkPipeline.close(move p: VkPipeline) needs { Vulkan } {
 
 /// Starts drawing on the picture again, all in the colour `clear`.
 pub fn VkTarget.begin(mut t: VkTarget, clear: Color) -> VkFrame needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
     let base: VkBase = t.base
     let commands: u64 = 0
     vk_check(Vulkan.create_commands(base.device, VkCommandsInfo { pool: base.pool }, mut commands), "make commands")?

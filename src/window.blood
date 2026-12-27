@@ -1,5 +1,5 @@
 /// A plain window to draw in. A program that has its own puts `Surface.layer` in that, and needs nothing from here.
-namespace ichor
+namespace ferritin
 
 /// A window. Release it with `close`, which also takes it off the screen.
 pub linear struct Window { priv raw: u64, priv view: u64, priv delegate: u64, priv input: Input, priv pointer: Pointer, priv writing: Writing }
@@ -12,11 +12,11 @@ priv const CONTROL: u64 = 0x4_0000
 /// Opens a window that shows `s`, `w` by `h` points inside, in the middle of the screen. It has to be called on the
 /// program's first thread, as macOS wants, and so do the functions below.
 pub fn open_window(s: Surface, title: str, w: u32, h: u32) -> Window needs { Mac } fails { Error } {
-    if !(std.os.target() is .MacOs) { fail Error { what: "ichor only opens windows on macOS so far" } }
+    if !(std.os.target() is .MacOs) { fail Error { what: "ferritin only opens windows on macOS so far" } }
     if Mac.on_main() == 0 { fail Error { what: "a window has to be opened on the program's first thread" } }
     let pool: u64 = open_pool()
     let app: u64 = ask(class(c"NSApplication"), c"sharedApplication")
-    let first: bool = class(c"IchorDelegate") == 0
+    let first: bool = class(c"FerritinDelegate") == 0
     let delegate: u64 = ask(delegate_class(), c"new")
     if first {
         // A place in the Dock and a menu, even if the program isn't an app in a bundle.
@@ -261,6 +261,21 @@ priv fn Window.pixels(w: Window, at: Point) -> (f32, f32) needs { Mac } {
 /// Whether any of the window can be seen.
 pub fn Window.is_seen(w: Window) -> bool needs { Mac } { (ask(w.raw, c"occlusionState") & 2) != 0 }
 
+/// How many times brighter than white the screen that it's on can show something: now, and at most. Both are 1 on a screen that
+/// can't. What's drawn on a surface of `Rgba16Float` ends there.
+///
+/// How it is now changes with the light in the room and how bright the screen is set. macOS also only raises it, over a
+/// second or so, once a window has such a surface. So ask again for each picture.
+pub fn Window.brightness(w: Window) -> (f32, f32) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return (1.0f32, 1.0f32) }
+    // There is no screen while it's on none.
+    let screen: u64 = ask(w.raw, c"screen")
+    if screen == 0 { return (1.0f32, 1.0f32) }
+    let now: f32 = Mac.ask_f64(screen, Mac.selector(c"maximumExtendedDynamicRangeColorComponentValue")).to_f32()
+    let most: f32 = Mac.ask_f64(screen, Mac.selector(c"maximumPotentialExtendedDynamicRangeColorComponentValue")).to_f32()
+    (std.num.max(now, 1.0f32), std.num.max(most, 1.0f32))
+}
+
 /// How big the window is inside, in pixels. A point can be two of them each way.
 pub fn Window.size(w: Window) -> (u32, u32) needs { Mac } {
     if !(std.os.target() is .MacOs) { return (0, 0) }
@@ -275,21 +290,21 @@ pub fn Window.number(w: Window) -> u64 needs { Mac } { ask(w.raw, c"windowNumber
 /// Hears that someone wants to close a window or quit.
 priv fn delegate_class() -> u64 needs { Mac } {
     if !(std.os.target() is .MacOs) { return 0 }
-    let known: u64 = Mac.class(c"IchorDelegate")
+    let known: u64 = Mac.class(c"FerritinDelegate")
     if known != 0 { return known }
-    let new: u64 = Mac.new_class(Mac.class(c"NSObject"), c"IchorDelegate", 0)
+    let new: u64 = Mac.new_class(Mac.class(c"NSObject"), c"FerritinDelegate", 0)
     let _ = Mac.add_field(new, c"closing", 8, 3, c"Q")
     let does: u64 = Mac.window_closing_address().raw()
     let _ = Mac.add_method(new, Mac.selector(c"windowShouldClose:"), does, c"B@:@")
     let _ = Mac.add_method(new, Mac.selector(c"applicationShouldTerminate:"), does, c"Q@:@")
-    let _ = Mac.add_method(new, Mac.selector(c"ichorQuit:"), does, c"v@:@")
+    let _ = Mac.add_method(new, Mac.selector(c"ferritinQuit:"), does, c"v@:@")
     Mac.finish_class(new)
     new
 }
 
 /// macOS calls this. It notes the wish and says no, as the program closes the window itself, and ends in its own way.
 @target(os: "macos")
-@c_fn("ichor_window_closing")
+@c_fn("ferritin_window_closing")
 pub fn window_closing(me: u64, what: u64, about: u64) -> u64 needs { Mac } {
     let _ = Mac.set_field(me, c"closing", 1)
     0
@@ -302,7 +317,7 @@ priv fn add_menu(app: u64, title: str) needs { Mac } {
     let menu: u64 = make(c"NSMenu")
     add_line(menu, "Hide $title", c"hide:", "h")
     // Without a target it goes to whatever takes it, which is the program's delegate.
-    add_line(menu, "Quit $title", c"ichorQuit:", "q")
+    add_line(menu, "Quit $title", c"ferritinQuit:", "q")
     let _ = tell(item, c"setSubmenu:", menu)
     let _ = tell(bar, c"addItem:", item)
     let _ = tell(app, c"setMainMenu:", bar)

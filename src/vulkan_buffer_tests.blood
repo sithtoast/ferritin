@@ -1,6 +1,6 @@
 /// Has Vulkan's shaders read buffers, goes by depth, and looks at the pixels. These need Windows, and pass elsewhere without
 /// drawing anything.
-namespace ichor
+namespace ferritin
 
 /// `vulkan_buffer_tests.spvasm`: `corner` takes the place and the colour of each corner from buffer 1, for `paint`. `first`
 /// paints a number of each of the four, and `far` one from far past the end of buffer 0. `all_of_it` covers everything.
@@ -261,6 +261,10 @@ test "a texture can have depth to be drawn on, with Vulkan" {
             }
             assert vk_pixel(vk_shown(d, 1, 1, "show", [0.0f32], t)?, 1, 0, 0) == (0, 0, 255, 255)
         }
-        assert (try { d.texture_with_depth(4, 4, .R8)?.close(); "" } catch { Error { what } => what }) == "a texture of R8 can't be drawn on"
+        // Rg16 has four bytes too, as Bgra8 does.
+        for format in [TextureFormat.R8, .Rg16] {
+            assert (try { d.texture_with_depth(4, 4, format)?.close(); "" } catch { Error { what } => what }) == "a texture of ${texture_name(format)} can't be drawn on"
+        }
+        assert (try { d.texture_with_depth(4, 4, .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "Vulkan has no textures of Rgba16Float here so far"
     }
 }

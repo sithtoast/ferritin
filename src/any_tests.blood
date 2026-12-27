@@ -1,6 +1,6 @@
-/// Draws the same with `ichor.any` on macOS and Windows, and looks at the pixels. These need one of the two, and pass
+/// Draws the same with `ferritin.any` on macOS and Windows, and looks at the pixels. These need one of the two, and pass
 /// elsewhere without drawing anything.
-namespace ichor
+namespace ferritin
 
 priv fn nothing_to_draw_with() -> bool { !(std.os.target() is .MacOs) && !(std.os.target() is .Windows) }
 
@@ -84,7 +84,7 @@ priv fn any_shown(d: any.Device, w: u32, h: u32, t: any.Texture) -> Vec<u8> need
 
 test "with either chip, a picture has a size and is cleared" {
     if nothing_to_draw_with() {
-        provide { any.Chip } { assert (try { any.open()?.close(); "" } catch { Error { what } => what }) == "ichor only draws on macOS and Windows so far" }
+        provide { any.Chip } { assert (try { any.open()?.close(); "" } catch { Error { what } => what }) == "ferritin only draws on macOS and Windows so far" }
         return
     }
     provide { any.Chip } {
@@ -312,12 +312,19 @@ test "either chip refuses the same, and says the same" {
             assert (try { d.target_with_depth(w, h)?.close(); "" } catch { Error { what } => what }) == "a picture can't be $w by $h pixels"
         }
         assert (try { d.texture_with_depth(4, 4, .R8)?.close(); "" } catch { Error { what } => what }) == "a texture of R8 can't be drawn on"
+        // Metal has these, and Vulkan doesn't here.
+        for format in [TextureFormat.R16, .Rg16, .Rgba16Float] {
+            let why: str = "ferritin.any has no textures of ${texture_name(format)} so far"
+            assert (try { d.texture(4, 4, format)?.close(); "" } catch { Error { what } => what }) == why
+            assert (try { d.texture_with_depth(4, 4, format)?.close(); "" } catch { Error { what } => what }) == why
+        }
         let b = d.buffer(8)?
         defer b.close()
         assert (try { b.write(2, [0u8; 4])?; "" } catch { Error { what } => what }) == "4 bytes at 2 can't be written: both have to be multiples of 4"
         assert (try { b.write_floats(0, [0.0f32; 3])?; "" } catch { Error { what } => what }) == "12 bytes at 0 don't fit in a buffer of 8"
         let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
         defer s.close()
+        assert (try { d.pipeline(s, "all", "paint", .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "ferritin.any doesn't draw on Rgba16Float so far"
         assert (try { d.pipeline(s, "nobody", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }).contains("called nobody")
     }
 }

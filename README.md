@@ -1,4 +1,4 @@
-# Ichor
+# Ferritin
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to the system. Shaders are written in Metal's own language.
 
@@ -9,23 +9,25 @@ It's at the start. It opens a window and draws triangles in it, with textures, b
 It needs macOS 15 or later, Blood 0.0.22 and Apple's Command Line Tools.
 
 ```sh
-blood build ichor.examples.triangle.main -o triangle
+blood build ferritin.examples.triangle.main -o triangle
 ./triangle
-blood build ichor.examples.cube.main -o cube
+blood build ferritin.examples.cube.main -o cube
 ./cube
-blood build ichor.examples.fire.main -o fire
+blood build ferritin.examples.fire.main -o fire
 ./fire
-blood build ichor.examples.glow.main -o glow
+blood build ferritin.examples.glow.main -o glow
 ./glow
-blood build ichor.examples.swarm.main -o swarm
+blood build ferritin.examples.swarm.main -o swarm
 ./swarm
-blood build ichor.examples.smoke.main -o smoke
+blood build ferritin.examples.smoke.main -o smoke
 ./smoke
-blood build ichor.examples.writing.main -o writing
+blood build ferritin.examples.lamps.main -o lamps
+./lamps
+blood build ferritin.examples.writing.main -o writing
 ./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The last one shows in the terminal what you write in its window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The lamps are brighter than white, which only the right half of their window keeps. A screen for HDR shows them that bright. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -33,17 +35,17 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 
 ```blood
 deps: [Dep {
-    name: "ichor"
-    source: .Git { url: "https://github.com/sithtoast/ichor", tag: "v0.1.0" }
+    name: "ferritin"
+    source: .Git { url: "https://github.com/sithtoast/ferritin", tag: "v0.1.0" }
     allow_ffi: true
-    allow_callbacks: ["ichor_window_closing"]
+    allow_callbacks: ["ferritin_window_closing"]
 }]
 ```
 
-Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
+Then put `ferritin.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
 
 ```blood
-let device = ichor.open()?
+let device = ferritin.open()?
 defer device.close()
 let shaders = device.compile(SHADERS)?
 defer shaders.close()
@@ -51,13 +53,13 @@ let pipeline = device.pipeline(shaders, "corner", "paint", .Bgra8)?
 defer pipeline.close()
 let surface = device.surface(.Bgra8)?
 defer surface.close()
-let window = ichor.open_window(surface, "Triangle", 640, 480)?
+let window = ferritin.open_window(surface, "Triangle", 640, 480)?
 defer window.close()
 
 while window.poll() {
     let (w, h) = window.size()
     surface.resize(w, h)
-    if surface.begin(ichor.Color { b: 0.1 }) is .Some(frame) {
+    if surface.begin(ferritin.Color { b: 0.1 }) is .Some(frame) {
         frame.use_pipeline(pipeline)
         frame.set_floats(0, [turn, w.to_f32() / h.to_f32()])
         frame.draw(0, 3)
@@ -126,18 +128,18 @@ picture.write(pixels)?
 frame.set_texture(0, picture)
 ```
 
-- The formats are `R8`, `Rg8`, `Bgra8` and `Bgra8Srgb`. Those of four bytes also take a `u32` for each pixel, with `write_colors`.
+- The formats with 8 bits for each part are `R8`, `Rg8`, `Bgra8` and `Bgra8Srgb`. The last two also take a `u32` for each pixel, with `write_colors`. Those with 16 bits are below.
 - `write_part` and `write_colors_part` replace a part, from rows that can be further apart than they are long.
 - Write as often as you like: the pixels are copied, and frames that the chip still draws keep the old ones. On an M5 Pro that takes about 0.2 ms for 1280 by 400 colours, 0.4 ms for 1920 by 1080 and 2 ms for 3840 by 2160.
 - How a texture is read is up to the shader, with a `constexpr sampler`.
 
-Those of `Bgra8` and `Bgra8Srgb` can also be drawn on, for a glow, a mirror, or a game that's drawn small and made larger:
+Those of `Bgra8`, `Bgra8Srgb` and `Rgba16Float` can also be drawn on, for a glow, a mirror, or a game that's drawn small and made larger:
 
 ```blood
 let small = device.texture(320, 200, .Bgra8)?
 defer small.close()
 // ... and for each picture, before the frame of the window is finished:
-if small.begin(ichor.Color {}) is .Some(f) {
+if small.begin(ferritin.Color {}) is .Some(f) {
     f.use_pipeline(game)
     f.draw(0, count)
     f.finish()?
@@ -148,6 +150,39 @@ frame.set_texture(0, small)
 - `finish` doesn't wait for the chip here. Frames that are finished later show what was drawn, as with `write`.
 - `begin` clears all of it. What's written after that stays on top.
 - A frame can't read the texture that it draws on. To go over a picture again, as a blur does, draw from one texture on another and back.
+
+### More than 8 bits
+
+`R16` and `Rg16` have finer steps, such as for films with 10 or 12 bits, and `Rgba16Float` can hold light that's brighter than white:
+
+```blood
+let film = device.texture(1920, 1080, .R16)?
+defer film.close()
+film.write_samples(brightness)?
+let light = device.texture(1920, 1080, .Rgba16Float)?
+defer light.close()
+let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, ferritin.How { mix: .Add })?
+```
+
+- `write_shorts` takes `u16` and `write_samples` `i16`, one number for each part of a pixel. With `_part`, rows can be further apart than they are long.
+- In a shader, 1 is 65535 for `R16` and `Rg16`. Multiply by `65535.0 / 1023` for numbers of 10 bits, and by `65535.0 / 4095` for 12.
+- `Rgba16Float` holds any number, also below 0, in steps that are finer near 0. Draw light on it as bright as it is, and make it fit the screen in the last shader, as [the lamps](examples/src/lamps.blood) do. It takes 8 bytes a pixel.
+- On an M5 Pro, writing a film's picture of 3840 by 2160 with 10 bits takes about 1.3 ms, with its colours at half size.
+
+### Brighter than white
+
+A window with `Rgba16Float` shows light that's brighter than white, on a screen that can:
+
+```blood
+let surface = device.surface(.Rgba16Float)?
+// ... and for each picture:
+let (now, most) = window.brightness()
+```
+
+- What's drawn on it is light: 1 is white, and 4 is four times as bright. A half is half of the light, as with `Bgra8Srgb`, so colours from a picture of `Bgra8` have to be turned into light first.
+- `brightness` says how many times brighter than white the screen goes now, and at most. What's more than that is cut off, so make it fit in the last shader. On a MacBook Pro it can be 16, and on a screen without HDR it's 1.
+- macOS only raises it once there is such a window, over about two seconds, and changes it with the light in the room. Ask for each picture.
+- It costs power, so use `Bgra8` for what's never brighter than white.
 
 ### Buffers
 
@@ -188,7 +223,7 @@ With depth, what's behind something else stays hidden, whichever is drawn first:
 
 ```blood
 let surface = device.surface_with_depth(.Bgra8)?
-let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
 ```
 
 - How far away something is, is the `z` that the vertex shader gives, after it's divided by `w`: from 0 for near to 1 for far.
@@ -200,20 +235,20 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 What's drawn takes the place of what was there, unless the pipeline mixes the two:
 
 ```blood
-let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How { mix: .Over })?
+let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { mix: .Over })?
 ```
 
 - The fourth number that the fragment shader gives, alpha, says how much of the new colour is seen: from 0 for nothing to 1 for all of it.
 - `.Over` is for glass, smoke and soft edges, and what's drawn later is on top. `.Add` is for light, in any order.
 - A texture that was cleared with `Color { a: 0.0 }` and drawn on with `.Over` has colours that are multiplied by their alpha already. Draw it on something else with `.OverMultiplied`.
-- With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ichor.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
+- With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ferritin.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
 
 ### macOS and Windows
 
-With `ichor.any`, the same program draws with Metal on macOS and with Vulkan on Windows. It's as new as the Vulkan it uses, which is an experiment. Put `ichor.any.Chip` in the `provide` of your `main`, in place of `ichor.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
+With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
 
 ```blood
-let device = ichor.any.open()?
+let device = ferritin.any.open()?
 defer device.close()
 let shaders = device.compile(METAL, SPIRV)?
 defer shaders.close()
@@ -223,7 +258,7 @@ let window = device.window("Triangle", 640, 480)?
 defer window.close()
 
 while window.poll() {
-    if window.begin(ichor.Color { b: 0.1 })? is .Some(frame) {
+    if window.begin(ferritin.Color { b: 0.1 })? is .Some(frame) {
         let (w, h) = frame.size()
         frame.use_pipeline(pipeline)
         frame.set_floats([turn, w.to_f32() / h.to_f32()])
@@ -235,20 +270,20 @@ while window.poll() {
 
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(3)]]`. `Device.compile` says where they are in SPIR-V.
-- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, four textures, and pictures of up to 4096 by 4096 pixels.
-- Only the program's first thread draws, and there's no `set_bytes`, `write_at` or layer for a window of your own. For those, use `ichor.Device` on macOS.
+- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, four textures, none of them with 16 bits, and pictures of up to 4096 by 4096 pixels.
+- Only the program's first thread draws, and there's no `set_bytes`, `write_at` or layer for a window of your own. For those, use `ferritin.Device` on macOS.
 
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Textures with more than 8 bits for a colour, or with smaller copies of themselves for the distance.
+- Textures with smaller copies of themselves for the distance.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ichor.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
 
-Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ichor goes the same way with what it calls things, and may one day stand behind that.
+Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 
 ## Check a change
 
@@ -257,9 +292,9 @@ MTL_DEBUG_LAYER=1 blood test
 blood lint
 ```
 
-The tests draw with the real graphics chip and look at the pixels, but don't open a window. `ICHOR_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
+The tests draw with the real graphics chip and look at the pixels, but don't open a window. `FERRITIN_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
 
-`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ichor as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
 
 ## Versions
 

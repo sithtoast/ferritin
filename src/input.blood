@@ -1,5 +1,5 @@
 /// Keys and the mouse, as a window hears of them.
-namespace ichor
+namespace ferritin
 
 /// A key, by where it is and not by what it types: each has the name of what is there on an American keyboard. So `W`, `A`,
 /// `S` and `D` are in the same places on every keyboard. What was typed comes as `Event.Text`.

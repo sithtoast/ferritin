@@ -3,7 +3,7 @@
 ///
 /// A shader finds buffer `index` as set 4 + `index`, at binding 0. It has to say there that it only reads it: `readonly` in
 /// GLSL, and `NonWritable` in SPIR-V.
-namespace ichor
+namespace ferritin
 
 /// How many buffers a frame can have at a time, as every chip with Vulkan allows.
 pub const VK_MOST_BUFFERS: u64 = 4
