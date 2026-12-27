@@ -6,9 +6,9 @@ namespace ferritin
 priv const VK_ROOMS: u64 = 8
 
 /// Memory at `at` that what a program writes waits in, until the chip has done `commands`, which `fence` says.
-/// A frame that is drawn on a texture takes one too, for its commands.
+/// A frame that is drawn on a texture takes one too, for its commands and its `pools`.
 @derive(Copy)
-priv struct VkRoom { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 0, commands: u64 = 0, fence: u64 = 0 }
+priv struct VkRoom { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 0, commands: u64 = 0, fence: u64 = 0, pools: u64 = 0 }
 
 priv struct VkRooms { base: VkBase, chip: u64, all: Vec<VkRoom> }
 
@@ -22,6 +22,7 @@ priv fn vk_close_rooms(rooms: VkRooms) needs { Vulkan } {
     for room in rooms.all {
         vk_drop_buffer(base.device, room.buffer, room.memory)
         Vulkan.destroy_fence(base.device, room.fence, 0)
+        vk_drop_pools(base.device, room.pools)
         if room.commands != 0 { Vulkan.free_commands(base.device, base.pool, 1, [room.commands]) }
     }
 }

@@ -2,11 +2,13 @@
 /// triangle. It goes by the same rules as with Metal.
 ///
 /// A shader finds buffer `index` as set 4 + `index`, at binding 0. It has to say there that it only reads it: `readonly` in
-/// GLSL, and `NonWritable` in SPIR-V.
+/// GLSL, and `NonWritable` in SPIR-V. At binding 1 there can be a texture, which `vulkan_shared.blood` is about.
 namespace ferritin
 
 /// How many buffers a frame can have at a time, as every chip with Vulkan allows.
 pub const VK_MOST_BUFFERS: u64 = 4
+/// The first set that has a buffer in it.
+priv const VK_FIRST_BUFFER: u64 = 4
 /// The most bytes that a shader can read of one with every such chip: 128 MB.
 priv const VK_MOST_BUFFER: u64 = 0x800_0000
 
@@ -24,15 +26,14 @@ pub linear struct VkBuffer { priv numbers: VkNumbers, priv size: u64, priv rooms
 pub fn VkDevice.buffer(d: VkDevice, size: u64) -> VkBuffer needs { Vulkan } fails { Error } {
     if size == 0 || size > VK_MOST_BUFFER || size % 4 != 0 { fail Error { what: "a buffer can't be $size bytes" } }
     let b: VkBuffer = VkBuffer { numbers: VkNumbers {}, size, rooms: vk_new_rooms(d) }
-    let why: str = try { vk_buffer(mut b, d.numbers)?; "" } catch { Error { what } => what }
+    let why: str = try { vk_buffer(d, mut b)?; "" } catch { Error { what } => what }
     if !why.is_empty() { b.close(); fail Error { what: why } }
     move b
 }
 
-/// `layout` is what a set for a buffer has in it.
-priv fn vk_buffer(mut b: VkBuffer, layout: u64) needs { Vulkan } fails { Error } {
+priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { return }
-    let (device, room) = (b.rooms.base.device, b.rooms.base.room)
+    let device: u64 = b.rooms.base.device
     // Shaders read it (0x20), it says which corners to draw (0x40), and it's copied to (2).
     vk_check(Vulkan.create_buffer(device, VkBufferInfo { size: b.size, usage: 0x62 }, 0, mut b.numbers.buffer), "make a buffer")?
     let wants: VkNeeds = VkNeeds {}
@@ -40,22 +41,17 @@ priv fn vk_buffer(mut b: VkBuffer, layout: u64) needs { Vulkan } fails { Error }
     vk_memory(b.rooms.chip, device, wants, 1, mut b.numbers.memory)?
     vk_check(Vulkan.bind_buffer(device, b.numbers.buffer, b.numbers.memory, 0), "put a buffer in memory")?
 
-    let sizes: u64 = Vulkan.put_words(room, [vk_two(7, 1)], 8)
-    vk_check(Vulkan.create_set_pool(device, VkSetPoolInfo { count: 1, sizes }, 0, mut b.numbers.sets), "make room for a buffer")?
-    let layouts: u64 = Vulkan.put_words(room, [layout], 8)
-    vk_check(Vulkan.create_set(device, VkSetInfo { pool: b.numbers.sets, layouts }, mut b.numbers.set), "hand a buffer to shaders")?
-    // All of it, from its start on.
-    let buffers: u64 = Vulkan.put_words(room, [b.numbers.buffer, 0u64, b.size], 24)
-    Vulkan.fill_set(device, 1, VkSetWrite { set: b.numbers.set, kind: 7, buffers }, 0, 0)
+    vk_check(vk_new_shared_pool(d.base, 1, mut b.numbers.sets), "make room for a buffer")?
+    vk_check(vk_new_shared(d.base, b.numbers.sets, b.numbers.buffer, b.size, d.blank.view, mut b.numbers.set), "hand a buffer to shaders")?
     let first: u64 = vk_find_room(mut b.rooms, 0)?
     vk_put(b, first, 0, .None)?
 }
 
-/// Says what the set of a buffer has in it: one (7), for both shaders.
+/// Says what the set of a buffer has in it: one (7), and a picture (2), for both shaders.
 priv fn vk_say_numbers(device: u64, room: u64, mut layout: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { return }
-    let all: u64 = Vulkan.put_words(room, [vk_two(0, 7), vk_two(1, VK_SHADERS), 0], 24)
-    vk_check(Vulkan.create_set_layout(device, VkSetLayoutInfo { count: 1, all }, 0, mut layout), "say how shaders get buffers")?
+    let all: u64 = Vulkan.put_words(room, [vk_two(0, 7), vk_two(1, VK_SHADERS), 0, vk_two(1, 2), vk_two(1, VK_SHADERS), 0], 48)
+    vk_check(Vulkan.create_set_layout(device, VkSetLayoutInfo { count: 2, all }, 0, mut layout), "say how shaders get buffers")?
 }
 
 pub fn VkBuffer.close(move b: VkBuffer) needs { Vulkan } {
@@ -137,14 +133,16 @@ priv fn vk_put(b: VkBuffer, index: u64, at: u64, size: Option<u64>) needs { Vulk
 /// end of one, or it's something else that is in it.
 pub fn VkFrame.set_buffer(mut f: VkFrame, index: u64, b: VkBuffer) needs { Vulkan } requires index < VK_MOST_BUFFERS {
     if !(std.os.target() is .Windows) { return }
-    Vulkan.use_sets(f.commands, 0, f.base.layout, (VK_MOST_TEXTURES + index).to_u32(), 1, [b.numbers.set], 0, 0)
+    f.shared.buffers[index] = b.numbers.buffer
+    f.shared.sizes[index] = b.size
+    vk_hand_over(mut f, index, b.numbers.set)
 }
 
 /// Draws triangles from corners that can be shared: `indices` has a `u32` for each, which the vertex shader gets as its
 /// `gl_VertexIndex`. It draws one for each three of `count`, from number `first` on. Corners are
 /// numbered up to 16777214 with every chip. Needs a pipeline.
 pub fn VkFrame.draw_indexed(mut f: VkFrame, indices: VkBuffer, first: u64, count: u64) needs { Vulkan } requires f.ready && first <= indices.size / 4 && count <= indices.size / 4 - first {
-    if !(std.os.target() is .Windows) || count == 0 { return }
+    if !(std.os.target() is .Windows) || count == 0 || !vk_share(mut f) { return }
     // 1 is `u32`.
     Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
     Vulkan.draw_indexed(f.commands, count.to_u32(), 1, first.to_u32(), 0, 0)
@@ -152,7 +150,7 @@ pub fn VkFrame.draw_indexed(mut f: VkFrame, indices: VkBuffer, first: u64, count
 
 /// The same `copies` times, all at once, as `draw_many` does it.
 pub fn VkFrame.draw_indexed_many(mut f: VkFrame, indices: VkBuffer, first: u64, count: u64, copies: u64) needs { Vulkan } requires f.ready && first <= indices.size / 4 && count <= indices.size / 4 - first {
-    if !(std.os.target() is .Windows) || count == 0 || copies == 0 { return }
+    if !(std.os.target() is .Windows) || count == 0 || copies == 0 || !vk_share(mut f) { return }
     Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
     Vulkan.draw_indexed(f.commands, count.to_u32(), copies.to_u32(), first.to_u32(), 0, 0)
 }

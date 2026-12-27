@@ -1,0 +1,265 @@
+; The shaders in any_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those. Metal's are there too.
+; `part` covers the upper half of the picture with its first six corners, and the lower half with the next six. It hands on
+; the red of texture 7. The picture is 32 by 8 pixels, in 8 columns: `columns` shows texture i in column i, and `both` its red
+; with number i of buffer i % 4 as the green. Both read all eight textures for every pixel, with the first sampler of set 0,
+; and take the red of texture 7 for their alpha.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %part "part" %index %out %red
+OpEntryPoint Fragment %columns "columns" %place %red_in %color
+OpEntryPoint Fragment %both "both" %place %red_in %color
+OpExecutionMode %columns OriginUpperLeft
+OpExecutionMode %both OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %place BuiltIn FragCoord
+OpDecorate %red Location 0
+OpDecorate %red_in Location 0
+OpDecorate %red_in Flat
+OpDecorate %color Location 0
+OpDecorate %many ArrayStride 4
+OpDecorate %Numbers Block
+OpMemberDecorate %Numbers 0 Offset 0
+OpMemberDecorate %Numbers 0 NonWritable
+OpDecorate %t0 DescriptorSet 0
+OpDecorate %t0 Binding 0
+OpDecorate %t1 DescriptorSet 1
+OpDecorate %t1 Binding 0
+OpDecorate %t2 DescriptorSet 2
+OpDecorate %t2 Binding 0
+OpDecorate %t3 DescriptorSet 3
+OpDecorate %t3 Binding 0
+OpDecorate %t4 DescriptorSet 7
+OpDecorate %t4 Binding 1
+OpDecorate %t5 DescriptorSet 6
+OpDecorate %t5 Binding 1
+OpDecorate %t6 DescriptorSet 5
+OpDecorate %t6 Binding 1
+OpDecorate %t7 DescriptorSet 4
+OpDecorate %t7 Binding 1
+OpDecorate %nearest DescriptorSet 0
+OpDecorate %nearest Binding 1
+OpDecorate %b0 DescriptorSet 4
+OpDecorate %b0 Binding 0
+OpDecorate %b1 DescriptorSet 5
+OpDecorate %b1 Binding 0
+OpDecorate %b2 DescriptorSet 6
+OpDecorate %b2 Binding 0
+OpDecorate %b3 DescriptorSet 7
+OpDecorate %b3 Binding 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%twelve = OpConstant %uint 12
+%eight = OpConstant %uint 8
+%corners = OpTypeArray %v4 %twelve
+%colors = OpTypeArray %v4 %eight
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%sampler = OpTypeSampler
+%seen = OpTypeSampledImage %image
+%many = OpTypeRuntimeArray %float
+%Numbers = OpTypeStruct %many
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%in_float = OpTypePointer Input %float
+%out_v4 = OpTypePointer Output %v4
+%out_float = OpTypePointer Output %float
+%an_image = OpTypePointer UniformConstant %image
+%a_sampler = OpTypePointer UniformConstant %sampler
+%buf = OpTypePointer StorageBuffer %Numbers
+%buf_float = OpTypePointer StorageBuffer %float
+%my_corners = OpTypePointer Function %corners
+%my_colors = OpTypePointer Function %colors
+%my_v4 = OpTypePointer Function %v4
+%i0 = OpConstant %int 0
+%i2 = OpConstant %int 2
+%i3 = OpConstant %int 3
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%n1 = OpConstant %float -1
+%no_place = OpConstantComposite %v2 %f0 %f0
+%wide = OpConstant %float 32
+%high = OpConstant %float 8
+%size = OpConstantComposite %v2 %wide %high
+%i1 = OpConstant %int 1
+%i4 = OpConstant %int 4
+%i5 = OpConstant %int 5
+%i6 = OpConstant %int 6
+%i7 = OpConstant %int 7
+%c0 = OpConstantComposite %v4 %n1 %f0 %f0 %f1
+%c1 = OpConstantComposite %v4 %f1 %f0 %f0 %f1
+%c2 = OpConstantComposite %v4 %n1 %f1 %f0 %f1
+%c3 = OpConstantComposite %v4 %n1 %f1 %f0 %f1
+%c4 = OpConstantComposite %v4 %f1 %f0 %f0 %f1
+%c5 = OpConstantComposite %v4 %f1 %f1 %f0 %f1
+%c6 = OpConstantComposite %v4 %n1 %n1 %f0 %f1
+%c7 = OpConstantComposite %v4 %f1 %n1 %f0 %f1
+%c8 = OpConstantComposite %v4 %n1 %f0 %f0 %f1
+%c9 = OpConstantComposite %v4 %n1 %f0 %f0 %f1
+%c10 = OpConstantComposite %v4 %f1 %n1 %f0 %f1
+%c11 = OpConstantComposite %v4 %f1 %f0 %f0 %f1
+%all = OpConstantComposite %corners %c0 %c1 %c2 %c3 %c4 %c5 %c6 %c7 %c8 %c9 %c10 %c11
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%red = OpVariable %out_float Output
+%place = OpVariable %in_v4 Input
+%red_in = OpVariable %in_float Input
+%color = OpVariable %out_v4 Output
+%nearest = OpVariable %a_sampler UniformConstant
+%t0 = OpVariable %an_image UniformConstant
+%t1 = OpVariable %an_image UniformConstant
+%t2 = OpVariable %an_image UniformConstant
+%t3 = OpVariable %an_image UniformConstant
+%t4 = OpVariable %an_image UniformConstant
+%t5 = OpVariable %an_image UniformConstant
+%t6 = OpVariable %an_image UniformConstant
+%t7 = OpVariable %an_image UniformConstant
+%b0 = OpVariable %buf StorageBuffer
+%b1 = OpVariable %buf StorageBuffer
+%b2 = OpVariable %buf StorageBuffer
+%b3 = OpVariable %buf StorageBuffer
+%part = OpFunction %void None %fn
+%p0 = OpLabel
+%mine = OpVariable %my_corners Function %all
+%pi = OpLoad %int %index
+%pa = OpAccessChain %my_v4 %mine %pi
+%pv = OpLoad %v4 %pa
+OpStore %out %pv
+%pt = OpLoad %image %t7
+%ps = OpLoad %sampler %nearest
+%pb = OpSampledImage %seen %pt %ps
+%pr = OpImageSampleExplicitLod %v4 %pb %no_place Lod %f0
+%pred = OpCompositeExtract %float %pr 0
+OpStore %red %pred
+OpReturn
+OpFunctionEnd
+%columns = OpFunction %void None %fn
+%cl = OpLabel
+%call = OpVariable %my_colors Function
+%cat4 = OpLoad %v4 %place
+%cat = OpVectorShuffle %v2 %cat4 %cat4 0 1
+%cuv = OpFDiv %v2 %cat %size
+%cs = OpLoad %sampler %nearest
+%ct0 = OpLoad %image %t0
+%cm0 = OpSampledImage %seen %ct0 %cs
+%cv0 = OpImageSampleImplicitLod %v4 %cm0 %cuv
+%ca0 = OpAccessChain %my_v4 %call %i0
+OpStore %ca0 %cv0
+%ct1 = OpLoad %image %t1
+%cm1 = OpSampledImage %seen %ct1 %cs
+%cv1 = OpImageSampleImplicitLod %v4 %cm1 %cuv
+%ca1 = OpAccessChain %my_v4 %call %i1
+OpStore %ca1 %cv1
+%ct2 = OpLoad %image %t2
+%cm2 = OpSampledImage %seen %ct2 %cs
+%cv2 = OpImageSampleImplicitLod %v4 %cm2 %cuv
+%ca2 = OpAccessChain %my_v4 %call %i2
+OpStore %ca2 %cv2
+%ct3 = OpLoad %image %t3
+%cm3 = OpSampledImage %seen %ct3 %cs
+%cv3 = OpImageSampleImplicitLod %v4 %cm3 %cuv
+%ca3 = OpAccessChain %my_v4 %call %i3
+OpStore %ca3 %cv3
+%ct4 = OpLoad %image %t4
+%cm4 = OpSampledImage %seen %ct4 %cs
+%cv4 = OpImageSampleImplicitLod %v4 %cm4 %cuv
+%ca4 = OpAccessChain %my_v4 %call %i4
+OpStore %ca4 %cv4
+%ct5 = OpLoad %image %t5
+%cm5 = OpSampledImage %seen %ct5 %cs
+%cv5 = OpImageSampleImplicitLod %v4 %cm5 %cuv
+%ca5 = OpAccessChain %my_v4 %call %i5
+OpStore %ca5 %cv5
+%ct6 = OpLoad %image %t6
+%cm6 = OpSampledImage %seen %ct6 %cs
+%cv6 = OpImageSampleImplicitLod %v4 %cm6 %cuv
+%ca6 = OpAccessChain %my_v4 %call %i6
+OpStore %ca6 %cv6
+%ct7 = OpLoad %image %t7
+%cm7 = OpSampledImage %seen %ct7 %cs
+%cv7 = OpImageSampleImplicitLod %v4 %cm7 %cuv
+%ca7 = OpAccessChain %my_v4 %call %i7
+OpStore %ca7 %cv7
+%cxf = OpCompositeExtract %float %cat 0
+%cx = OpConvertFToS %int %cxf
+%cn = OpShiftRightArithmetic %int %cx %i2
+%calpha = OpLoad %float %red_in
+%cpick = OpAccessChain %my_v4 %call %cn
+%cgot = OpLoad %v4 %cpick
+%cres = OpCompositeInsert %v4 %calpha %cgot 3
+OpStore %color %cres
+OpReturn
+OpFunctionEnd
+%both = OpFunction %void None %fn
+%dl = OpLabel
+%dall = OpVariable %my_colors Function
+%dat4 = OpLoad %v4 %place
+%dat = OpVectorShuffle %v2 %dat4 %dat4 0 1
+%duv = OpFDiv %v2 %dat %size
+%ds = OpLoad %sampler %nearest
+%dt0 = OpLoad %image %t0
+%dm0 = OpSampledImage %seen %dt0 %ds
+%dv0 = OpImageSampleImplicitLod %v4 %dm0 %duv
+%da0 = OpAccessChain %my_v4 %dall %i0
+OpStore %da0 %dv0
+%dt1 = OpLoad %image %t1
+%dm1 = OpSampledImage %seen %dt1 %ds
+%dv1 = OpImageSampleImplicitLod %v4 %dm1 %duv
+%da1 = OpAccessChain %my_v4 %dall %i1
+OpStore %da1 %dv1
+%dt2 = OpLoad %image %t2
+%dm2 = OpSampledImage %seen %dt2 %ds
+%dv2 = OpImageSampleImplicitLod %v4 %dm2 %duv
+%da2 = OpAccessChain %my_v4 %dall %i2
+OpStore %da2 %dv2
+%dt3 = OpLoad %image %t3
+%dm3 = OpSampledImage %seen %dt3 %ds
+%dv3 = OpImageSampleImplicitLod %v4 %dm3 %duv
+%da3 = OpAccessChain %my_v4 %dall %i3
+OpStore %da3 %dv3
+%dt4 = OpLoad %image %t4
+%dm4 = OpSampledImage %seen %dt4 %ds
+%dv4 = OpImageSampleImplicitLod %v4 %dm4 %duv
+%da4 = OpAccessChain %my_v4 %dall %i4
+OpStore %da4 %dv4
+%dt5 = OpLoad %image %t5
+%dm5 = OpSampledImage %seen %dt5 %ds
+%dv5 = OpImageSampleImplicitLod %v4 %dm5 %duv
+%da5 = OpAccessChain %my_v4 %dall %i5
+OpStore %da5 %dv5
+%dt6 = OpLoad %image %t6
+%dm6 = OpSampledImage %seen %dt6 %ds
+%dv6 = OpImageSampleImplicitLod %v4 %dm6 %duv
+%da6 = OpAccessChain %my_v4 %dall %i6
+OpStore %da6 %dv6
+%dt7 = OpLoad %image %t7
+%dm7 = OpSampledImage %seen %dt7 %ds
+%dv7 = OpImageSampleImplicitLod %v4 %dm7 %duv
+%da7 = OpAccessChain %my_v4 %dall %i7
+OpStore %da7 %dv7
+%dxf = OpCompositeExtract %float %dat 0
+%dx = OpConvertFToS %int %dxf
+%dn = OpShiftRightArithmetic %int %dx %i2
+%dalpha = OpLoad %float %red_in
+%dpick = OpAccessChain %my_v4 %dall %dn
+%dgot = OpLoad %v4 %dpick
+%dwhich = OpBitwiseAnd %int %dn %i3
+%dp0 = OpAccessChain %buf_float %b0 %i0 %dn
+%dq0 = OpLoad %float %dp0
+%dp1 = OpAccessChain %buf_float %b1 %i0 %dn
+%dq1 = OpLoad %float %dp1
+%dp2 = OpAccessChain %buf_float %b2 %i0 %dn
+%dq2 = OpLoad %float %dp2
+%dp3 = OpAccessChain %buf_float %b3 %i0 %dn
+%dq3 = OpLoad %float %dp3
+%dfour = OpCompositeConstruct %v4 %dq0 %dq1 %dq2 %dq3
+%dg = OpVectorExtractDynamic %float %dfour %dwhich
+%dr = OpCompositeExtract %float %dgot 0
+%dres = OpCompositeConstruct %v4 %dr %dg %f0 %dalpha
+OpStore %color %dres
+OpReturn
+OpFunctionEnd

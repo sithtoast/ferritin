@@ -4,6 +4,8 @@
 
 - A program for Windows that uses Vulkan or `ferritin.any` now also starts on a PC without Vulkan. There, `open` and `open_vulkan` fail with an `Error`, so that the program can draw in another way. Until now Windows didn't even start it.
 - `ferritin.any` can draw in a window that the program opened by itself, with `Device.surface` and `Surface`: in a `HWND` on Windows, and with a layer on macOS. That and everything else but its own windows can be done in any thread, one at a time.
+- A frame can have eight textures at a time with Vulkan and `ferritin.any`, where it had four, next to its four buffers. Shaders for 0.2.0 stay as they are: only textures 4 to 7 are new, and `Device.compile` says where SPIR-V finds them. `ferritin.any.MOST` is now two constants, `MOST_TEXTURES` and `MOST_BUFFERS`, and a program that uses it has to change to one of those.
+- Pictures and textures with Vulkan and `ferritin.any` can be as big as the chip takes, up to 16384 pixels wide and high, where 4096 was the most. `most_pixels` says how many that is: 4096 with a few old chips, so ask before making a bigger one.
 - On macOS, a surface that was resized while a window showed it no longer keeps its memory after `close`.
 
 ## 0.2.0 - 2026-12-26

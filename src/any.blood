@@ -6,6 +6,7 @@
 namespace ferritin
 
 priv fn on_windows() -> bool { std.os.target() is .Windows }
+priv fn most_on_metal() -> u32 { MOST_PIXELS }
 
 /// On macOS a window shows a surface, and on Windows it has its own pictures.
 priv linear struct MacWindow { surface: Surface, window: Window }
@@ -18,7 +19,7 @@ priv fn check_texture_format(f: TextureFormat) fails { Error } {
 priv fn no_rooms() -> Rooms { Rooms { device: 0, queue: 0, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
 priv fn no_vk_rooms() -> VkRooms { VkRooms { base: VkBase {}, chip: 0, all: [] } }
 priv fn no_device() -> Device { Device { raw: 0, queue: 0 } }
-priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
+priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
 priv fn no_shaders() -> Shaders { Shaders { raw: 0 } }
 priv fn no_pipeline() -> Pipeline { Pipeline { raw: 0, depth: 0, format: 0 } }
 priv fn no_vk_pipeline() -> VkPipeline { VkPipeline { raw: 0, base: VkBase {}, format: 0, deep: false } }
@@ -29,13 +30,13 @@ priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {
 priv fn no_target() -> Target { Target { texture: 0, queue: 0, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
 priv fn no_surface() -> Surface { Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
-priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
+priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
 priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
     MacWindow { surface: no_surface(), window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
 }
 priv fn no_frame() -> Frame { Frame { commands: 0, encoder: 0, onto: Onto { texture: 0, format: 0, depth: 0 } } }
-priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false } }
+priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false, shared: VkShared {} } }
 /// A frame ends with `finish`, which an empty one can't.
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
 priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
@@ -57,14 +58,14 @@ namespace ferritin.any
 /// Both systems. It goes in the `provide` of a `main`, and in the `needs` of what draws.
 pub bundle Chip = { ferritin.Mac, ferritin.Vulkan }
 
-/// How many buffers and textures a frame can have at a time, each.
-pub const MOST: u64 = 4
+/// How many textures a frame can have at a time.
+pub const MOST_TEXTURES: u64 = 8
+/// How many buffers a frame can have at a time, next to its textures.
+pub const MOST_BUFFERS: u64 = 4
 /// The most numbers that `set_floats` takes.
 pub const MOST_FLOATS: u64 = 32
 /// The most bytes that a buffer can have: 128 MB.
 priv const MOST_BUFFER: u64 = 0x800_0000
-/// The widest and highest that a picture in memory and a texture can be.
-priv const MOST_PIXELS: u32 = 4096
 /// Where Metal's shaders find the numbers of `set_floats`: after the buffers.
 priv const FLOATS_AT: u64 = 4
 
@@ -107,14 +108,20 @@ pub fn Device.close(move d: Device) needs { Chip } {
 /// What the chip is called.
 pub fn Device.name(d: Device) -> str needs { Chip } { if ferritin.on_windows() { d.vk.name() } else { d.mac.name() } }
 
+/// The widest and highest that a picture in memory and a texture can be. The chip says so on Windows, where it's at least 4096
+/// and 16384 with nearly all, and on macOS it's always 16384. One that big in both ways takes a gigabyte, and there may be no
+/// memory for that.
+pub fn Device.most_pixels(d: Device) -> u32 { if ferritin.on_windows() { d.vk.most_pixels() } else { ferritin.most_on_metal() } }
+
 /// Takes the same shaders twice, with the same names: `metal` is the source in Metal's language, for macOS, and `spirv` is for
 /// Vulkan, as numbers. Both find what a frame hands them at these places:
 ///
 /// - `set_floats`: `[[buffer(4)]]`, and the push constants.
 /// - `set_buffer(i, ...)`: `[[buffer(i)]]`, and set 4 + `i` at binding 0, which has to say that it's only read.
-/// - `set_texture(i, ...)`: `[[texture(i)]]`, and set `i` at binding 0. There are four samplers next to it in SPIR-V, at
-///   bindings 1 to 4, for the nearest pixel, a smooth one, and the same for a picture that repeats. Metal's shaders have
-///   their own.
+/// - `set_texture(i, ...)`: `[[texture(i)]]`. In SPIR-V, 0 to 3 are set `i` at binding 0, and 4 to 7 are set 11 - `i` at
+///   binding 1, which is next to a buffer: 4 is in set 7, 5 in 6, 6 in 5, and 7 in 4.
+/// - The samplers in SPIR-V are at bindings 1 to 4 of sets 0 to 3, for the nearest pixel, a smooth one, and the same for a
+///   picture that repeats. Those of set 0 do for every texture. Metal's shaders have their own.
 ///
 /// Where a frame wasn't given one, shaders must not read it.
 pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ferritin.Error } {
@@ -186,12 +193,11 @@ pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Chip
     if ferritin.on_windows() { b.vk.write_indices(at, indices)? } else { b.mac.write_indices(at, indices)? }
 }
 
-/// Makes a texture, up to 4096 pixels wide and high. What's in it is not defined until it's written or drawn on. Those of 16
+/// Makes a texture, up to `most_pixels` wide and high. What's in it is not defined until it's written or drawn on. Those of 16
 /// bits are only there with `ferritin.Device` so far.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: ferritin.TextureFormat) -> Texture needs { Chip } fails { ferritin.Error } {
     ferritin.check_texture_format(format)?
     if ferritin.on_windows() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture(w, h, format)? } }
-    fits(w, h, "a texture")?
     Texture { mac: d.mac.texture(w, h, format)?, vk: ferritin.no_vk_texture() }
 }
 
@@ -199,13 +205,7 @@ pub fn Device.texture(d: Device, w: u32, h: u32, format: ferritin.TextureFormat)
 pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: ferritin.TextureFormat) -> Texture needs { Chip } fails { ferritin.Error } {
     ferritin.check_texture_format(format)?
     if ferritin.on_windows() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture_with_depth(w, h, format)? } }
-    fits(w, h, "a texture")?
     Texture { mac: d.mac.texture_with_depth(w, h, format)?, vk: ferritin.no_vk_texture() }
-}
-
-/// Metal takes bigger ones.
-priv fn fits(w: u32, h: u32, what: str) fails { ferritin.Error } {
-    if w > MOST_PIXELS || h > MOST_PIXELS { fail ferritin.Error { what: "$what can't be $w by $h pixels" } }
 }
 
 pub fn Texture.close(move t: Texture) needs { Chip } {
@@ -248,17 +248,15 @@ pub fn Texture.write_colors_part(mut t: Texture, part: ferritin.Part, pixels: [u
     if ferritin.on_windows() { t.vk.write_colors_part(part, pixels, row)? } else { t.mac.write_colors_part(part, pixels, row)? }
 }
 
-/// Makes a picture in memory to draw on, up to 4096 pixels wide and high, of the format `Bgra8`.
+/// Makes a picture in memory to draw on, up to `most_pixels` wide and high, of the format `Bgra8`.
 pub fn Device.target(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { return Target { mac: ferritin.no_target(), vk: d.vk.target(w, h)?, w, h } }
-    fits(w, h, "a picture")?
     Target { mac: d.mac.target(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
 }
 
 /// The same with depth, as `window_with_depth` has it. Only the colours can be read back.
 pub fn Device.target_with_depth(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { return Target { mac: ferritin.no_target(), vk: d.vk.target_with_depth(w, h)?, w, h } }
-    fits(w, h, "a picture")?
     Target { mac: d.mac.target_with_depth(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
 }
 
@@ -411,12 +409,12 @@ pub fn Frame.set_floats(mut f: Frame, floats: [f32]) needs { Chip } requires flo
 }
 
 /// Hands a buffer to both shaders. `Device.compile` says where they find it.
-pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST {
+pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST_BUFFERS {
     if ferritin.on_windows() { f.vk.set_buffer(index, b.vk) } else { f.mac.set_buffer(index, b.mac, 0) }
 }
 
 /// Hands a texture to both shaders. While a texture is drawn on, that frame can't read it.
-pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST {
+pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST_TEXTURES {
     if ferritin.on_windows() { f.vk.set_texture(index, t.vk) } else { f.mac.set_texture(index, t.mac) }
 }
 

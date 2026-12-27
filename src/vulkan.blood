@@ -76,10 +76,15 @@ priv const VK_BGRA8_SRGB: u32 = 50
 priv const VK_DEPTH: u32 = 126
 /// Version 1.1, where pictures can be drawn from the bottom up.
 priv const VK_1_1: u64 = 0x401000
-/// The widest and highest picture that every chip with Vulkan can draw.
-priv const VK_MOST_PIXELS: u32 = 4096
+/// The widest and highest picture that every chip with Vulkan can draw. Most say that they can do more.
+priv const VK_LEAST_MOST: u32 = 4096
+/// No picture is wider or higher than this, whatever the chip says. It's as much as with Metal, and one that big in both ways
+/// takes a gigabyte: Vulkan doesn't promise more for one piece of memory.
+priv const VK_MOST_PIXELS: u32 = 16384
 /// The most that `VkFrame.set_floats` takes, as every chip with Vulkan does.
 pub const VK_MOST_FLOATS: u64 = 32
+/// How many sets a shader is handed. Every chip has at least 4, and those of some makers have no more than this.
+priv const VK_SETS: u64 = 8
 /// How much memory there is for what Vulkan reads through an address.
 priv const VK_ROOM: u64 = 4096
 
@@ -228,6 +233,8 @@ pub shareable extern service Vulkan {
     @target(os: "windows")
     priv fn destroy_set_pool(device: u64, pool: u64, none: u64) = "ferritin_vkDestroyDescriptorPool"
     @target(os: "windows")
+    priv fn reset_set_pool(device: u64, pool: u64, flags: u32) -> i32 = "ferritin_vkResetDescriptorPool"
+    @target(os: "windows")
     priv fn create_set(device: u64, info: VkSetInfo, mut set: u64) -> i32 = "ferritin_vkAllocateDescriptorSets"
     @target(os: "windows")
     priv fn fill_set(device: u64, count: u32, write: VkSetWrite, none_count: u32, none: u64) = "ferritin_vkUpdateDescriptorSets"
@@ -361,19 +368,19 @@ priv fn vk_check(result: i32, what: str) fails { Error } {
 
 /// What everything that's made from a device needs. Unlike Metal's, Vulkan's objects don't keep each other.
 ///
-/// `layout` is what a program can hand to shaders. `blank` is the set of a texture that is all 0, and `nothing` that of such
-/// a buffer. `room` is memory of `VK_ROOM` bytes for what Vulkan reads through an address, and only has something in it
+/// `layout` is what a program can hand to shaders. `blank` is the set of a texture that is all 0, and `nothing`
+/// the one that has such a buffer and that texture. `numbers` is what sets like the second have in them. `room` is memory of `VK_ROOM` bytes for what Vulkan reads through an address, and only has something in it
 /// during a call from here.
 @derive(Copy)
-priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64 = 0, blank: u64 = 0, nothing: u64 = 0, room: u64 = 0 }
+priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64 = 0, blank: u64 = 0, nothing: u64 = 0, numbers: u64 = 0, room: u64 = 0 }
 
 /// The graphics chip, through Vulkan. Release it with `close`, after everything that was made from it. It's for one
 /// thread at a time.
 ///
-/// `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what a texture and a buffer hand to
-/// shaders, and `samplers` the ways to read a texture. `blank` and `nothing` are what frames have where they weren't given
-/// one: drivers crash on what isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv passes: [u64; 6], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
+/// `most` is what `most_pixels` says. `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what
+/// the first four sets and the other four hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing`
+/// are what frames have where they weren't given one: drivers crash on what isn't there.
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 6], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
 /// How to draw: a vertex and a fragment shader, for one format, which is Vulkan's number, and for
 /// frames with depth or without. Release it with `close`, but not while a frame that uses it is unfinished.
 pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool }
@@ -388,8 +395,9 @@ pub linear struct VkTarget { priv base: VkBase, priv pass: u64, priv deep: VkPic
 priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64 = 0, fence: u64 = 0 }
 /// One picture while it's being drawn. It has to end with `finish`.
 ///
-/// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`.
-pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv deep: bool, priv w: u32, priv h: u32, priv ready: bool }
+/// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`. `shared` is what
+/// `vulkan_shared.blood` knows of the sets that a buffer and a texture share.
+pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv deep: bool, priv w: u32, priv h: u32, priv ready: bool, priv shared: VkShared }
 
 /// Finds Vulkan's functions, and tells `lib/ferritin-vulkan.lib` where they are. Doing it again changes nothing.
 priv fn vk_find_all() needs { Vulkan } fails { Error } {
@@ -417,7 +425,7 @@ pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     vk_find_all()?
     let room: u64 = Vulkan.room(VK_ROOM)
     if room == 0 { fail Error { what: "there was no memory" } }
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -435,7 +443,9 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
     if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
     if vk_about(d.chip).1 < VK_1_1 { fail Error { what: "the graphics chip's driver is too old, as it has no Vulkan 1.1" } }
-    if vk_most_sets(d.chip) < VK_MOST_TEXTURES + VK_MOST_BUFFERS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
+    let (sets, most) = vk_limits(d.chip)
+    d.most = most
+    if sets < VK_SETS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
 
     // The first family of queues that draws.
     let families: [u32; 96] = [0; 96]
@@ -461,7 +471,9 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
 
     vk_say_sets(device, room, mut d.samplers, mut d.sets)?
     vk_say_numbers(device, room, mut d.numbers)?
-    // Both shaders can read what `set_floats` hands them, `VK_MOST_TEXTURES` textures and `VK_MOST_BUFFERS` buffers.
+    d.base.numbers = d.numbers
+    // Both shaders can read what `set_floats` hands them, `VK_MOST_TEXTURES` textures and `VK_MOST_BUFFERS` buffers: a
+    // texture for each of the first four sets, and a buffer and a texture for each of the others.
     let pushes: u64 = Vulkan.put_ints(room, [VK_SHADERS, 0, (VK_MOST_FLOATS * 4).to_u32()], 12)
     let sets: u64 = Vulkan.put_words(room + 64, [d.sets, d.sets, d.sets, d.sets, d.numbers, d.numbers, d.numbers, d.numbers], 64)
     vk_check(Vulkan.create_layout(device, VkLayoutInfo { set_count: 8, sets, pushes }, 0, mut d.base.layout), "say what shaders are handed")?
@@ -477,7 +489,7 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     let blank = d.texture(1, 1, .Bgra8)?
     d.blank = vk_only_picture(move blank)
     d.base.blank = d.blank.set
-    let nothing = d.buffer(16)?
+    let nothing = d.buffer(VK_NOTHING)?
     d.nothing = vk_only_numbers(move nothing)
     d.base.nothing = d.nothing.set
 }
@@ -544,12 +556,24 @@ priv fn vk_about(chip: u64) -> (str, u64) needs { Vulkan } {
     (std.bytes.to_str(all[20..n]) ?? "", version)
 }
 
-/// How many sets the chip can hand to shaders at a time. Every one has at least 4.
-priv fn vk_most_sets(chip: u64) -> u64 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+/// The widest and highest that a picture in memory and a texture can be. The chip says so: it's at least 4096, and 16384 with
+/// nearly all. One that big in both ways takes a gigabyte, and there may be no memory for that.
+pub fn VkDevice.most_pixels(d: VkDevice) -> u32 { d.most }
+
+/// How many sets the chip can hand to shaders at a time, which is at least 4, and the widest and highest picture it takes.
+priv fn vk_limits(chip: u64) -> (u64, u32) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return (0, 0) }
     let all: [u8; 1024] = [0; 1024]
     Vulkan.about(chip, mut all)
-    all[360].to_u64() | (all[361].to_u64() << 8) | (all[362].to_u64() << 16) | (all[363].to_u64() << 24)
+    // A picture (300) is also drawn on, through a view that is as wide (576) and high (580), and with a framebuffer (660, 664).
+    let most: u32 = VK_MOST_PIXELS
+    for at in [300u64, 576, 580, 660, 664] { most = std.num.min(most, vk_number(all, at)) }
+    (vk_number(all, 360).to_u64(), std.num.max(most, VK_LEAST_MOST))
+}
+
+/// The number of 32 bits at `at`, lowest byte first.
+priv fn vk_number(all: [u8], at: u64) -> u32 {
+    all[at].to_u32() | (all[at + 1].to_u32() << 8) | (all[at + 2].to_u32() << 16) | (all[at + 3].to_u32() << 24)
 }
 
 /// Memory of one of the kinds in `wants`, with at least the properties `like`.
@@ -571,7 +595,7 @@ pub fn VkDevice.target(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan }
 pub fn VkDevice.target_with_depth(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { vk_make_target(d, w, h, true)? }
 
 priv fn vk_make_target(d: VkDevice, w: u32, h: u32, depth: bool) -> VkTarget needs { Vulkan } fails { Error } {
-    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a picture can't be $w by $h pixels" } }
+    if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a picture can't be $w by $h pixels" } }
     let t: VkTarget = VkTarget { base: d.base, pass: d.passes[vk_pass(VK_MEMORY, depth)], deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
     let why: str = try { vk_target(d.chip, mut t, depth)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }
@@ -761,7 +785,7 @@ pub fn VkTarget.begin(mut t: VkTarget, clear: Color) -> VkFrame needs { Vulkan }
     let begun: i32 = vk_start(base, commands, t.pass, t.framebuffer, t.w, t.h, clear)
     if begun < 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]) }
     vk_check(begun, "begin a picture")?
-    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, format: VK_BGRA8, deep: t.deep.image != 0, w: t.w, h: t.h, ready: false }
+    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, format: VK_BGRA8, deep: t.deep.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared {} }
 }
 
 /// Starts `commands` with a cleared picture. Below 0 if that didn't work.
@@ -799,24 +823,24 @@ pub fn VkFrame.set_floats(mut f: VkFrame, floats: [f32]) needs { Vulkan } requir
 /// Draws triangles, one for each three of `count` vertices from `first` on.
 pub fn VkFrame.draw(mut f: VkFrame, first: u32, count: u32) needs { Vulkan } requires f.ready {
     if !(std.os.target() is .Windows) { return }
-    if count > 0 { Vulkan.draw(f.commands, count, 1, first, 0) }
+    if count > 0 && vk_share(mut f) { Vulkan.draw(f.commands, count, 1, first, 0) }
 }
 
 /// The same `copies` times, all at once. The vertex shader gets the number of each copy, from 0 on, as its
 /// `gl_InstanceIndex`, to find where that one goes. With many, this takes far less than a `draw` for each.
 pub fn VkFrame.draw_many(mut f: VkFrame, first: u32, count: u32, copies: u32) needs { Vulkan } requires f.ready {
     if !(std.os.target() is .Windows) { return }
-    if count > 0 && copies > 0 { Vulkan.draw(f.commands, count, copies, first, 0) }
+    if count > 0 && copies > 0 && vk_share(mut f) { Vulkan.draw(f.commands, count, copies, first, 0) }
 }
 
 /// Ends the picture. One in memory can be read after this. One of a window goes to the display when it's drawn, and this
 /// doesn't wait for that. It doesn't wait for a texture either, but frames that are finished later show it.
 pub fn VkFrame.finish(move f: VkFrame) needs { Vulkan } fails { Error } {
-    let VkFrame { base, shown, commands, image, buffer, w, h, .. } = move f
+    let VkFrame { base, shown, commands, image, buffer, w, h, shared, .. } = move f
     if !(std.os.target() is .Windows) { return }
     Vulkan.end_pass(commands)
-    if shown.chain != 0 { vk_show(base, shown, commands)?; return }
-    if shown.fence != 0 { vk_drew(base, commands, image, shown.fence)?; return }
+    if shown.chain != 0 { vk_show(base, shown, commands)?; vk_check(shared.result, VK_SHARING)?; return }
+    if shown.fence != 0 { vk_drew(base, commands, image, shown.fence)?; vk_check(shared.result, VK_SHARING)?; return }
     Vulkan.copy(commands, image, 6, buffer, 1, VkCopy { w, h })
     // The processor (0x4000, reading 0x2000) sees what was copied (0x1000, writing 0x1000).
     Vulkan.barrier(commands, 0x1000, 0x4000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x2000 }, 0, 0, 0, 0)
@@ -824,7 +848,9 @@ pub fn VkFrame.finish(move f: VkFrame) needs { Vulkan } fails { Error } {
     if result >= 0 { result = Vulkan.submit(base.queue, 1, VkSubmitInfo { commands: Vulkan.put_words(base.room, [commands], 8) }, 0) }
     if result >= 0 { result = Vulkan.wait(base.queue) }
     Vulkan.free_commands(base.device, base.pool, 1, [commands])
+    vk_drop_pools(base.device, shared.pools)
     vk_check(result, "draw a picture")?
+    vk_check(shared.result, VK_SHARING)?
 }
 
 /// Clears a picture in memory to `color` with the first graphics chip, and gives its pixels: blue, green, red and alpha.

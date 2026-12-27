@@ -1,0 +1,112 @@
+/// The sets that Vulkan's shaders find a buffer and a texture in, as part of the experiment.
+///
+/// Some chips take no more than eight sets, so with four textures and four buffers they're all in use. The other four
+/// textures go with the buffers: set 4 + `n` has buffer `n` at binding 0 and texture 7 - `n` at binding 1. They're counted from
+/// opposite ends, so that a program which uses both from 0 on only has two in one set if it has more than eight altogether.
+///
+/// Each buffer has such a set of its own with a blank texture, and each texture one with a blank buffer. So a frame only makes
+/// one itself if it was given both. It takes it from pools that belong to what's drawn on: to a surface, and to the room that
+/// a texture's frame has. Those wait for the chip before they begin the next frame, which starts with the first pool again. A
+/// frame of a picture in memory has pools for itself, and waits before it lets go of them.
+namespace ferritin
+
+/// How many bytes the buffer has that is there where a frame wasn't given one.
+priv const VK_NOTHING: u64 = 16
+/// How many pools a frame can fill. The first has `VK_FIRST_POOL` sets, and each has twice as many as the one before.
+priv const VK_POOLS: u64 = 20
+priv const VK_FIRST_POOL: u64 = 64
+/// What went wrong if there's no such set.
+priv const VK_SHARING: str = "hand a texture and a buffer to shaders"
+
+/// What a frame was given of the sets that are shared. `views` and `buffers` are 0 where it wasn't, and `sizes` are those of
+/// the buffers. `wants` has a bit for each that needs a new set before the next draw.
+///
+/// `pools` is the address of `VK_POOLS` pools, which are 0 until they're needed. The frame has begun `used` of them, and
+/// `pool` is the last, with room for `left` more. `result` is what Vulkan answered if that went wrong.
+priv struct VkShared { views: [u64; 4] = [0; 4], buffers: [u64; 4] = [0; 4], sizes: [u64; 4] = [0; 4], wants: u32 = 0, pools: u64 = 0, used: u64 = 0, pool: u64 = 0, left: u64 = 0, result: i32 = 0 }
+
+/// Makes the list of pools, with none in it.
+priv fn vk_new_pools() -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let at: u64 = Vulkan.room(VK_POOLS * 8)
+    if at == 0 { fail Error { what: "there was no memory" } }
+    Vulkan.put_words(at, [0u64; 20], VK_POOLS * 8)
+}
+
+/// Lets go of the pools, and of the list. The chip has to be done with them.
+priv fn vk_drop_pools(device: u64, pools: u64) needs { Vulkan } {
+    if !(std.os.target() is .Windows) || pools == 0 { return }
+    let all: [u64; 20] = [0; 20]
+    let _ = Vulkan.get_words(mut all, pools, VK_POOLS * 8)
+    for pool in all { if pool != 0 { Vulkan.destroy_set_pool(device, pool, 0) } }
+    Vulkan.free(pools)
+}
+
+/// Makes a pool for `sets` sets with a buffer (7) and a picture (2) each.
+priv fn vk_new_shared_pool(base: VkBase, sets: u32, mut pool: u64) -> i32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let sizes: u64 = Vulkan.put_words(base.room, [vk_two(7, sets), vk_two(2, sets)], 16)
+    Vulkan.create_set_pool(base.device, VkSetPoolInfo { sets, count: 2, sizes }, 0, mut pool)
+}
+
+/// Makes a set of `size` bytes of a buffer, from its start on, and a texture.
+priv fn vk_new_shared(base: VkBase, pool: u64, buffer: u64, size: u64, view: u64, mut set: u64) -> i32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let layouts: u64 = Vulkan.put_words(base.room, [base.numbers], 8)
+    let result: i32 = Vulkan.create_set(base.device, VkSetInfo { pool, layouts }, mut set)
+    if result < 0 { return result }
+    // The picture is the way that is best to read (5).
+    let buffers: u64 = Vulkan.put_words(base.room, [buffer, 0u64, size, 0, view, 5], 48)
+    Vulkan.fill_set(base.device, 1, VkSetWrite { set, kind: 7, buffers }, 0, 0)
+    Vulkan.fill_set(base.device, 1, VkSetWrite { set, binding: 1, images: buffers + 24 }, 0, 0)
+    0
+}
+
+/// Hands over what a frame now has for buffer `at` and the texture that goes with it. `own` is the set of the one that came
+/// last, which will do if the other isn't there.
+priv fn vk_hand_over(mut f: VkFrame, at: u64, own: u64) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return }
+    if f.shared.views[at] != 0 && f.shared.buffers[at] != 0 { f.shared.wants = f.shared.wants | (1u32 << at.to_u32()); return }
+    Vulkan.use_sets(f.commands, 0, f.base.layout, (VK_FIRST_BUFFER + at).to_u32(), 1, [own], 0, 0)
+}
+
+/// Makes the sets that the next draw wants. If there's no memory for one, that isn't drawn, and `finish` says so.
+priv fn vk_share(mut f: VkFrame) -> bool needs { Vulkan } {
+    if f.shared.wants == 0 { return true }
+    if !(std.os.target() is .Windows) || f.shared.result < 0 { return false }
+    for at in 0..VK_MOST_BUFFERS {
+        if (f.shared.wants >> at.to_u32()) & 1 == 0 { continue }
+        if f.shared.left == 0 { f.shared.result = vk_next_pool(mut f) }
+        let set: u64 = 0
+        if f.shared.result >= 0 { f.shared.result = vk_new_shared(f.base, f.shared.pool, f.shared.buffers[at], f.shared.sizes[at], f.shared.views[at], mut set) }
+        if f.shared.result < 0 { return false }
+        f.shared.left -= 1
+        Vulkan.use_sets(f.commands, 0, f.base.layout, (VK_FIRST_BUFFER + at).to_u32(), 1, [set], 0, 0)
+    }
+    f.shared.wants = 0
+    true
+}
+
+/// Goes on to the next pool: one of an earlier frame, which the chip is done with, or a new one.
+priv fn vk_next_pool(mut f: VkFrame) -> i32 needs { Vulkan } {
+    // -1 is that there's no memory.
+    if !(std.os.target() is .Windows) || f.shared.used == VK_POOLS { return -1 }
+    if f.shared.pools == 0 { f.shared.pools = try { vk_new_pools()? } catch { Error { .. } => 0 } }
+    if f.shared.pools == 0 { return -1 }
+    let place: u64 = f.shared.pools + f.shared.used * 8
+    let sets: u64 = VK_FIRST_POOL << f.shared.used
+    let pool: [u64; 1] = [0]
+    let _ = Vulkan.get_words(mut pool, place, 8)
+    let result: i32 = 0
+    if pool[0] != 0 { result = Vulkan.reset_set_pool(f.base.device, pool[0], 0) } else {
+        let new: u64 = 0
+        result = vk_new_shared_pool(f.base, sets.to_u32(), mut new)
+        if result >= 0 { let _ = Vulkan.put_words(place, [new], 8) }
+        pool[0] = new
+    }
+    if result < 0 { return result }
+    f.shared.pool = pool[0]
+    f.shared.used += 1
+    f.shared.left = sets
+    result
+}
