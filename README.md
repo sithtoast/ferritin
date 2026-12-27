@@ -268,6 +268,7 @@ while window.poll() {
 }
 ```
 
+- A program also starts on a PC without Vulkan. `open` fails there, and the program can draw in another way.
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(3)]]`. `Device.compile` says where they are in SPIR-V.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, four textures, none of them with 16 bits, and pictures of up to 4096 by 4096 pixels.

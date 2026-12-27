@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A program for Windows that uses Vulkan or `ferritin.any` now also starts on a PC without Vulkan. There, `open` and `open_vulkan` fail with an `Error`, so that the program can draw in another way. Until now Windows didn't even start it.
+
 ## 0.2.0 - 2026-12-26
 
 - The package is called `ferritin` now. Until now it was `ichor`, as are other projects in Blood. A program that uses it has to change the name in its `package.blood`, in its code, and in `allow_callbacks`, where it's `ferritin_window_closing`. It's at https://github.com/sithtoast/ferritin.
