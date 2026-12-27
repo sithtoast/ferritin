@@ -117,11 +117,12 @@ test "Vulkan says what's wrong with shaders and sizes" {
         }
         let why: str = try { d.pipeline([1u32, 2, 3, 4, 5, 6], "corner", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }
         assert why == "that isn't SPIR-V"
-        for (w, h) in [(0u32, 5u32), (5, 0), (4097, 1)] {
+        for (w, h) in [(0u32, 5u32), (5, 0), (d.most_pixels() + 1, 1)] {
             let why: str = try { d.target(w, h)?.close(); "" } catch { Error { what } => what }
             assert why.starts_with("a picture can't be")
         }
-        // The biggest one there can be.
+        // As big as every chip takes.
+        assert d.most_pixels() >= 4096 && d.most_pixels() <= 16384
         let t = d.target(4096, 4096)?
         defer t.close()
         t.begin(Color { b: 1.0 })?.finish()?

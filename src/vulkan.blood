@@ -76,8 +76,11 @@ priv const VK_BGRA8_SRGB: u32 = 50
 priv const VK_DEPTH: u32 = 126
 /// Version 1.1, where pictures can be drawn from the bottom up.
 priv const VK_1_1: u64 = 0x401000
-/// The widest and highest picture that every chip with Vulkan can draw.
-priv const VK_MOST_PIXELS: u32 = 4096
+/// The widest and highest picture that every chip with Vulkan can draw. Most say that they can do more.
+priv const VK_LEAST_MOST: u32 = 4096
+/// No picture is wider or higher than this, whatever the chip says. It's as much as with Metal, and one that big in both ways
+/// takes a gigabyte: Vulkan doesn't promise more for one piece of memory.
+priv const VK_MOST_PIXELS: u32 = 16384
 /// The most that `VkFrame.set_floats` takes, as every chip with Vulkan does.
 pub const VK_MOST_FLOATS: u64 = 32
 /// How many sets a shader is handed. Every chip has at least 4, and those of some makers have no more than this.
@@ -374,10 +377,10 @@ priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64
 /// The graphics chip, through Vulkan. Release it with `close`, after everything that was made from it. It's for one
 /// thread at a time.
 ///
-/// `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what the first four sets and the other four
-/// hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing` are what frames have where they weren't given
-/// one: drivers crash on what isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv passes: [u64; 6], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
+/// `most` is what `most_pixels` says. `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what
+/// the first four sets and the other four hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing`
+/// are what frames have where they weren't given one: drivers crash on what isn't there.
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 6], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
 /// How to draw: a vertex and a fragment shader, for one format, which is Vulkan's number, and for
 /// frames with depth or without. Release it with `close`, but not while a frame that uses it is unfinished.
 pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool }
@@ -422,7 +425,7 @@ pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     vk_find_all()?
     let room: u64 = Vulkan.room(VK_ROOM)
     if room == 0 { fail Error { what: "there was no memory" } }
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -440,7 +443,9 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
     if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
     if vk_about(d.chip).1 < VK_1_1 { fail Error { what: "the graphics chip's driver is too old, as it has no Vulkan 1.1" } }
-    if vk_most_sets(d.chip) < VK_SETS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
+    let (sets, most) = vk_limits(d.chip)
+    d.most = most
+    if sets < VK_SETS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
 
     // The first family of queues that draws.
     let families: [u32; 96] = [0; 96]
@@ -551,12 +556,24 @@ priv fn vk_about(chip: u64) -> (str, u64) needs { Vulkan } {
     (std.bytes.to_str(all[20..n]) ?? "", version)
 }
 
-/// How many sets the chip can hand to shaders at a time. Every one has at least 4.
-priv fn vk_most_sets(chip: u64) -> u64 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+/// The widest and highest that a picture in memory and a texture can be. The chip says so: it's at least 4096, and 16384 with
+/// nearly all. One that big in both ways takes a gigabyte, and there may be no memory for that.
+pub fn VkDevice.most_pixels(d: VkDevice) -> u32 { d.most }
+
+/// How many sets the chip can hand to shaders at a time, which is at least 4, and the widest and highest picture it takes.
+priv fn vk_limits(chip: u64) -> (u64, u32) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return (0, 0) }
     let all: [u8; 1024] = [0; 1024]
     Vulkan.about(chip, mut all)
-    all[360].to_u64() | (all[361].to_u64() << 8) | (all[362].to_u64() << 16) | (all[363].to_u64() << 24)
+    // A picture (300) is also drawn on, through a view that is as wide (576) and high (580), and with a framebuffer (660, 664).
+    let most: u32 = VK_MOST_PIXELS
+    for at in [300u64, 576, 580, 660, 664] { most = std.num.min(most, vk_number(all, at)) }
+    (vk_number(all, 360).to_u64(), std.num.max(most, VK_LEAST_MOST))
+}
+
+/// The number of 32 bits at `at`, lowest byte first.
+priv fn vk_number(all: [u8], at: u64) -> u32 {
+    all[at].to_u32() | (all[at + 1].to_u32() << 8) | (all[at + 2].to_u32() << 16) | (all[at + 3].to_u32() << 24)
 }
 
 /// Memory of one of the kinds in `wants`, with at least the properties `like`.
@@ -578,7 +595,7 @@ pub fn VkDevice.target(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan }
 pub fn VkDevice.target_with_depth(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { vk_make_target(d, w, h, true)? }
 
 priv fn vk_make_target(d: VkDevice, w: u32, h: u32, depth: bool) -> VkTarget needs { Vulkan } fails { Error } {
-    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a picture can't be $w by $h pixels" } }
+    if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a picture can't be $w by $h pixels" } }
     let t: VkTarget = VkTarget { base: d.base, pass: d.passes[vk_pass(VK_MEMORY, depth)], deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
     let why: str = try { vk_target(d.chip, mut t, depth)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }

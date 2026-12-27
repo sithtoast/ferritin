@@ -699,7 +699,8 @@ test "either chip refuses the same, and says the same" {
         for size in [0u64, 6, 0x800_0004, std.u64.MAX] {
             assert (try { d.buffer(size)?.close(); "" } catch { Error { what } => what }) == "a buffer can't be $size bytes"
         }
-        for (w, h) in [(0u32, 4u32), (4, 0), (4097, 4), (4, 4097)] {
+        let past: u32 = d.most_pixels() + 1
+        for (w, h) in [(0u32, 4u32), (4, 0), (past, 4), (4, past)] {
             assert (try { d.texture(w, h, .Bgra8)?.close(); "" } catch { Error { what } => what }) == "a texture can't be $w by $h pixels"
             assert (try { d.texture_with_depth(w, h, .Bgra8)?.close(); "" } catch { Error { what } => what }) == "a texture can't be $w by $h pixels"
             assert (try { d.target(w, h)?.close(); "" } catch { Error { what } => what }) == "a picture can't be $w by $h pixels"
@@ -720,6 +721,58 @@ test "either chip refuses the same, and says the same" {
         defer s.close()
         assert (try { d.pipeline(s, "all", "paint", .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "ferritin.any doesn't draw on Rgba16Float so far"
         assert (try { d.pipeline(s, "nobody", "paint", .Bgra8)?.close(); "" } catch { Error { what } => what }).contains("called nobody")
+    }
+}
+
+test "with either chip, pictures and textures are as wide or high as it says, to the last pixel" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let most: u32 = d.most_pixels()
+        assert most >= 4096 && most <= 16384
+        if std.os.target() is .MacOs { assert most == 16384 }
+        let s = d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "cover", "show", .Bgra8)?
+        defer p.close()
+        let deep = d.pipeline_with_depth(s, "cover", "show", .Bgra8, Depth {})?
+        defer deep.close()
+        // A screen that is 5120 wide, unless the chip can't, and the most in both ways.
+        for (w, h) in [(std.num.min(5120, most), 6u32), (most, 2), (2, most)] {
+            // Each pixel is another for as far as 24 bits go.
+            let colors: Vec<u32> = []
+            for i in 0..w * h { colors.push(0xff000000u32 | (i * 251)) }
+            let from = d.texture(w, h, .Bgra8)?
+            defer from.close()
+            from.write_colors(colors)?
+            // The last pixel once more, by itself.
+            from.write_colors_part(Part { x: w - 1, y: h - 1, w: 1, h: 1 }, [0xff123456u32], 1)?
+            let on = d.texture_with_depth(w, h, .Bgra8)?
+            defer on.close()
+            let .Some(f) = on.begin(Color {})? else { assert false; return }
+            f.use_pipeline(deep)
+            f.set_texture(0, from)
+            f.draw(0, 6)
+            f.finish()?
+            let t = d.target(w, h)?
+            defer t.close()
+            let .Some(f) = t.begin(Color {})? else { assert false; return }
+            assert f.size() == (w, h)
+            f.use_pipeline(p)
+            f.set_texture(0, on)
+            f.draw(0, 6)
+            f.finish()?
+            let all = t.read()
+            assert all.len() == w.to_u64() * h.to_u64() * 4
+            let n: u64 = colors.len()
+            colors[n - 1] = 0xff123456
+            let same: bool = for i in 0..n {
+                let (b, g, r, a) = vk_pixel(all, n, i, 0)
+                if (b.to_u32() | (g.to_u32() << 8) | (r.to_u32() << 16) | (a.to_u32() << 24)) != colors[i] { break false }
+            } else { true }
+            assert same
+        }
     }
 }
 

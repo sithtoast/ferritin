@@ -21,7 +21,7 @@ pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow need
 pub fn VkDevice.window_with_depth(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, true)? }
 
 priv fn vk_open_window(d: VkDevice, title: str, w: u32, h: u32, depth: bool) -> VkWindow needs { Vulkan } fails { Error } {
-    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a window can't be $w by $h" } }
+    if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a window can't be $w by $h" } }
     let raw: u64 = vk_new_window(d.base.room, title, w.to_i32(), h.to_i32())?
     errdefer vk_end_window(raw)
     let surface = vk_open_surface(d, raw, depth)?

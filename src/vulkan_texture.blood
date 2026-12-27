@@ -78,7 +78,7 @@ pub fn VkDevice.texture_with_depth(d: VkDevice, w: u32, h: u32, format: TextureF
 }
 
 priv fn vk_make_texture(d: VkDevice, w: u32, h: u32, format: TextureFormat, depth: bool) -> VkTexture needs { Vulkan } fails { Error } {
-    if w == 0 || h == 0 || w > VK_MOST_PIXELS || h > VK_MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
+    if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a texture can't be $w by $h pixels" } }
     if vk_format(format) == 0 { fail Error { what: "Vulkan has no textures of ${texture_name(format)} here so far" } }
     let pass: u64 = d.passes[vk_pass(if format is .Bgra8Srgb { VK_LIGHT } else { VK_MEMORY }, depth)]
     let t: VkTexture = VkTexture { pass, picture: VkPicture {}, deep: VkPicture {}, rooms: vk_new_rooms(d), w, h, format }
