@@ -846,6 +846,17 @@ test "Rgba16Float also goes with depth, and in a window" {
         defer p.close()
         let window = d.surface(.Rgba16Float)?
         defer window.close()
+        // It asks for more than white, and says that these are light. Others don't.
+        let plain = d.surface(.Bgra8)?
+        defer plain.close()
+        let name: u64 = mac_text("kCGColorSpaceExtendedLinearSRGB")
+        let space: u64 = Mac.color_space(name)
+        for (layer, light) in [(window.layer(), true), (plain.layer(), false)] {
+            assert is(layer, c"wantsExtendedDynamicRangeContent") == light
+            assert ((tell(space, c"isEqual:", ask(layer, c"colorspace")) & 0xff) != 0) == light
+        }
+        release(space)
+        release(name)
         window.resize(16, 16)
         let .Some(g) = window.begin(Color {}) else { assert false; return }
         g.use_pipeline(p)

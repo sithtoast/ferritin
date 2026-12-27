@@ -1,5 +1,6 @@
-/// Lamps that are brighter than white, on a texture of `Rgba16Float`, which a window shows darker and brighter in turn. The left
-/// half shows what 8 bits would have kept of them. `ICHOR_SECONDS=3` closes it after that long.
+/// Lamps that are brighter than white, on a texture of `Rgba16Float`, which a window shows darker and brighter in turn. The right
+/// half is as bright as the screen can show it, and the left what 8 bits would have kept. `ICHOR_SECONDS=3` closes it after
+/// that long.
 namespace ichor.examples.lamps
 
 priv const SHADERS: str = "
@@ -31,14 +32,18 @@ vertex Place all_of_it(uint i [[vertex_id]]) {
     return { float4(on * 2 - 1, 0, 1), float2(on.x, 1 - on.y) };
 }
 
-// `open` says how much of the light is let in.
-fragment float4 show(Place in [[stage_in]], texture2d<float> t [[texture(0)]], constant float &open [[buffer(0)]]) {
+// How much of the light is let in, and how many times brighter than white the screen can be.
+struct Eye { float open, most; };
+
+fragment float4 show(Place in [[stage_in]], texture2d<float> t [[texture(0)]], constant Eye &eye [[buffer(0)]]) {
     constexpr sampler smooth(filter::linear);
     float3 light = t.sample(smooth, in.on).rgb;
-    if (in.on.x < 0.5) light = min(light, 1);
-    if (abs(in.on.x - 0.5) < 0.001) return float4(0.5, 0.5, 0.5, 1);
-    // More light always gives a brighter colour, but never more than 1. The root is about what screens expect.
-    return float4(sqrt(1 - exp(-light * open)), 1);
+    bool left = in.on.x < 0.5;
+    if (left) light = min(light, 1);
+    if (abs(in.on.x - 0.5) < 0.001) return float4(0.2, 0.2, 0.2, 1);
+    // More light always gives a brighter colour, but never more than there can be.
+    float most = left ? 1 : eye.most;
+    return float4(most * (1 - exp(-light * eye.open / most)), 1);
 }
 "
 
@@ -57,11 +62,11 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     defer shaders.close()
     let lamps = device.pipeline_with(shaders, "lamp", "shine", .Rgba16Float, ichor.How { mix: .Add })?
     defer lamps.close()
-    let shown = device.pipeline(shaders, "all_of_it", "show", .Bgra8)?
+    let shown = device.pipeline(shaders, "all_of_it", "show", .Rgba16Float)?
     defer shown.close()
     let room = device.texture(1280, 960, .Rgba16Float)?
     defer room.close()
-    let surface = device.surface(.Bgra8)?
+    let surface = device.surface(.Rgba16Float)?
     defer surface.close()
     let window = ichor.open_window(surface, "Lamps", 640, 480)?
     defer window.close()
@@ -75,18 +80,21 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
         let (w, h) = window.size()
         surface.resize(w, h)
+        let (now, _) = window.brightness()
         if surface.begin(ichor.Color {}) is .Some(frame) {
             // Whatever happens to the lamps, the picture of the window has to end.
             let lit = try light(mut room, lamps, passed.to_f32(), w.to_f32() / h.to_f32())
             frame.use_pipeline(shown)
             frame.set_texture(0, room)
-            frame.set_floats(0, [std.f64.exp(-1.6 * (1.0 - std.f64.cos(passed * 1.2))).to_f32()])
+            frame.set_floats(0, [std.f64.exp(-1.6 * (1.0 - std.f64.cos(passed * 1.2))).to_f32(), now])
             frame.draw(0, 3)
             frame.finish()?
             lit?
             frames += 1
         }
     }
+    let (now, most) = window.brightness()
+    std.sys.Stdio.eprintln("the screen shows up to $now times white now, and $most at most")
     let (w, h) = window.size()
     std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
 }

@@ -50,6 +50,10 @@ pub shareable extern service Mac {
     @target(os: "macos")
     priv fn put_pointer(move at: Point) -> i32 = "CGWarpMouseCursorPosition"
 
+    /// What colours mean, from one of the names in macOS. It has to be released.
+    @target(os: "macos")
+    priv fn color_space(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+
     @target(os: "macos")
     priv fn send(to: u64, s: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
     @target(os: "macos")

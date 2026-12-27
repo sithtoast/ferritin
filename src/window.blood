@@ -261,6 +261,21 @@ priv fn Window.pixels(w: Window, at: Point) -> (f32, f32) needs { Mac } {
 /// Whether any of the window can be seen.
 pub fn Window.is_seen(w: Window) -> bool needs { Mac } { (ask(w.raw, c"occlusionState") & 2) != 0 }
 
+/// How many times brighter than white the screen that it's on can show something: now, and at most. Both are 1 on a screen that
+/// can't. What's drawn on a surface of `Rgba16Float` ends there.
+///
+/// How it is now changes with the light in the room and how bright the screen is set. macOS also only raises it, over a
+/// second or so, once a window has such a surface. So ask again for each picture.
+pub fn Window.brightness(w: Window) -> (f32, f32) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return (1.0f32, 1.0f32) }
+    // There is no screen while it's on none.
+    let screen: u64 = ask(w.raw, c"screen")
+    if screen == 0 { return (1.0f32, 1.0f32) }
+    let now: f32 = Mac.ask_f64(screen, Mac.selector(c"maximumExtendedDynamicRangeColorComponentValue")).to_f32()
+    let most: f32 = Mac.ask_f64(screen, Mac.selector(c"maximumPotentialExtendedDynamicRangeColorComponentValue")).to_f32()
+    (std.num.max(now, 1.0f32), std.num.max(most, 1.0f32))
+}
+
 /// How big the window is inside, in pixels. A point can be two of them each way.
 pub fn Window.size(w: Window) -> (u32, u32) needs { Mac } {
     if !(std.os.target() is .MacOs) { return (0, 0) }

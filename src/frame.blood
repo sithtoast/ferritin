@@ -20,13 +20,28 @@ pub const MOST_BYTES: u64 = 4096
 /// The widest and highest that every chip this package runs on can draw.
 priv const MOST_PIXELS: u32 = 16384
 
+/// With `Rgba16Float`, what's drawn is light: 1 is white, and more is brighter than that, as far as the screen goes. A window
+/// says how far that is with `brightness`. A half is half of the light then, as with `Bgra8Srgb`, and not half of the way to
+/// white as with `Bgra8`. Numbers below 0 make colours that sRGB doesn't have, on screens that do.
 pub fn Device.surface(d: Device, format: Format) -> Surface needs { Mac } fails { Error } {
     let layer: u64 = make(c"CAMetalLayer")
     if layer == 0 { fail Error { what: "macOS didn't make a layer to draw on" } }
     let _ = tell(layer, c"setDevice:", d.raw)
     let _ = tell(layer, c"setPixelFormat:", format_number(format))
     let _ = tell(layer, c"setOpaque:", 1)
+    if format is .Rgba16Float { ask_for_light(layer) }
     Surface { layer, queue: retain(d.queue), device: 0, depth: 0, format: format_number(format), w: 0, h: 0 }
+}
+
+/// Tells macOS that a layer has light on it, and to show what's brighter than white.
+priv fn ask_for_light(layer: u64) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = tell(layer, c"setWantsExtendedDynamicRangeContent:", 1)
+    let name: u64 = mac_text("kCGColorSpaceExtendedLinearSRGB")
+    let space: u64 = Mac.color_space(name)
+    let _ = tell(layer, c"setColorspace:", space)
+    release(space)
+    release(name)
 }
 
 /// The same, with frames that know how near everything on them is, so that what's behind something else stays hidden

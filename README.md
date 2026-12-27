@@ -27,7 +27,7 @@ blood build ichor.examples.writing.main -o writing
 ./writing
 ```
 
-The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The lamps are brighter than white, which only the right half of their window keeps. The last one shows in the terminal what you write in its window.
+The cube is two of them, one through the other, from corners in a buffer and with depth. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, space to stop them, M to look around with the mouse locked, and escape to leave. The fire is 320 by 200 pixels in 256 colours, made by the processor. The chip looks the colours up and makes it as big as the window. The glow is triangles that are drawn on a texture first, and blurred there. The swarm is ten thousand small cubes, drawn with one call. The smoke can be seen through, and sparks light it up. The lamps are brighter than white, which only the right half of their window keeps. A screen for HDR shows them that bright. The last one shows in the terminal what you write in its window.
 
 ## Use it
 
@@ -169,6 +169,21 @@ let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, ic
 - `Rgba16Float` holds any number, also below 0, in steps that are finer near 0. Draw light on it as bright as it is, and make it fit the screen in the last shader, as [the lamps](examples/src/lamps.blood) do. It takes 8 bytes a pixel.
 - On an M5 Pro, writing a film's picture of 3840 by 2160 with 10 bits takes about 1.3 ms, with its colours at half size.
 
+### Brighter than white
+
+A window with `Rgba16Float` shows light that's brighter than white, on a screen that can:
+
+```blood
+let surface = device.surface(.Rgba16Float)?
+// ... and for each picture:
+let (now, most) = window.brightness()
+```
+
+- What's drawn on it is light: 1 is white, and 4 is four times as bright. A half is half of the light, as with `Bgra8Srgb`, so colours from a picture of `Bgra8` have to be turned into light first.
+- `brightness` says how many times brighter than white the screen goes now, and at most. What's more than that is cut off, so make it fit in the last shader. On a MacBook Pro it can be 16, and on a screen without HDR it's 1.
+- macOS only raises it once there is such a window, over about two seconds, and changes it with the light in the room. Ask for each picture.
+- It costs power, so use `Bgra8` for what's never brighter than white.
+
 ### Buffers
 
 `set_floats` and `set_bytes` hand a shader up to 4 KB for each draw. What's bigger, or stays the same, goes in a buffer:
@@ -231,7 +246,6 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How {
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Show light that's brighter than white on a screen that can: a window can have `Rgba16Float`, but still ends at white.
 - Textures with smaller copies of themselves for the distance.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
