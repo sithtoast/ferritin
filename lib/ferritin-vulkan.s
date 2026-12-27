@@ -112,6 +112,7 @@ table:
     vk vkQueuePresentKHR
     vk vkQueueSubmit
     vk vkQueueWaitIdle
+    vk vkResetDescriptorPool
     vk vkResetFences
     vk vkUpdateDescriptorSets
     vk vkWaitForFences

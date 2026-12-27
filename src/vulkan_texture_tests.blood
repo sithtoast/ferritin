@@ -219,6 +219,41 @@ test "Vulkan hands shaders four textures, and nothing where there is none" {
     }
 }
 
+test "with Vulkan, textures and buffers that share a set are nothing where there is none" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(ANY_MANY_SHADERS, "part", "both", .Bgra8)?
+        defer p.close()
+        let t = d.texture(1, 1, .R8)?
+        defer t.close()
+        t.write([50u8])?
+        let b = d.buffer(32)?
+        defer b.close()
+        b.write_floats(0, [0.2f32; 8])?
+        let out = d.target(32, 8)?
+        defer out.close()
+        // Texture 11 - `set` and buffer `set` - 4 are both in it. The third time has neither again.
+        for set in 4..8u64 {
+            for (texture, buffer) in [(true, false), (false, true), (false, false), (true, true)] {
+                let f = out.begin(Color {})?
+                f.use_pipeline(p)
+                if texture { f.set_texture(11 - set, t) }
+                if buffer { f.set_buffer(set - 4, b) }
+                f.draw(0, 12)
+                f.finish()?
+                let all = out.read()
+                for i in 0..8u64 {
+                    let red: u8 = if texture && i == 11 - set { 50 } else { 0 }
+                    let green: u8 = if buffer && i % 4 == set - 4 { 51 } else { 0 }
+                    assert vk_pixel(all, 32, i * 4, 3) == (0, green, red, if texture && set == 4 { 50 } else { 0 })
+                }
+            }
+        }
+    }
+}
+
 test "frames show what was written before they were finished, with Vulkan" {
     if !(std.os.target() is .Windows) { return }
     provide { Vulkan } {

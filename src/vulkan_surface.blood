@@ -14,7 +14,7 @@ priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
 /// All pictures have the same `deep`, if there is depth, as one is drawn at a time. `w` and `h` are the size of the pictures,
 /// `inside_w` and `inside_h` what the window said when they were made, and `stale` says that they no longer fit. Windows can
 /// say another size than the pictures have, to a program that doesn't count in real pixels.
-pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
+pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv fence: u64, priv pools: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
 
 /// The window is no longer the size of its pictures.
 priv const VK_OUT_OF_DATE: i32 = -1000001004
@@ -34,7 +34,7 @@ pub fn VkDevice.surface(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } 
 pub fn VkDevice.surface_with_depth(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } fails { Error } { vk_open_surface(d, window, true)? }
 
 priv fn vk_open_surface(d: VkDevice, window: u64, depth: bool) -> VkSurface needs { Vulkan } fails { Error } {
-    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(VK_WINDOW, depth)], depth, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
+    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(VK_WINDOW, depth)], depth, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
     let why: str = try { vk_ready_surface(mut s, d.family)?; "" } catch { Error { what } => what }
     if !why.is_empty() { s.close(); fail Error { what: why } }
     move s
@@ -60,6 +60,7 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
     vk_check(Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut s.there), "make a semaphore")?
     // As if a frame had been drawn before (1).
     vk_check(Vulkan.create_fence(device, VkSignalInfo { s: 8, flags: 1 }, 0, mut s.fence), "make a fence")?
+    s.pools = vk_new_pools()?
 }
 
 pub fn VkSurface.close(move s: VkSurface) needs { Vulkan } {
@@ -69,6 +70,7 @@ pub fn VkSurface.close(move s: VkSurface) needs { Vulkan } {
         Vulkan.destroy_chain(device, s.chain, 0)
         Vulkan.destroy_surface(s.instance, s.surface, 0)
         Vulkan.destroy_fence(device, s.fence, 0)
+        vk_drop_pools(device, s.pools)
         Vulkan.destroy_semaphore(device, s.there, 0)
         if s.commands != 0 { Vulkan.free_commands(device, s.base.pool, 1, [s.commands]) }
     }
@@ -163,7 +165,7 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs 
     let shot: VkShot = s.shots[index.to_u64()]
     vk_check(vk_start(base, s.commands, s.pass, shot.framebuffer, s.w, s.h, clear), "begin a picture")?
     let shown: VkShown = VkShown { chain: s.chain, index, there: s.there, drawn: shot.drawn, fence: s.fence }
-    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: VK_BGRA8, deep: s.depth, w: s.w, h: s.h, ready: false })
+    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: VK_BGRA8, deep: s.depth, w: s.w, h: s.h, ready: false, shared: VkShared { pools: s.pools } })
 }
 
 /// Has the chip draw the picture, and then the display show it.

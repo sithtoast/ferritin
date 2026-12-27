@@ -29,13 +29,13 @@ priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {
 priv fn no_target() -> Target { Target { texture: 0, queue: 0, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
 priv fn no_surface() -> Surface { Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
-priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
+priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
 priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
     MacWindow { surface: no_surface(), window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
 }
 priv fn no_frame() -> Frame { Frame { commands: 0, encoder: 0, onto: Onto { texture: 0, format: 0, depth: 0 } } }
-priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false } }
+priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false, shared: VkShared {} } }
 /// A frame ends with `finish`, which an empty one can't.
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
 priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
@@ -57,8 +57,10 @@ namespace ferritin.any
 /// Both systems. It goes in the `provide` of a `main`, and in the `needs` of what draws.
 pub bundle Chip = { ferritin.Mac, ferritin.Vulkan }
 
-/// How many buffers and textures a frame can have at a time, each.
-pub const MOST: u64 = 4
+/// How many textures a frame can have at a time.
+pub const MOST_TEXTURES: u64 = 8
+/// How many buffers a frame can have at a time, next to its textures.
+pub const MOST_BUFFERS: u64 = 4
 /// The most numbers that `set_floats` takes.
 pub const MOST_FLOATS: u64 = 32
 /// The most bytes that a buffer can have: 128 MB.
@@ -112,9 +114,10 @@ pub fn Device.name(d: Device) -> str needs { Chip } { if ferritin.on_windows() {
 ///
 /// - `set_floats`: `[[buffer(4)]]`, and the push constants.
 /// - `set_buffer(i, ...)`: `[[buffer(i)]]`, and set 4 + `i` at binding 0, which has to say that it's only read.
-/// - `set_texture(i, ...)`: `[[texture(i)]]`, and set `i` at binding 0. There are four samplers next to it in SPIR-V, at
-///   bindings 1 to 4, for the nearest pixel, a smooth one, and the same for a picture that repeats. Metal's shaders have
-///   their own.
+/// - `set_texture(i, ...)`: `[[texture(i)]]`. In SPIR-V, 0 to 3 are set `i` at binding 0, and 4 to 7 are set 11 - `i` at
+///   binding 1, which is next to a buffer: 4 is in set 7, 5 in 6, 6 in 5, and 7 in 4.
+/// - The samplers in SPIR-V are at bindings 1 to 4 of sets 0 to 3, for the nearest pixel, a smooth one, and the same for a
+///   picture that repeats. Those of set 0 do for every texture. Metal's shaders have their own.
 ///
 /// Where a frame wasn't given one, shaders must not read it.
 pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ferritin.Error } {
@@ -411,12 +414,12 @@ pub fn Frame.set_floats(mut f: Frame, floats: [f32]) needs { Chip } requires flo
 }
 
 /// Hands a buffer to both shaders. `Device.compile` says where they find it.
-pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST {
+pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST_BUFFERS {
     if ferritin.on_windows() { f.vk.set_buffer(index, b.vk) } else { f.mac.set_buffer(index, b.mac, 0) }
 }
 
 /// Hands a texture to both shaders. While a texture is drawn on, that frame can't read it.
-pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST {
+pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST_TEXTURES {
     if ferritin.on_windows() { f.vk.set_texture(index, t.vk) } else { f.mac.set_texture(index, t.mac) }
 }
 

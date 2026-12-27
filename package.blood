@@ -48,8 +48,8 @@ Package {
             "ferritin_vkGetPhysicalDeviceQueueFamilyProperties", "ferritin_vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
             "ferritin_vkGetPhysicalDeviceSurfaceFormatsKHR", "ferritin_vkGetPhysicalDeviceSurfaceSupportKHR",
             "ferritin_vkGetSwapchainImagesKHR", "ferritin_vkMapMemory", "ferritin_vkQueuePresentKHR",
-            "ferritin_vkQueueSubmit", "ferritin_vkQueueWaitIdle", "ferritin_vkResetFences",
-            "ferritin_vkUpdateDescriptorSets", "ferritin_vkWaitForFences",
+            "ferritin_vkQueueSubmit", "ferritin_vkQueueWaitIdle", "ferritin_vkResetDescriptorPool",
+            "ferritin_vkResetFences", "ferritin_vkUpdateDescriptorSets", "ferritin_vkWaitForFences",
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
         windows: Link { libs: ["ferritin-vulkan", "user32"], lib_dirs: ["lib"] }
