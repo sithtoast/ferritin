@@ -734,6 +734,164 @@ priv fn draw_from(mut to: Texture, from: Texture, p: Pipeline) needs { Mac } fai
     }
 }
 
+/// One part of a pixel of `Rgba16Float`, as `Target.read` gives it: 5 bits say how large it is, and 10 what follows the point.
+priv fn half(all: [u8], i: u64) -> f32 {
+    let bits: u32 = all[i * 2].to_u32() | (all[i * 2 + 1].to_u32() << 8)
+    let (power, rest) = (bits >> 10 & 31, (bits & 1023).to_f32())
+    let v: f32 = if power == 0 { rest / 16777216.0f32 } else { (1024.0f32 + rest) * (1u64 << power.to_u64()).to_f32() / 33554432.0f32 }
+    if bits >> 15 == 1 { -v } else { v }
+}
+
+/// What a shader gets from all of `t`, with nothing rounded to 8 bits.
+priv fn seen_deep(d: Device, t: Texture) -> Vec<u8> needs { Mac } fails { Error } {
+    let s = d.compile(TEXTURE_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", "show", .Rgba16Float)?
+    defer p.close()
+    let (w, h) = t.size()
+    let to = d.target(w, h, .Rgba16Float)?
+    defer to.close()
+    if to.begin(Color {}) is .Some(f) {
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.draw(0, 3)
+        f.finish()?
+    }
+    to.read()
+}
+
+test "textures of 16 bits keep every step of a film with 10" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let steps: Vec<u16> = []
+        let signed: Vec<i16> = []
+        for i in 0u64..1024 { steps.push(i.to_u16()); signed.push((1023 - i).to_i16()) }
+        let one = d.texture(1024, 1, .R16)?
+        defer one.close()
+        for backwards in [false, true] {
+            if backwards { one.write_samples(signed)? } else { one.write_shorts(steps)? }
+            let all = seen_deep(d, one)?
+            assert all.len() == 1024 * 8
+            for i in 0u64..1024 {
+                // As a shader does it for 10 bits.
+                let v: f32 = half(all, i * 4) * 65535.0f32
+                let want: f32 = if backwards { (1023 - i).to_f32() } else { i.to_f32() }
+                assert v > want - 0.4f32 && v < want + 0.4f32
+            }
+        }
+
+        // Two parts for each pixel: one by itself, and then two from rows that are 4 numbers apart.
+        let two = d.texture(2, 2, .Rg16)?
+        defer two.close()
+        two.write([0u8, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])?
+        two.write_samples_part(Part { x: 0, y: 1, w: 1, h: 1 }, [32767i16, 0], 2)?
+        two.write_shorts_part(Part { x: 1, y: 0, w: 1, h: 2 }, [0u16, 0xffff, 7, 7, 0xffff, 0xffff], 4)?
+        let all = seen_deep(d, two)?
+        let parts: Vec<f32> = []
+        for i in 0u64..4 { parts.push(half(all, i * 4)); parts.push(half(all, i * 4 + 1)) }
+        // 32767 is a little less than half of 65535.
+        assert parts[4] > 0.499f32 && parts[4] <= 0.5f32
+        parts[4] = 0.5f32
+        assert parts == [0.0f32, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0, 1.0]
+    }
+}
+
+test "light can be brighter than white" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        // 1, 2, -2 and a half, as numbers of 16 bits.
+        let t = d.texture(1, 1, .Rgba16Float)?
+        defer t.close()
+        t.write_shorts([0x3c00u16, 0x4000, 0xc000, 0x3800])?
+        let all = seen_deep(d, t)?
+        assert (half(all, 0), half(all, 1), half(all, 2), half(all, 3)) == (1.0f32, 2.0f32, -2.0f32, 0.5f32)
+
+        // Three quarters are added to a quarter eight times.
+        let s = d.compile(MIX_SHADERS)?
+        defer s.close()
+        let add = d.pipeline_with(s, "all", "paint", .Rgba16Float, How { mix: .Add })?
+        defer add.close()
+        let .Some(f) = t.begin(Color { r: 0.25, g: 100.0, b: -1.0 }) else { assert false; return }
+        f.use_pipeline(add)
+        f.set_floats(0, [0.75f32, 0.0, 0.0, 1.0, 0.0])
+        for _ in 0u64..8 { f.draw(0, 3) }
+        f.finish()?
+        let all = seen_deep(d, t)?
+        assert (half(all, 0), half(all, 1), half(all, 2), half(all, 3)) == (6.25f32, 100.0f32, -1.0f32, 1.0f32)
+        // With 8 bits it ends at white.
+        assert pixel(seen(d, t)?, 1, 0, 0) == (0, 255, 255, 255)
+    }
+}
+
+test "Rgba16Float also goes with depth, and in a window" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(MIX_SHADERS)?
+        defer s.close()
+        let deep = d.pipeline_with_depth(s, "all", "paint", .Rgba16Float, Depth {})?
+        defer deep.close()
+        let t = d.texture_with_depth(1, 1, .Rgba16Float)?
+        defer t.close()
+        let .Some(f) = t.begin(Color {}) else { assert false; return }
+        f.use_pipeline(deep)
+        for look in [[3.0f32, 0.0, 0.0, 1.0, 0.25], [0.0f32, 3.0, 0.0, 1.0, 0.75]] { f.set_floats(0, look); f.draw(0, 3) }
+        f.finish()?
+        let all = seen_deep(d, t)?
+        assert (half(all, 0), half(all, 1)) == (3.0f32, 0.0f32)
+
+        let p = d.pipeline(s, "all", "paint", .Rgba16Float)?
+        defer p.close()
+        let window = d.surface(.Rgba16Float)?
+        defer window.close()
+        // It asks for more than white, and says that these are light. Others don't.
+        let plain = d.surface(.Bgra8)?
+        defer plain.close()
+        let name: u64 = mac_text("kCGColorSpaceExtendedLinearSRGB")
+        let space: u64 = Mac.color_space(name)
+        for (layer, light) in [(window.layer(), true), (plain.layer(), false)] {
+            assert is(layer, c"wantsExtendedDynamicRangeContent") == light
+            assert ((tell(space, c"isEqual:", ask(layer, c"colorspace")) & 0xff) != 0) == light
+        }
+        release(space)
+        release(name)
+        window.resize(16, 16)
+        let .Some(g) = window.begin(Color {}) else { assert false; return }
+        g.use_pipeline(p)
+        g.set_floats(0, [1.0f32, 1.0, 1.0, 1.0, 0.0])
+        g.draw(0, 3)
+        g.finish()?
+    }
+}
+
+test "refuses numbers of 16 bits that don't fit" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture(2, 2, .Rg16)?
+        defer t.close()
+        assert (try { t.write_shorts([0u16; 7])?; "" } catch { e => e.what }) == "there are 14 bytes of pixels, and it takes 16"
+        assert (try { t.write_samples([0i16; 7])?; "" } catch { e => e.what }) == "there are 14 bytes of pixels, and it takes 16"
+        // As many bytes as a colour has, but not one.
+        assert (try { t.write_colors([0u32; 4])?; "" } catch { e => e.what }) == "colours don't go in a texture of Rg16"
+        for row in [3u64, 5, 65536, 131068, 131069, std.u64.MAX] {
+            assert !(try { t.write_shorts_part(Part { w: 2, h: 1 }, [0u16; 8], row)?; "" } catch { e => e.what }).is_empty()
+        }
+        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb] {
+            let small = d.texture(1, 1, format)?
+            defer small.close()
+            assert (try { small.write_shorts([0u16; 4])?; "" } catch { e => e.what }).starts_with("numbers of 16 bits don't go in a texture of ")
+        }
+        // The widest there is, with 8 bytes a pixel.
+        let wide = d.texture(16384, 1, .Rgba16Float)?
+        defer wide.close()
+        wide.write_shorts(Vec.filled(16384 * 4, 0x3c00u16))?
+        assert half(seen_deep(d, wide)?, 16383 * 4) == 1.0f32
+    }
+}
+
 test "textures that are drawn from each other go in turn" {
     provide { Mac } {
         let d = open()?
@@ -778,7 +936,7 @@ test "a texture can have depth to be drawn on" {
             f.finish()?
         }
         assert pixel(seen(d, t)?, 1, 0, 0) == (0, 0, 255, 255)
-        for format in [TextureFormat.R8, .Rg8] {
+        for format in [TextureFormat.R8, .Rg8, .R16, .Rg16] {
             assert (try { d.texture_with_depth(1, 1, format)?.close(); "" } catch { e => e.what }).contains("can't be drawn on")
         }
         assert (try { d.texture_with_depth(0, 1, .Bgra8)?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")

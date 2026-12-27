@@ -572,6 +572,7 @@ priv fn vk_has(spirv: [u32], kind: u32, name: str) -> bool {
 /// As with Metal, -1, -1 is the bottom left of the picture.
 pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str, format: Format) -> VkPipeline needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if format is .Rgba16Float { fail Error { what: "Vulkan doesn't draw on Rgba16Float here so far" } }
     if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
     if !vk_has(spirv, 0, vertex) { fail Error { what: "there is no vertex shader called $vertex" } }
     if !vk_has(spirv, 4, fragment) { fail Error { what: "there is no fragment shader called $fragment" } }

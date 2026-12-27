@@ -5,11 +5,13 @@ namespace ichor
 @derive(Show)
 pub struct Error { pub what: str }
 
-/// What a pixel is made of. Both have 8 bits each for blue, green, red and alpha.
+/// What a pixel that's drawn is made of. `Bgra8` and `Bgra8Srgb` have 8 bits each for blue, green, red and alpha, from 0 to 1.
+/// `Rgba16Float` has a number of 16 bits each for red, green, blue and alpha, which can also be more than 1, for light that's
+/// brighter than white, or less than 0.
 @derive(Copy, Eq, Show)
-pub enum Format { Bgra8, Bgra8Srgb }
+pub enum Format { Bgra8, Bgra8Srgb, Rgba16Float }
 
-priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81 } }
+priv fn format_number(f: Format) -> u64 { match f { .Bgra8 => 80, .Bgra8Srgb => 81, .Rgba16Float => 115 } }
 
 /// How a pipeline goes by depth: how far away things are, which is the `z` that the vertex shader gives, divided by its
 /// `w`, from 0 for near to 1 for far.

@@ -364,6 +364,10 @@ test "Vulkan says what's wrong with textures and what's written" {
             let why: str = try { d.texture(w, h, .R8)?.close(); "" } catch { Error { what } => what }
             assert why == "a texture can't be $w by $h pixels"
         }
+        for format in [TextureFormat.R16, .Rg16, .Rgba16Float] {
+            let why: str = try { d.texture(1, 1, format)?.close(); "" } catch { Error { what } => what }
+            assert why.starts_with("Vulkan has no textures of")
+        }
         let t = d.texture(4, 4, .Rg8)?
         defer t.close()
         let few: str = try { t.write(Vec.filled(31, 0u8))?; "" } catch { Error { what } => what }
