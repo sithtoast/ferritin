@@ -1,0 +1,98 @@
+/// Draws in windows that aren't shown, on Windows only. These pass elsewhere without drawing anything, and can't see what
+/// would be on the display.
+namespace ferritin
+
+/// A window as a program could have it: this package only opened it, and never hears of it again. It isn't shown.
+priv fn vk_a_window(w: i32, h: i32) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let room: u64 = Vulkan.room(64)
+    defer Vulkan.free(room)
+    vk_new_window(room, "A test", w, h)?
+}
+
+/// Makes a window `w` by `h`, with its edges.
+priv fn vk_place(window: u64, w: i32, h: i32) needs { Vulkan } {
+    if std.os.target() is .Windows { let _ = Vulkan.place_window(window, 0, 0, 0, w, h, 22) }
+}
+
+/// What a window's thread has to go on doing while another one draws.
+priv fn vk_hear_messages() needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return }
+    let message: [u64; 6] = [0; 6]
+    while Vulkan.next_message(mut message, 0, 0, 0, 1) != 0 { let _ = Vulkan.handle_message(message) }
+    let _ = Vulkan.wait_message(0, 0, 0, 5, 0x4ff)
+}
+
+/// Draws `count` pictures, and says how big the last one was. It may take a few more tries.
+priv fn vk_draw_some(mut s: VkSurface, count: u64) -> (u32, u32) needs { Vulkan } fails { Error } {
+    let drawn: u64 = 0
+    let size: (u32, u32) = (0, 0)
+    for _ in 0..count + 5 {
+        if drawn == count { break }
+        if s.begin(Color { g: 1.0 })? is .Some(f) { size = f.size(); f.finish()?; drawn += 1 }
+    }
+    if drawn < count { fail Error { what: "only $drawn of $count pictures" } }
+    size
+}
+
+test "Vulkan draws in a window that the program has, and leaves it there" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let window: u64 = vk_a_window(200, 150)?
+        defer vk_end_window(window)
+        for depth in [false, true] {
+            let s = if depth { d.surface_with_depth(window)? } else { d.surface(window)? }
+            defer s.close()
+            for (w, h) in [(300i32, 200i32), (500, 400), (300, 200)] {
+                vk_place(window, w, h)
+                let inside: (u32, u32) = vk_inside(window)
+                assert inside.0 > 0 && inside.0 < w.to_u32() && inside.1 > 0 && inside.1 < h.to_u32()
+                assert vk_draw_some(mut s, 4)? == inside
+            }
+        }
+        // Each `close` left the window alone.
+        assert vk_inside(window).0 > 0
+    }
+}
+
+test "Vulkan has no picture for a window without a size, and has one again later" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let window: u64 = vk_a_window(200, 150)?
+        defer vk_end_window(window)
+        let s = d.surface(window)?
+        defer s.close()
+        let before: (u32, u32) = vk_draw_some(mut s, 2)?
+        // Only the title is left of it.
+        vk_place(window, 300, 1)
+        assert vk_inside(window).1 == 0
+        for _ in 0..3u64 { if s.begin(Color {})? is .Some(f) { f.finish()?; assert false } }
+        vk_place(window, 300, 200)
+        assert vk_draw_some(mut s, 2)? == vk_inside(window)
+        assert before != vk_inside(window)
+        // Someone closes it. There's nothing to draw on then, and nothing breaks.
+        vk_end_window(window)
+        for _ in 0..3u64 { if s.begin(Color {})? is .Some(f) { f.finish()?; assert false } }
+    }
+}
+
+test "Vulkan says so if there is no such window" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        assert (try { d.surface(0)?.close(); "" } catch { Error { what } => what }) == "there is no window 0"
+        let window: u64 = vk_a_window(200, 150)?
+        vk_end_window(window)
+        assert (try { d.surface_with_depth(window)?.close(); "" } catch { Error { what } => what }) == "there is no window $window"
+        // It goes on to work.
+        let t = d.target(1, 1)?
+        defer t.close()
+        t.begin(Color { r: 1.0 })?.finish()?
+        assert vk_pixel(t.read(), 1, 0, 0) == (0, 0, 255, 255)
+    }
+}

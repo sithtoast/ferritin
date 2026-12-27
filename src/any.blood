@@ -28,9 +28,11 @@ priv fn no_texture() -> Texture { Texture { raw: 0, depth: 0, w: 0, h: 0, format
 priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {}, deep: VkPicture {}, rooms: no_vk_rooms(), w: 0, h: 0, format: .Bgra8 } }
 priv fn no_target() -> Target { Target { texture: 0, queue: 0, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
-priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, stale: true, input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
+priv fn no_surface() -> Surface { Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
+priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
+priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
-    MacWindow { surface: Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 }, window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
+    MacWindow { surface: no_surface(), window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
 }
 priv fn no_frame() -> Frame { Frame { commands: 0, encoder: 0, onto: Onto { texture: 0, format: 0, depth: 0 } } }
 priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false } }
@@ -67,7 +69,7 @@ priv const MOST_PIXELS: u32 = 4096
 priv const FLOATS_AT: u64 = 4
 
 /// The graphics chip. Release it with `close`, after everything that was made from it. That, and all that's made from it, is
-/// for the program's first thread.
+/// for one thread at a time, which can be any. Only a `Window` is for the program's first.
 pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice }
 /// Shaders that have been read. Release them with `close`. Pipelines go on without them.
 pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32> }
@@ -80,6 +82,8 @@ pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer
 pub linear struct Texture { priv mac: ferritin.Texture, priv vk: ferritin.VkTexture }
 /// A picture in memory, which can be read back. Release it with `close`.
 pub linear struct Target { priv mac: ferritin.Target, priv vk: ferritin.VkTarget, priv w: u32, priv h: u32 }
+/// What a window shows that the program opened by itself. Release it with `close`, before that window.
+pub linear struct Surface { priv mac: ferritin.Surface, priv vk: ferritin.VkSurface }
 /// A window, and what it shows. Release it with `close`.
 pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWindow }
 /// One picture while it's being drawn. It has to end with `finish`.
@@ -274,7 +278,54 @@ pub fn Target.begin(mut t: Target, clear: ferritin.Color) -> Option<Frame> needs
 /// The pixels, from the top left, row by row: blue, green, red and alpha of each.
 pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } { if ferritin.on_windows() { t.vk.read() } else { t.mac.read() } }
 
-/// Opens a window, `w` by `h` inside. That's in points of the display, and `size` says how many pixels it has.
+/// Draws in a window that the program has already. Its size, its keys and mouse, and all else about it stay with the program.
+///
+/// - On Windows, `window` is its `HWND`, and there's nothing more to do. It can belong to another thread, which has to go on
+///   handling its messages. What Windows draws itself, as `SetDIBitsToDevice` does, may never show again in a window that this
+///   has drawn in, also after `close`. A program that wants to go back to that gives this a child window, and hides it then.
+/// - macOS doesn't look at `window`. There, the program puts `layer()` in a view of its own, and says with `resize` how big
+///   the pictures are.
+pub fn Device.surface(d: Device, window: u64) -> Surface needs { Chip } fails { ferritin.Error } {
+    if ferritin.on_windows() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface(window)? } }
+    Surface { mac: d.mac.surface(.Bgra8)?, vk: ferritin.no_vk_surface() }
+}
+
+/// The same with depth, as `window_with_depth` has it.
+pub fn Device.surface_with_depth(d: Device, window: u64) -> Surface needs { Chip } fails { ferritin.Error } {
+    if ferritin.on_windows() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface_with_depth(window)? } }
+    Surface { mac: d.mac.surface_with_depth(.Bgra8)?, vk: ferritin.no_vk_surface() }
+}
+
+pub fn Surface.close(move s: Surface) needs { Chip } {
+    let Surface { mac, vk } = move s
+    mac.close()
+    vk.close()
+}
+
+/// The `CAMetalLayer` on macOS. It lasts as long as the surface, or longer if something of macOS keeps it. 0 on Windows.
+pub fn Surface.layer(s: Surface) -> u64 { s.mac.layer() }
+
+/// Makes the pictures `w` by `h` pixels from the next one on. Call it before every frame: it does nothing if that's what
+/// they are already, nor on Windows, where they are as big as the window is inside.
+pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Chip } { if !ferritin.on_windows() { s.mac.resize(w, h) } }
+
+/// Starts the next picture, all in the colour `clear`. Its `size` says how big it really is: on Windows, that can differ for a
+/// moment from what the program knows of its window. It waits until the display is ready for one, up to a second.
+///
+/// There is none while there's no size, and now and then otherwise. A program that only draws when something has changed has
+/// to try that again later.
+pub fn Surface.begin(mut s: Surface, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
+    if ferritin.on_windows() {
+        let .Some(f) = s.vk.begin(clear)? else { return .None }
+        let (w, h) = f.size()
+        return .Some(on_vulkan(move f, w, h))
+    }
+    let .Some(f) = s.mac.begin(clear) else { return .None }
+    .Some(on_metal(move f, s.mac.w, s.mac.h))
+}
+
+/// Opens a window, `w` by `h` inside. That's in points of the display, and `size` says how many pixels it has. This and all
+/// that's done with it is for the program's first thread.
 pub fn Device.window(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { return Window { mac: ferritin.no_mac_window(), vk: d.vk.window(title, w, h)? } }
     Window { mac: ferritin.open_mac_window(d.mac, title, w, h, false)?, vk: ferritin.no_vk_window() }
