@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-26
 
 - The package is called `ferritin` now. Until now it was `ichor`, as are other projects in Blood. A program that uses it has to change the name in its `package.blood`, in its code, and in `allow_callbacks`, where it's `ferritin_window_closing`. It's at https://github.com/sithtoast/ferritin.
 - `draw_many` and `draw_indexed_many` draw the same thing many times with one call, and there's an example with ten thousand cubes.
