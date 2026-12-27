@@ -1,6 +1,6 @@
 /// Triangles that go round and glow, in a window. They're drawn small on a texture first, which is then blurred by drawing
-/// it on another and back. The window shows that, with the triangles over it. `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.glow
+/// it on another and back. The window shows that, with the triangles over it. `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.glow
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
@@ -50,13 +50,13 @@ priv const WIDE: u32 = 320
 priv const HIGH: u32 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("glow: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
@@ -72,7 +72,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     defer other.close()
     let surface = device.surface(.Bgra8)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Glow", 640, 480)?
+    let window = ferritin.open_window(surface, "Glow", 640, 480)?
     defer window.close()
 
     let limit: f64 = seconds()
@@ -84,7 +84,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         passed = (std.sys.Clock.now() - start).to_f64() / 1e9
         let (w, h) = window.size()
         surface.resize(w, h)
-        if surface.begin(ichor.Color {}) is .Some(frame) {
+        if surface.begin(ferritin.Color {}) is .Some(frame) {
             let wide: f32 = w.to_f32() / h.to_f32()
             // This frame shows the texture as it is when the frame is finished.
             let made = try make_glow(mut glow, mut other, triangles, blur, passed.to_f32(), wide)
@@ -102,10 +102,10 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
 }
 
 /// Draws the triangles on `glow` and blurs them, along the rows on `other` and along the columns on the way back.
-priv fn make_glow(mut glow: ichor.Texture, mut other: ichor.Texture, triangles: ichor.Pipeline, blur: ichor.Pipeline, turn: f32, wide: f32)
-    needs { ichor.Mac } fails { ichor.Error }
+priv fn make_glow(mut glow: ferritin.Texture, mut other: ferritin.Texture, triangles: ferritin.Pipeline, blur: ferritin.Pipeline, turn: f32, wide: f32)
+    needs { ferritin.Mac } fails { ferritin.Error }
 {
-    if glow.begin(ichor.Color {}) is .Some(frame) {
+    if glow.begin(ferritin.Color {}) is .Some(frame) {
         draw_triangles(mut frame, triangles, turn, wide)
         frame.finish()?
     }
@@ -116,8 +116,8 @@ priv fn make_glow(mut glow: ichor.Texture, mut other: ichor.Texture, triangles: 
     }
 }
 
-priv fn draw_blurred(mut to: ichor.Texture, from: ichor.Texture, blur: ichor.Pipeline, x: f32, y: f32) needs { ichor.Mac } fails { ichor.Error } {
-    if to.begin(ichor.Color {}) is .Some(frame) {
+priv fn draw_blurred(mut to: ferritin.Texture, from: ferritin.Texture, blur: ferritin.Pipeline, x: f32, y: f32) needs { ferritin.Mac } fails { ferritin.Error } {
+    if to.begin(ferritin.Color {}) is .Some(frame) {
         frame.use_pipeline(blur)
         frame.set_texture(0, from)
         frame.set_floats(0, [x, y])
@@ -126,7 +126,7 @@ priv fn draw_blurred(mut to: ichor.Texture, from: ichor.Texture, blur: ichor.Pip
     }
 }
 
-priv fn draw_triangles(mut frame: ichor.Frame, triangles: ichor.Pipeline, turn: f32, wide: f32) needs { ichor.Mac } {
+priv fn draw_triangles(mut frame: ferritin.Frame, triangles: ferritin.Pipeline, turn: f32, wide: f32) needs { ferritin.Mac } {
     frame.use_pipeline(triangles)
     for number in 0u64..5 {
         frame.set_floats(0, [turn, wide, number.to_f32()])
@@ -136,6 +136,6 @@ priv fn draw_triangles(mut frame: ichor.Frame, triangles: ichor.Pipeline, turn: 
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

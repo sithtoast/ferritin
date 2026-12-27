@@ -1,7 +1,7 @@
-/// `ichor.examples`: programs that use `ichor` as any other would.
+/// `ferritin.examples`: programs that use `ferritin` as any other would.
 Package {
-    name: "ichor.examples"
-    entry: "ichor.examples.triangle.main"
+    name: "ferritin.examples"
+    entry: "ferritin.examples.triangle.main"
     caps: [.Clock, .Env, .Stdio]
-    deps: [Dep { name: "ichor", allow_ffi: true }]
+    deps: [Dep { name: "ferritin", allow_ffi: true }]
 }

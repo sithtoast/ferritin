@@ -1,5 +1,5 @@
 #!/bin/sh
-# Does Ichor work with this Blood? It tests what's in this folder, also what isn't committed, in a copy.
+# Does Ferritin work with this Blood? It tests what's in this folder, also what isn't committed, in a copy.
 # Usage: tools/check
 #        BLOOD_TOOLCHAIN=X.Y.Z tools/check     with another version, which Blood downloads if it isn't there
 # It opens no window, so it can't tell whether those still work, or the keys and the mouse.
@@ -23,10 +23,10 @@ try() {
 
 blood --version || { echo "check: Blood doesn't start" >&2; exit 1; }
 
-# A repository of its own, as that's how another project gets Ichor.
-mkdir "$work/ichor" "$work/user" "$work/user/src" || exit 1
+# A repository of its own, as that's how another project gets Ferritin.
+mkdir "$work/ferritin" "$work/user" "$work/user/src" || exit 1
 git ls-files -co --exclude-standard | while IFS= read -r f; do [ ! -f "$f" ] || printf '%s\n' "$f"; done >"$work/files"
-tar -cf "$work/files.tar" -T "$work/files" && tar -xf "$work/files.tar" -C "$work/ichor" && cd "$work/ichor" &&
+tar -cf "$work/files.tar" -T "$work/files" && tar -xf "$work/files.tar" -C "$work/ferritin" && cd "$work/ferritin" &&
     git init -q && git add -A &&
     git -c user.name=check -c user.email=check@localhost -c commit.gpgsign=false commit -qm check &&
     commit=$(git rev-parse HEAD) || { echo "check: can't make a copy" >&2; exit 1; }
@@ -34,9 +34,9 @@ tar -cf "$work/files.tar" -T "$work/files" && tar -xf "$work/files.tar" -C "$wor
 try "the tests pass" env MTL_DEBUG_LAYER=1 blood test
 for f in examples/src/*.blood; do
     name=$(basename "$f" .blood)
-    try "the example $name builds" blood build "ichor.examples.$name.main" -o "$work/$name"
+    try "the example $name builds" blood build "ferritin.examples.$name.main" -o "$work/$name"
 done
-try "it compiles for Linux" blood build ichor.examples.triangle.main --target linux-x64 --emit ir -o "$work/linux"
+try "it compiles for Linux" blood build ferritin.examples.triangle.main --target linux-x64 --emit ir -o "$work/linux"
 
 # Blood is stricter about packages that it fetches than about its own workspace.
 cat >"$work/user/package.blood" <<END
@@ -44,14 +44,14 @@ Package {
     name: "user"
     entry: "user.main"
     caps: [.Stdio]
-    deps: [Dep { name: "ichor", source: .Git { url: "file://$work/ichor", rev: "$commit" }, allow_ffi: true, allow_callbacks: ["ichor_window_closing"] }]
+    deps: [Dep { name: "ferritin", source: .Git { url: "file://$work/ferritin", rev: "$commit" }, allow_ffi: true, allow_callbacks: ["ferritin_window_closing"] }]
 }
 END
 cat >"$work/user/src/user.blood" <<'END'
 namespace user
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { ichor.Mac } {
-        try { ichor.open()?.close(); 0 } catch { ichor.Error { what } => { std.sys.Stdio.eprintln(what); 1 } }
+    provide { ferritin.Mac } {
+        try { ferritin.open()?.close(); 0 } catch { ferritin.Error { what } => { std.sys.Stdio.eprintln(what); 1 } }
     }
 }
 END
@@ -61,8 +61,8 @@ fetch_and_run() {
 export BLOOD_PKG_ALLOW_LOCAL=1 BLOOD_PKG_CACHE="$work/pkgs"
 try "a project that fetches it runs" fetch_and_run
 
-# New versions of Blood find new things to remark on. That's worth knowing, but Ichor still works.
-cd "$work/ichor" && blood lint >"$work/log" 2>&1
+# New versions of Blood find new things to remark on. That's worth knowing, but Ferritin still works.
+cd "$work/ferritin" && blood lint >"$work/log" 2>&1
 if grep -q '^ok: 0 lint findings' "$work/log"; then
     echo "ok      nothing for lint to say"
 else

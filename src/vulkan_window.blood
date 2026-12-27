@@ -3,7 +3,7 @@
 ///
 /// Windows wants a function to call for each window. This gives it Windows' own, as every program that fetches this package
 /// would have to allow one of ours. So we don't hear when someone closes the window: it's just gone.
-namespace ichor
+namespace ferritin
 
 /// A picture that a window shows, in turn with the others.
 @derive(Copy)
@@ -16,8 +16,8 @@ pub linear struct VkWindow { priv raw: u64, priv instance: u64, priv chip: u64, 
 
 /// Titled, with the three buttons, and resizable.
 priv const WIN_STYLE: u32 = 0xcf0000
-/// `ichor`, as Windows writes text.
-priv const WIN_CLASS: [u16; 6] = [105, 99, 104, 111, 114, 0]
+/// `ferritin`, as Windows writes text.
+priv const WIN_CLASS: [u16; 9] = [102, 101, 114, 114, 105, 116, 105, 110, 0]
 /// The window is no longer the size of its pictures.
 priv const VK_OUT_OF_DATE: i32 = -1000001004
 /// The same, but they can still be shown.
@@ -66,7 +66,7 @@ priv fn vk_window(mut win: VkWindow, family: u32, title: str, w: i32, h: i32) ne
     let found: bool = for i in 0..count.to_u64() {
         if formats[i * 2] == VK_BGRA8 && formats[i * 2 + 1] == 0 { break true }
     } else { false }
-    if !found { fail Error { what: "the window has none of the colours that ichor draws" } }
+    if !found { fail Error { what: "the window has none of the colours that ferritin draws" } }
 
     let device: u64 = win.base.device
     vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool: win.base.pool }, mut win.commands), "make commands")?

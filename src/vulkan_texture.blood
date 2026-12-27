@@ -7,7 +7,7 @@
 /// 2. smoothly between pixels, with the same edge
 /// 3. the nearest pixel, and the picture repeats
 /// 4. smoothly between pixels, and it repeats
-namespace ichor
+namespace ferritin
 
 /// How many textures a frame can have at a time, as every chip with Vulkan does.
 pub const VK_MOST_TEXTURES: u64 = 4
@@ -148,7 +148,7 @@ pub fn VkTexture.size(t: VkTexture) -> (u32, u32) { (t.w, t.h) }
 /// It goes as with `write`: frames that were finished before this one still show the old picture, and those that are
 /// finished after it the new one, also if they had begun.
 pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan } fails { Error } requires t.format.pixel_bytes() == 4 {
-    if !(std.os.target() is .Windows) { fail Error { what: "ichor only uses Vulkan on Windows so far" } }
+    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
     let index: u64 = vk_find_room(mut t, 0)?
     let (base, room) = (t.base, t.rooms[index])
     vk_check(vk_start(base, room.commands, t.pass, t.picture.framebuffer, t.w, t.h, clear), "begin a picture")?

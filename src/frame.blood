@@ -1,5 +1,5 @@
 /// Drawing: on a layer that a window shows, on a picture in memory, or on a texture.
-namespace ichor
+namespace ferritin
 
 /// What a window shows: a layer that hands out pictures to draw on, in step with the display. Release it with `close`.
 ///

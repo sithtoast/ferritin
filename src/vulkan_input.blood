@@ -3,7 +3,7 @@
 /// Keys go by their place here too. `Command` is the Windows key, `Option` is Alt, `Help` is Insert and `PadClear` is Num
 /// Lock, as those are in the same places. `Key.Other` has Windows' own number, its scan code, and 256 more for those that
 /// it calls extended.
-namespace ichor
+namespace ferritin
 
 /// `awake` is that the window had the keys after the last `poll`. `half` is the first half of a letter that takes two
 /// messages, and `x` and `y` are where the mouse was last. While it's locked, `across` and `down` are how far it went since

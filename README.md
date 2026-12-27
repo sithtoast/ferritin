@@ -1,4 +1,4 @@
-# Ichor
+# Ferritin
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to the system. Shaders are written in Metal's own language.
 
@@ -9,21 +9,21 @@ It's at the start. It opens a window and draws triangles in it, with textures, b
 It needs macOS 15 or later, Blood 0.0.22 and Apple's Command Line Tools.
 
 ```sh
-blood build ichor.examples.triangle.main -o triangle
+blood build ferritin.examples.triangle.main -o triangle
 ./triangle
-blood build ichor.examples.cube.main -o cube
+blood build ferritin.examples.cube.main -o cube
 ./cube
-blood build ichor.examples.fire.main -o fire
+blood build ferritin.examples.fire.main -o fire
 ./fire
-blood build ichor.examples.glow.main -o glow
+blood build ferritin.examples.glow.main -o glow
 ./glow
-blood build ichor.examples.swarm.main -o swarm
+blood build ferritin.examples.swarm.main -o swarm
 ./swarm
-blood build ichor.examples.smoke.main -o smoke
+blood build ferritin.examples.smoke.main -o smoke
 ./smoke
-blood build ichor.examples.lamps.main -o lamps
+blood build ferritin.examples.lamps.main -o lamps
 ./lamps
-blood build ichor.examples.writing.main -o writing
+blood build ferritin.examples.writing.main -o writing
 ./writing
 ```
 
@@ -35,17 +35,17 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 
 ```blood
 deps: [Dep {
-    name: "ichor"
-    source: .Git { url: "https://github.com/sithtoast/ichor", tag: "v0.1.0" }
+    name: "ferritin"
+    source: .Git { url: "https://github.com/sithtoast/ferritin", tag: "v0.1.0" }
     allow_ffi: true
-    allow_callbacks: ["ichor_window_closing"]
+    allow_callbacks: ["ferritin_window_closing"]
 }]
 ```
 
-Then put `ichor.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
+Then put `ferritin.Mac` in the `provide` of your `main`. A window that draws looks like this, and [the example](examples/src/triangle.blood) is all of it:
 
 ```blood
-let device = ichor.open()?
+let device = ferritin.open()?
 defer device.close()
 let shaders = device.compile(SHADERS)?
 defer shaders.close()
@@ -53,13 +53,13 @@ let pipeline = device.pipeline(shaders, "corner", "paint", .Bgra8)?
 defer pipeline.close()
 let surface = device.surface(.Bgra8)?
 defer surface.close()
-let window = ichor.open_window(surface, "Triangle", 640, 480)?
+let window = ferritin.open_window(surface, "Triangle", 640, 480)?
 defer window.close()
 
 while window.poll() {
     let (w, h) = window.size()
     surface.resize(w, h)
-    if surface.begin(ichor.Color { b: 0.1 }) is .Some(frame) {
+    if surface.begin(ferritin.Color { b: 0.1 }) is .Some(frame) {
         frame.use_pipeline(pipeline)
         frame.set_floats(0, [turn, w.to_f32() / h.to_f32()])
         frame.draw(0, 3)
@@ -139,7 +139,7 @@ Those of `Bgra8`, `Bgra8Srgb` and `Rgba16Float` can also be drawn on, for a glow
 let small = device.texture(320, 200, .Bgra8)?
 defer small.close()
 // ... and for each picture, before the frame of the window is finished:
-if small.begin(ichor.Color {}) is .Some(f) {
+if small.begin(ferritin.Color {}) is .Some(f) {
     f.use_pipeline(game)
     f.draw(0, count)
     f.finish()?
@@ -161,7 +161,7 @@ defer film.close()
 film.write_samples(brightness)?
 let light = device.texture(1920, 1080, .Rgba16Float)?
 defer light.close()
-let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, ichor.How { mix: .Add })?
+let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, ferritin.How { mix: .Add })?
 ```
 
 - `write_shorts` takes `u16` and `write_samples` `i16`, one number for each part of a pixel. With `_part`, rows can be further apart than they are long.
@@ -223,7 +223,7 @@ With depth, what's behind something else stays hidden, whichever is drawn first:
 
 ```blood
 let surface = device.surface_with_depth(.Bgra8)?
-let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ichor.Depth {})?
+let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
 ```
 
 - How far away something is, is the `z` that the vertex shader gives, after it's divided by `w`: from 0 for near to 1 for far.
@@ -235,13 +235,13 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ic
 What's drawn takes the place of what was there, unless the pipeline mixes the two:
 
 ```blood
-let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How { mix: .Over })?
+let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { mix: .Over })?
 ```
 
 - The fourth number that the fragment shader gives, alpha, says how much of the new colour is seen: from 0 for nothing to 1 for all of it.
 - `.Over` is for glass, smoke and soft edges, and what's drawn later is on top. `.Add` is for light, in any order.
 - A texture that was cleared with `Color { a: 0.0 }` and drawn on with `.Over` has colours that are multiplied by their alpha already. Draw it on something else with `.OverMultiplied`.
-- With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ichor.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
+- With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ferritin.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
 
 ## What it can't do yet
 
@@ -253,7 +253,7 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ichor.How {
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
 - Any system but macOS. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows there's an experiment with Vulkan, from `open_vulkan` on: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V and up to four textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood) and [a glow](examples/src/vulkan_glow.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
 
-Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ichor goes the same way with what it calls things, and may one day stand behind that.
+Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 
 ## Check a change
 
@@ -262,9 +262,9 @@ MTL_DEBUG_LAYER=1 blood test
 blood lint
 ```
 
-The tests draw with the real graphics chip and look at the pixels, but don't open a window. `ICHOR_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
+The tests draw with the real graphics chip and look at the pixels, but don't open a window. `FERRITIN_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
 
-`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ichor as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
 
 ## Versions
 

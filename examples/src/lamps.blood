@@ -1,7 +1,7 @@
 /// Lamps that are brighter than white, on a texture of `Rgba16Float`, which a window shows darker and brighter in turn. The right
-/// half is as bright as the screen can show it, and the left what 8 bits would have kept. `ICHOR_SECONDS=3` closes it after
+/// half is as bright as the screen can show it, and the left what 8 bits would have kept. `FERRITIN_SECONDS=3` closes it after
 /// that long.
-namespace ichor.examples.lamps
+namespace ferritin.examples.lamps
 
 priv const SHADERS: str = "
 #include <metal_stdlib>
@@ -50,17 +50,17 @@ fragment float4 show(Place in [[stage_in]], texture2d<float> t [[texture(0)]], c
 priv const LAMPS: u64 = 12
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Mac } {
+    provide { ferritin.Mac } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("lamps: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open()?
+priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open()?
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
-    let lamps = device.pipeline_with(shaders, "lamp", "shine", .Rgba16Float, ichor.How { mix: .Add })?
+    let lamps = device.pipeline_with(shaders, "lamp", "shine", .Rgba16Float, ferritin.How { mix: .Add })?
     defer lamps.close()
     let shown = device.pipeline(shaders, "all_of_it", "show", .Rgba16Float)?
     defer shown.close()
@@ -68,7 +68,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
     defer room.close()
     let surface = device.surface(.Rgba16Float)?
     defer surface.close()
-    let window = ichor.open_window(surface, "Lamps", 640, 480)?
+    let window = ferritin.open_window(surface, "Lamps", 640, 480)?
     defer window.close()
 
     let limit: f64 = seconds()
@@ -81,7 +81,7 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
         let (w, h) = window.size()
         surface.resize(w, h)
         let (now, _) = window.brightness()
-        if surface.begin(ichor.Color {}) is .Some(frame) {
+        if surface.begin(ferritin.Color {}) is .Some(frame) {
             // Whatever happens to the lamps, the picture of the window has to end.
             let lit = try light(mut room, lamps, passed.to_f32(), w.to_f32() / h.to_f32())
             frame.use_pipeline(shown)
@@ -100,8 +100,8 @@ priv fn show() needs { ichor.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fa
 }
 
 /// Draws the lamps, each added to what's there.
-priv fn light(mut room: ichor.Texture, lamps: ichor.Pipeline, passed: f32, wide: f32) needs { ichor.Mac } fails { ichor.Error } {
-    if room.begin(ichor.Color { r: 0.01, g: 0.01, b: 0.02 }) is .Some(frame) {
+priv fn light(mut room: ferritin.Texture, lamps: ferritin.Pipeline, passed: f32, wide: f32) needs { ferritin.Mac } fails { ferritin.Error } {
+    if room.begin(ferritin.Color { r: 0.01, g: 0.01, b: 0.02 }) is .Some(frame) {
         frame.use_pipeline(lamps)
         frame.set_floats(0, [passed, wide])
         frame.draw_many(0, 6, LAMPS)
@@ -111,6 +111,6 @@ priv fn light(mut room: ichor.Texture, lamps: ichor.Pipeline, passed: f32, wide:
 
 /// How long to stay open, or 0 for as long as nobody closes it.
 priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("ICHOR_SECONDS") ?? ""
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
     (std.text.parse_u64(text) ?? 0).to_f64()
 }

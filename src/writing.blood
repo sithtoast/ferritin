@@ -3,7 +3,7 @@
 /// That view is behind the picture, so nobody sees it. It gets the keys, and what it has made of them is read from it. An
 /// object of this package's own could do the same, but macOS would have to call that, and then every program that uses
 /// this would have to allow it.
-namespace ichor
+namespace ferritin
 
 /// `view` is the text view, or 0 if there was no need for one yet. `taken` says how much of its text the program has.
 priv struct Writing { view: u64, on: bool, taken: u64, draft: str, x: f32, y: f32, high: f32 }

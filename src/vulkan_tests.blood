@@ -1,6 +1,6 @@
 /// Draws on pictures in memory with Vulkan, and looks at the pixels. These need Windows, and pass elsewhere without
 /// drawing anything.
-namespace ichor
+namespace ferritin
 
 /// `vulkan_tests.spvasm`: `corner` covers the top left quarter, and `paint` gives it the colour it's handed.
 priv const VK_TEST_SHADERS: [u32; 221] = [

@@ -1,5 +1,5 @@
 /// Numbers that shaders read: corners, places, and which corners make a triangle.
-namespace ichor
+namespace ferritin
 
 /// Memory that shaders read. Release it with `close`, also while the chip still draws with it.
 pub linear struct Buffer { priv raw: u64, priv size: u64, priv rooms: Rooms }

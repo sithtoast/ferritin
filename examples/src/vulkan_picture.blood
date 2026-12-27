@@ -1,7 +1,7 @@
 /// A picture that moves, on a square that turns, in a window on Windows, drawn with Vulkan. The processor makes a byte for
 /// each of its 96 by 96 pixels, for each frame, and the chip gives those their colours. Space makes it smooth or sharp.
-/// `ICHOR_SECONDS=3` closes it after that long.
-namespace ichor.examples.vulkan_picture
+/// `FERRITIN_SECONDS=3` closes it after that long.
+namespace ferritin.examples.vulkan_picture
 
 priv const SIZE: u64 = 96
 
@@ -62,13 +62,13 @@ priv const SHADERS: [u32; 514] = [
 ]
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ichor.Vulkan } {
+    provide { ferritin.Vulkan } {
         try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("vulkan_picture: ${e.what}"); 1 } }
     }
 }
 
-priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ichor.Error } {
-    let device = ichor.open_vulkan()?
+priv fn show() needs { ferritin.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open_vulkan()?
     defer device.close()
     let pipeline = device.pipeline(SHADERS, "corner", "paint", .Bgra8)?
     defer pipeline.close()
@@ -82,7 +82,7 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
 
     let pixels: Vec<u8> = Vec.filled(SIZE * SIZE, 0u8)
     let smooth: f32 = 0.0
-    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("ICHOR_SECONDS") ?? "") ?? 0).to_f64()
+    let limit: f64 = (std.text.parse_u64(std.sys.Env.var("FERRITIN_SECONDS") ?? "") ?? 0).to_f64()
     let start: u64 = std.sys.Clock.now()
     let frames: u64 = 0
     let passed: f64 = 0.0
@@ -94,7 +94,7 @@ priv fn show() needs { ichor.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio }
         }
         ripple(mut pixels, passed)
         picture.write(pixels)?
-        if window.begin(ichor.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
             let (w, h) = frame.size()
             let least: f64 = std.num.min(w, h).to_f64() * 0.66
             let (across, up) = (least / w.to_f64(), least / h.to_f64())

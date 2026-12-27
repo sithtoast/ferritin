@@ -1,6 +1,6 @@
 /// Has Vulkan's shaders read textures, and looks at the pixels. These need Windows, and pass elsewhere without drawing
 /// anything.
-namespace ichor
+namespace ferritin
 
 /// `vulkan_texture_tests.spvasm`: `cover` covers the whole picture, `show` paints texture 0, `four` the red of all four, and
 /// `ways` the red of texture 0 in each way to read it. `more` is `show` with one more of 255 in each colour.
