@@ -74,12 +74,15 @@ pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Mac } {
     s.w = wide
     s.h = high
     if wide == 0 || high == 0 { return }
+    // This can leave the layer in the pool that's open. Without one here it would never go, and its pictures with it.
+    let pool: u64 = open_pool()
     Mac.send_size(s.layer, Mac.selector(c"setDrawableSize:"), Size { w: wide.to_f64(), h: high.to_f64() })
     if s.device != 0 {
         // Frames that the chip still draws keep the old one.
         release(s.depth)
         s.depth = new_depth(s.device, wide, high)
     }
+    close_pool(pool)
 }
 
 /// Starts the next picture, all in the colour `clear`. It waits until the display is ready for one. There is none if the

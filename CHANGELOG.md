@@ -4,6 +4,7 @@
 
 - A program for Windows that uses Vulkan or `ferritin.any` now also starts on a PC without Vulkan. There, `open` and `open_vulkan` fail with an `Error`, so that the program can draw in another way. Until now Windows didn't even start it.
 - `ferritin.any` can draw in a window that the program opened by itself, with `Device.surface` and `Surface`: in a `HWND` on Windows, and with a layer on macOS. That and everything else but its own windows can be done in any thread, one at a time.
+- On macOS, a surface that was resized while a window showed it no longer keeps its memory after `close`.
 
 ## 0.2.0 - 2026-12-26
 

@@ -272,9 +272,9 @@ while window.poll() {
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(3)]]`. `Device.compile` says where they are in SPIR-V.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, four textures, none of them with 16 bits, and pictures of up to 4096 by 4096 pixels.
-- If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`, and on macOS you put `surface.layer()` in a view. Call `surface.resize(w, h)` before each frame, which only macOS needs, and draw by the size that the frame says. Its messages, keys and mouse stay with your program.
+- If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
-- Any thread can draw, but only one at a time with the same device and what's made from it. Only `device.window` is for the program's first.
+- Any thread can draw, but only one at a time with the same device and what's made from it. Blood doesn't lend them to a `fork`: make them in there, send them through a `std.sync.Channel`, or keep them in a `std.sync.Mutex`. Only `device.window` is for the program's first.
 - There's no `set_bytes` or `write_at`. For those, use `ferritin.Device` on macOS.
 
 ## What it can't do yet
