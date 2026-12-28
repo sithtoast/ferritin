@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Textures can have smaller copies of themselves, or mipmaps, on macOS, so that they don't flicker where they're drawn small. `texture_with` makes such a texture, with `Extra { smaller: true }`, and `fill_smaller` fills the copies after the texture was written or drawn on. A shader reads them if its sampler has a `mip_filter`. Other textures stay as they were.
+
 ## 0.3.0 - 2026-12-27
 
 - A program for Windows that uses Vulkan or `ferritin.any` now also starts on a PC without Vulkan. There, `open` and `open_vulkan` fail with an `Error`, so that the program can draw in another way. Until now Windows didn't even start it.

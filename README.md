@@ -151,6 +151,31 @@ frame.set_texture(0, small)
 - `begin` clears all of it. What's written after that stays on top.
 - A frame can't read the texture that it draws on. To go over a picture again, as a blur does, draw from one texture on another and back.
 
+### Smaller copies
+
+A texture that's drawn much smaller than it is flickers when it moves, as the shader only looks at a few of its pixels. With smaller copies of itself, which others call mipmaps, it doesn't:
+
+```blood
+let wall = device.texture_with(1024, 1024, .Bgra8, ferritin.Extra { smaller: true })?
+defer wall.close()
+wall.write_colors(pixels)?
+wall.fill_smaller()?
+```
+
+The sampler in the shader says whether they're used, and how:
+
+```metal
+constexpr sampler far(filter::linear, mip_filter::linear, address::repeat);
+```
+
+- `mip_filter::nearest` takes the copy that fits best, and `linear` mixes the two that are nearest, so that nobody sees where one ends. Without a `mip_filter` a shader only reads the whole picture, as it does with textures that have no copies.
+- For a floor or a wall that's seen from the side, add `max_anisotropy(8)`. It stays sharper that way.
+- Only `fill_smaller` changes the copies, and it makes all of them. After `write`, `write_part` or a frame that was drawn on the texture, they show what was there before, so call it once after the last of those. Before the first time, what's in them is not defined.
+- It doesn't wait for the chip, and goes in turn with writing and drawing. On an M5 Pro, calling it takes about 0.02 ms.
+- They take a third more memory. Textures without them are as they were, and cost the same.
+- Each pixel of a copy is an average, as light with `Bgra8Srgb`. That has no meaning for places in a palette: look the colours up first, by drawing on a texture that has copies.
+- `Extra { depth: true, smaller: true }` has both, for one that's drawn on.
+
 ### More than 8 bits
 
 `R16` and `Rg16` have finer steps, such as for films with 10 or 12 bits, and `Rgba16Float` can hold light that's brighter than white:
@@ -271,7 +296,7 @@ while window.poll() {
 - A program also starts on a PC without Vulkan. `open` fails there, and the program can draw in another way.
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. `Device.compile` says where they are in SPIR-V: from the fifth on, textures share theirs with the buffers.
-- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits.
+- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits or smaller copies.
 - Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip on Windows, and at least 4096.
 - If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
@@ -281,7 +306,8 @@ while window.poll() {
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Textures with smaller copies of themselves for the distance.
+- Textures with smaller copies of themselves on Windows, or with `ferritin.any`.
+- Fill smaller copies with pictures of your own. They are always averages.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.

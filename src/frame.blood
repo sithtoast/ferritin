@@ -110,7 +110,7 @@ priv fn send_layers() needs { Mac } {
 pub fn Device.target(d: Device, w: u32, h: u32, format: Format) -> Target needs { Mac } fails { Error } {
     if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a picture can't be $w by $h pixels" } }
     // It's drawn on, and the processor can read it.
-    let texture: u64 = new_texture(d.raw, format_number(format), w, h, 4, 0)
+    let texture: u64 = new_texture(d.raw, format_number(format), w, h, false, 4, 0)
     if texture == 0 { fail Error { what: "there was no memory for a picture of $w by $h pixels" } }
     Target { texture, queue: retain(d.queue), depth: 0, format: format_number(format), w, h }
 }
@@ -124,7 +124,7 @@ pub fn Device.target_with_depth(d: Device, w: u32, h: u32, format: Format) -> Ta
 }
 
 /// How near each pixel is. It's drawn on, and only there while the chip draws: that takes no memory outside of it.
-priv fn new_depth(device: u64, w: u32, h: u32) -> u64 needs { Mac } { new_texture(device, DEPTH_FORMAT, w, h, 4, 3) }
+priv fn new_depth(device: u64, w: u32, h: u32) -> u64 needs { Mac } { new_texture(device, DEPTH_FORMAT, w, h, false, 4, 3) }
 
 pub fn Target.close(move t: Target) needs { Mac } {
     let Target { texture, queue, depth, .. } = move t

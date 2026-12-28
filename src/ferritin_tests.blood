@@ -943,6 +943,228 @@ test "a texture can have depth to be drawn on" {
     }
 }
 
+priv const SMALLER_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+constexpr sampler plain(filter::linear, address::clamp_to_edge);
+constexpr sampler best(filter::linear, mip_filter::nearest, address::clamp_to_edge);
+constexpr sampler mixed(filter::linear, mip_filter::linear, address::clamp_to_edge);
+// All of the texture on all of the picture, which is so wide and high.
+fragment float4 show_plain(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(0)]]) { return t.sample(plain, at.xy / size); }
+fragment float4 show_best(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(0)]]) { return t.sample(best, at.xy / size); }
+fragment float4 show_mixed(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(0)]]) { return t.sample(mixed, at.xy / size); }
+"
+
+/// What `t` looks like when it's drawn on `w` by `h` pixels, with the shader called `how`.
+priv fn seen_small(d: Device, t: Texture, how: str, w: u32, h: u32) -> Vec<u8> needs { Mac } fails { Error } {
+    let s = d.compile(SMALLER_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", how, .Bgra8)?
+    defer p.close()
+    let to = d.target(w, h, .Bgra8)?
+    defer to.close()
+    if to.begin(Color {}) is .Some(f) {
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.set_floats(0, [w.to_f32(), h.to_f32()])
+        f.draw(0, 3)
+        f.finish()?
+    }
+    to.read()
+}
+
+/// 64 by 64 colours that are black, but for the four in the middle of each block of 16 by 16. Those are all that a shader looks
+/// at when this is drawn on 4 by 4 pixels without smaller copies.
+priv fn dots(dot: u32) -> Vec<u32> {
+    let all: Vec<u32> = Vec.filled(64 * 64, 0xff00_0000u32)
+    for y in 0u64..64 { for x in 0u64..64 { if (x % 16 == 7 || x % 16 == 8) && (y % 16 == 7 || y % 16 == 8) { all[y * 64 + x] = dot } } }
+    all
+}
+
+priv fn is_near(a: u8, b: u8) -> bool { a.to_i32() - b.to_i32() <= 1 && b.to_i32() - a.to_i32() <= 1 }
+
+test "a texture that's drawn small shows all of its pixels only with smaller copies" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let without = d.texture(64, 64, .Bgra8)?
+        defer without.close()
+        let with = d.texture_with(64, 64, .Bgra8, Extra { smaller: true })?
+        defer with.close()
+        // Metal's own count of them: 64, 32, 16, 8, 4, 2 and 1.
+        assert (ask(without.raw, c"mipmapLevelCount"), ask(with.raw, c"mipmapLevelCount")) == (1, 7)
+        without.write_colors(dots(0xffff_ffff))?
+        with.write_colors(dots(0xffff_ffff))?
+        with.fill_smaller()?
+        for (how, copies) in [("show_plain", false), ("show_best", true), ("show_mixed", true)] {
+            let (a, b) = (seen_small(d, without, how, 4, 4)?, seen_small(d, with, how, 4, 4)?)
+            for i in 0u64..16 {
+                // Without copies it's white, whatever the shader asks for. 4 of 256 pixels are, and so is 4 of 255.
+                assert pixel(a, 4, i % 4, i / 4) == (255, 255, 255, 255)
+                let (blue, green, red, alpha) = pixel(b, 4, i % 4, i / 4)
+                assert alpha == 255
+                for v in [blue, green, red] { assert is_near(v, if copies { 4 } else { 255 }) }
+            }
+        }
+        // As large as it is, it looks the same.
+        assert seen_small(d, with, "show_mixed", 64, 64)? == seen(d, without)?
+        // Columns of 16 pixels, white and black in turn. The copy of 4 by 4 pixels still has them, and the next one is grey. Each
+        // of 3 by 3 pixels stands for 21 by 21, which is between the two: `nearest` takes the first, and `linear` some of both.
+        let columns: Vec<u32> = []
+        for i in 0u64..64 * 64 { columns.push(if i % 64 / 16 % 2 == 0 { 0xffff_ffffu32 } else { 0xff00_0000 }) }
+        with.write_colors(columns)?
+        with.fill_smaller()?
+        let (one, both) = (pixel(seen_small(d, with, "show_best", 3, 3)?, 3, 0, 1).2, pixel(seen_small(d, with, "show_mixed", 3, 3)?, 3, 0, 1).2)
+        assert one > 205 && one < 220
+        assert both > 150 && both < 200
+    }
+}
+
+test "smaller copies stay as they were until they're filled again" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture_with(64, 64, .Bgra8, Extra { smaller: true })?
+        defer t.close()
+        let one: Vec<u32> = Vec.filled(64 * 64, 0xff00_0000u32)
+        t.write_colors(one)?
+        t.fill_smaller()?
+        // A quarter of it becomes red: the whole picture has that, and the copies don't.
+        t.write_colors_part(Part { w: 32, h: 32 }, Vec.filled(32 * 32, 0xffff_0000u32), 32)?
+        assert pixel(seen_small(d, t, "show_plain", 2, 2)?, 2, 0, 0) == (0, 0, 255, 255)
+        assert pixel(seen_small(d, t, "show_best", 2, 2)?, 2, 0, 0) == (0, 0, 0, 255)
+        t.fill_smaller()?
+        let all = seen_small(d, t, "show_best", 2, 2)?
+        assert pixel(all, 2, 0, 0) == (0, 0, 255, 255)
+        for (x, y) in [(1u64, 0u64), (0, 1), (1, 1)] { assert pixel(all, 2, x, y) == (0, 0, 0, 255) }
+        assert is_near(pixel(seen_small(d, t, "show_best", 1, 1)?, 1, 0, 0).2, 64)
+        // The same for all of it.
+        t.write_colors(Vec.filled(64 * 64, 0xff00_ff00u32))?
+        assert pixel(seen_small(d, t, "show_best", 2, 2)?, 2, 0, 0) == (0, 0, 255, 255)
+        t.fill_smaller()?
+        assert pixel(seen_small(d, t, "show_best", 1, 1)?, 1, 0, 0) == (0, 255, 0, 255)
+    }
+}
+
+test "a texture that's drawn on can have smaller copies, also with depth" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEST_SHADERS)?
+        defer s.close()
+        for depth in [false, true] {
+            let p = d.pipeline_with(s, "half_of_it", "paint", .Bgra8, How { depth: if depth { .Some(Depth {}) } else { .None } })?
+            defer p.close()
+            let t = d.texture_with(64, 32, .Bgra8, Extra { depth, smaller: true })?
+            defer t.close()
+            assert fill(mut t, Color { b: 1.0 })?
+            t.fill_smaller()?
+            let .Some(f) = t.begin(Color {}) else { assert false; return }
+            f.use_pipeline(p)
+            f.set_floats(0, [1.0f32, 0.0, 0.0, 1.0])
+            f.draw(0, 6)
+            f.finish()?
+            assert pixel(seen_small(d, t, "show_plain", 2, 1)?, 2, 0, 0) == (0, 0, 255, 255)
+            assert pixel(seen_small(d, t, "show_best", 2, 1)?, 2, 0, 0) == (255, 0, 0, 255)
+            t.fill_smaller()?
+            let all = seen_small(d, t, "show_best", 2, 1)?
+            assert pixel(all, 2, 0, 0) == (0, 0, 255, 255)
+            assert pixel(all, 2, 1, 0) == (0, 0, 0, 255)
+        }
+        assert (try { d.texture_with(4, 4, .R8, Extra { depth: true, smaller: true })?.close(); "" } catch { e => e.what }) == "a texture of R8 can't be drawn on"
+    }
+}
+
+test "smaller copies are filled in turn with writing and frames" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(SMALLER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "show_best", .Bgra8)?
+        defer p.close()
+        // Large enough for the chip to be busy with one while the next is on its way.
+        let t = d.texture_with(1024, 1024, .R8, Extra { smaller: true })?
+        defer t.close()
+        let to = d.texture(1, 1, .Bgra8)?
+        defer to.close()
+        let kept = d.texture(1, 1, .Bgra8)?
+        defer kept.close()
+        for i in 0u64..20 {
+            t.write(Vec.filled(1024 * 1024, (i * 10).to_u8()))?
+            t.fill_smaller()?
+            // The one before the last is kept, and more is written after it.
+            for one in [i == 18, i == 19] {
+                if !one { continue }
+                let frame: Option<Frame> = if i == 18 { kept.begin(Color {}) } else { to.begin(Color {}) }
+                if move frame is .Some(f) {
+                    f.use_pipeline(p)
+                    f.set_texture(0, t)
+                    f.set_floats(0, [1.0f32, 1.0])
+                    f.draw(0, 3)
+                    f.finish()?
+                }
+            }
+        }
+        assert pixel(seen(d, kept)?, 1, 0, 0) == (0, 0, 180, 255)
+        assert pixel(seen(d, to)?, 1, 0, 0) == (0, 0, 190, 255)
+
+        // A frame that had begun shows those that were filled before it was finished.
+        let late = d.target(1, 1, .Bgra8)?
+        defer late.close()
+        let .Some(f) = late.begin(Color {}) else { assert false; return }
+        f.use_pipeline(p)
+        f.set_texture(0, t)
+        f.set_floats(0, [1.0f32, 1.0])
+        f.draw(0, 3)
+        let filled = try { t.write(Vec.filled(1024 * 1024, 7u8))?; t.fill_smaller()? }
+        f.finish()?
+        filled?
+        assert pixel(late.read(), 1, 0, 0).2 == 7
+    }
+}
+
+test "every format can have smaller copies, and so can every size" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb, .R16, .Rg16, .Rgba16Float] {
+            let t = d.texture_with(2, 2, format, Extra { smaller: true })?
+            defer t.close()
+            // The upper two pixels are full, and the lower two are empty. 0x3c00 is 1.0.
+            let numbers: u64 = 4 * format.pixel_bytes() / 2
+            if format is .Rgba16Float {
+                let halves: Vec<u16> = Vec.filled(numbers, 0u16)
+                for i in 0u64..numbers / 2 { halves[i] = 0x3c00 }
+                t.write_shorts(halves)?
+            } else {
+                let bytes: Vec<u8> = Vec.filled(numbers * 2, 0u8)
+                for i in 0u64..numbers { bytes[i] = 255 }
+                t.write(bytes)?
+            }
+            t.fill_smaller()?
+            assert is_near(pixel(seen_small(d, t, "show_best", 1, 1)?, 1, 0, 0).2, 128)
+        }
+        // 0x80 is about a fifth of the light, and half of that is left. The numbers' own average would be 13.
+        let light = d.texture_with(2, 1, .Bgra8Srgb, Extra { smaller: true })?
+        defer light.close()
+        light.write_colors([0xff80_8080u32, 0xff00_0000])?
+        light.fill_smaller()?
+        assert is_near(pixel(seen_small(d, light, "show_best", 1, 1)?, 1, 0, 0).2, 27)
+
+        for (w, h, copies) in [(1u32, 1u32, 1u64), (1, 9, 4), (5, 3, 3), (300, 1, 9), (16384, 1, 15)] {
+            let t = d.texture_with(w, h, .R8, Extra { smaller: true })?
+            defer t.close()
+            assert ask(t.raw, c"mipmapLevelCount") == copies
+            t.write(Vec.filled(w.to_u64() * h.to_u64(), 200u8))?
+            t.fill_smaller()?
+            assert is_near(pixel(seen_small(d, t, "show_best", 1, 1)?, 1, 0, 0).2, 200)
+        }
+        assert (try { d.texture_with(16385, 1, .R8, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")
+    }
+}
+
 priv fn told(mut i: Input) -> Vec<Event> { std.mem.take(mut i.events) }
 
 test "keys that are held are known, and only those go up" {

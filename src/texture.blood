@@ -29,9 +29,21 @@ priv fn texture_number(f: TextureFormat) -> u64 {
 @derive(Copy, Eq, Show)
 pub struct Part { pub x: u32 = 0, pub y: u32 = 0, pub w: u32, pub h: u32 }
 
+/// What a texture has besides its pixels.
+@derive(Copy, Eq, Show)
+pub struct Extra {
+    /// How near each pixel is, for what's drawn on it, as `surface_with_depth` has it. Shaders only read the colours.
+    pub depth: bool = false
+    /// Smaller copies of the picture, each half as wide and high as the one before, down to a single pixel. A shader can read
+    /// those where it draws the texture small, which then doesn't flicker when it moves. They take a third more memory.
+    ///
+    /// They only change with `fill_smaller`.
+    pub smaller: bool = false
+}
+
 /// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
 ///
-/// `depth` is only there if it was made with that, to be drawn on.
+/// `depth` is only there if it was made with that, to be drawn on, and `smaller` says whether it has smaller copies.
 pub linear struct Texture {
     priv raw: u64
     priv depth: u64
@@ -39,6 +51,7 @@ pub linear struct Texture {
     priv h: u32
     priv format: TextureFormat
     priv rooms: Rooms
+    priv smaller: bool = false
 }
 
 /// The longest row that Metal copies from, in pixels.
@@ -46,19 +59,27 @@ priv const LONGEST_ROW: u64 = 32767
 
 /// Makes a texture. What's in it is not defined until all of it has been written, or it has been drawn on.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
-    if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
-    // Shaders read it, some can be drawn on too, and it's in the chip's own memory.
-    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, if format.is_drawable() { 5 } else { 1 }, 2)
-    if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
-    Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d) }
+    d.texture_with(w, h, format, Extra {})?
 }
 
 /// The same with depth for what's drawn on it, as `surface_with_depth` has it. Shaders only read the colours.
 pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: TextureFormat) -> Texture needs { Mac } fails { Error } {
-    if !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
-    let t = d.texture(w, h, format)?
-    t.depth = new_depth(d.raw, w, h)
-    if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
+    d.texture_with(w, h, format, Extra { depth: true })?
+}
+
+/// The same, with all that can be chosen, such as smaller copies for where it's drawn small. What's in those is not defined
+/// until the first `fill_smaller`.
+pub fn Device.texture_with(d: Device, w: u32, h: u32, format: TextureFormat, extra: Extra) -> Texture needs { Mac } fails { Error } {
+    if extra.depth && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
+    // Shaders read it, some can be drawn on too, and it's in the chip's own memory.
+    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, extra.smaller, if format.is_drawable() { 5 } else { 1 }, 2)
+    if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
+    let t: Texture = Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d), smaller: extra.smaller }
+    if extra.depth {
+        t.depth = new_depth(d.raw, w, h)
+        if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
+    }
     move t
 }
 
@@ -75,7 +96,7 @@ pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
 /// others can't be drawn on.
 ///
 /// It goes as with `write`: frames that were finished before this one still show the old picture, and those that are
-/// finished after it the new one, also if they had begun.
+/// finished after it the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`.
 pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.is_drawable() {
     let pool: u64 = open_pool()
     let frame: Option<Frame> = start(t.rooms.queue, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
@@ -86,7 +107,8 @@ pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac 
 /// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
 ///
 /// The pixels are copied, and this doesn't wait for the chip. Frames that were finished before still show the old picture,
-/// and those that are finished after it the new one, also if they had begun.
+/// and those that are finished after it the new one, also if they had begun. Smaller copies stay as they were until
+/// `fill_smaller`, and so they do with all that write below.
 pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Mac } fails { Error } {
     t.write_part(Part { w: t.w, h: t.h }, pixels, t.w.to_u64() * t.format.pixel_bytes())?
 }
@@ -181,17 +203,44 @@ priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Ma
     if encoder == 0 { fail Error { what: "Metal didn't take the pixels" } }
 }
 
-/// Hands a texture to both shaders, as `[[texture(index)]]`. The shader says how it's read, with a `constexpr sampler`.
+/// Makes the smaller copies again, all of them from the whole picture, for a texture made with `Extra { smaller: true }`.
+///
+/// Nothing else changes them: after `write`, `write_part` and the like, or a frame drawn on the texture, they still show what
+/// was there before. Call this once after the last of those, and before the frame that shows it is finished. It doesn't wait
+/// for the chip, and goes in turn with writing and drawing.
+///
+/// A pixel of a copy is the average of those it stands for, as light with `Bgra8Srgb` and as numbers with the others. That has
+/// no meaning for places in a palette.
+pub fn Texture.fill_smaller(mut t: Texture) needs { Mac } fails { Error } requires t.smaller {
+    // A single pixel has none, and Metal doesn't take it.
+    if t.w == 1 && t.h == 1 { return }
+    if !(std.os.target() is .MacOs) { return }
+    let pool: u64 = open_pool()
+    let commands: u64 = ask(t.rooms.queue, c"commandBuffer")
+    let encoder: u64 = ask(commands, c"blitCommandEncoder")
+    if encoder != 0 {
+        let _ = tell(encoder, c"generateMipmapsForTexture:", t.raw)
+        let _ = ask(encoder, c"endEncoding")
+        let _ = ask(commands, c"commit")
+    }
+    close_pool(pool)
+    if encoder == 0 { fail Error { what: "Metal didn't make the smaller copies" } }
+}
+
+/// Hands a texture to both shaders, as `[[texture(index)]]`. The shader says how it's read, with a `constexpr sampler`. That
+/// only reads smaller copies if it has a `mip_filter`: `nearest` for the one that fits best, or `linear` for a mix of two.
+///
 /// While a texture is drawn on, that frame can't read it.
 pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Mac } requires index < 31 && t.raw != f.onto.texture {
     let _ = tell_4(f.encoder, c"setVertexTexture:atIndex:", t.raw, index, 0, 0)
     let _ = tell_4(f.encoder, c"setFragmentTexture:atIndex:", t.raw, index, 0, 0)
 }
 
-/// Memory for a picture, with Metal's own numbers for its format, what it's for and where it is. 0 if there is none.
-priv fn new_texture(device: u64, format: u64, w: u32, h: u32, usage: u64, storage: u64) -> u64 needs { Mac } {
+/// Memory for a picture, and for smaller copies of it if it says so, with Metal's own numbers for its format, what it's for and
+/// where it is. 0 if there is none.
+priv fn new_texture(device: u64, format: u64, w: u32, h: u32, smaller: bool, usage: u64, storage: u64) -> u64 needs { Mac } {
     let pool: u64 = open_pool()
-    let about: u64 = tell_4(class(c"MTLTextureDescriptor"), c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:", format, w.to_u64(), h.to_u64(), 0)
+    let about: u64 = tell_4(class(c"MTLTextureDescriptor"), c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:", format, w.to_u64(), h.to_u64(), if smaller { 1 } else { 0 })
     let _ = tell(about, c"setUsage:", usage)
     let _ = tell(about, c"setStorageMode:", storage)
     let raw: u64 = tell(device, c"newTextureWithDescriptor:", about)
