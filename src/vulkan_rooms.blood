@@ -16,7 +16,7 @@ priv fn vk_new_rooms(d: VkDevice) -> VkRooms { VkRooms { base: d.base, chip: d.c
 
 /// Sends what waits, waits until the chip is done, and lets go of all of them.
 priv fn vk_close_rooms(rooms: VkRooms) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let base: VkBase = rooms.base
     // What waits can use the memory, or what these rooms were for. If it can't be sent, it doesn't, but what went before does.
     let _ = try { vk_send_line(base)?; vk_wait_all(base) } catch { Error { .. } => vk_wait_all(base) }
@@ -28,7 +28,7 @@ priv fn vk_close_rooms(rooms: VkRooms) needs { Vulkan } {
 }
 
 priv fn vk_drop_buffer(device: u64, buffer: u64, memory: u64) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     Vulkan.destroy_buffer(device, buffer, 0)
     Vulkan.free_memory(device, memory, 0)
 }
@@ -38,7 +38,7 @@ priv fn vk_room_trip(room: VkRoom) -> u64 needs { Vulkan } { if room.pools == 0 
 
 /// Finds memory for `size` bytes that the chip isn't still copying from.
 priv fn vk_find_room(mut rooms: VkRooms, size: u64) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let base: VkBase = rooms.base
     let n: u64 = rooms.all.len()
     let (best, first, oldest): (u64, u64, u64) = (n, 0, VK_LATER)
@@ -67,7 +67,7 @@ priv fn vk_find_room(mut rooms: VkRooms, size: u64) -> u64 needs { Vulkan } fail
 
 /// Gives a room that isn't used memory for `size` bytes.
 priv fn vk_grow_room(mut rooms: VkRooms, index: u64, size: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let device: u64 = rooms.base.device
     let room: VkRoom = rooms.all[index]
     vk_drop_buffer(device, room.buffer, room.memory)

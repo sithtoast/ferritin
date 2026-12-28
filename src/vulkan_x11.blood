@@ -1,0 +1,71 @@
+/// The windows of X11 on Linux that Vulkan draws in, as part of the experiment. The program opens them: Ferritin opens none
+/// there so far. With Wayland they are those that Xwayland shows.
+///
+/// A window's number is the same for everyone who talks to an X server. So Ferritin has a connection of its own, through
+/// libxcb, and doesn't need the program's. It's opened with the first surface of a device, and lasts as long as the device, as
+/// drivers keep what they know of it. All that Ferritin asks for there is how big a window is, and whether it's shown.
+///
+/// Not Xlib: that ends the program if a window is gone.
+namespace ferritin
+
+/// Where the address of the connection is, after `vulkan_line.blood`'s: 0 until there is one.
+priv const VK_X: u64 = VK_ROOM + VK_LINE
+
+/// `libxcb.so.1`, with a 0 after it.
+priv const XCB_LIBRARY: [u8; 12] = [108, 105, 98, 120, 99, 98, 46, 115, 111, 46, 49, 0]
+
+/// Opens a connection to the X server that `DISPLAY` names.
+priv fn vk_connect() -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux) { return 0 }
+    let library: u64 = Vulkan.open_library(XCB_LIBRARY, 2)
+    if library == 0 { fail Error { what: "this Linux has no libxcb" } }
+    if !vk_fill_table(library, Vulkan.x_table()) { fail Error { what: "this Linux has a libxcb that is too old" } }
+    let x: u64 = Vulkan.x_connect(0, 0)
+    // There is always something to let go of, also if it didn't work.
+    if Vulkan.x_broken(x) != 0 { Vulkan.x_disconnect(x); fail Error { what: "there is no X server to show windows" } }
+    x
+}
+
+/// The connection of a device, which this opens if there is none yet. Always 0 on Windows, which needs none.
+priv fn vk_connection(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux) { return 0 }
+    let x: u64 = vk_word(base.room + VK_X)
+    if x == 0 { x = vk_connect()?; vk_set_word(base.room + VK_X, x) }
+    x
+}
+
+/// Ends it. The device and what Vulkan has of it have to be gone.
+priv fn vk_drop_connection(room: u64) needs { Vulkan } {
+    if !(std.os.target() is .Linux) { return }
+    let x: u64 = vk_word(room + VK_X)
+    if x != 0 { Vulkan.x_disconnect(x) }
+}
+
+/// Whether there is such a window, whether it's shown, and how big it is inside.
+@derive(Copy)
+priv struct XWindow { there: bool = false, shown: bool = false, w: u32 = 0, h: u32 = 0 }
+
+priv fn vk_x_window(x: u64, window: u64) -> XWindow needs { Vulkan } {
+    if !(std.os.target() is .Linux) || x == 0 || window == 0 || window > 0xffff_ffff { return XWindow {} }
+    // Both questions go together, and the answers come in the same order. Each is memory of ours then, and so is what went wrong.
+    let id: u32 = window.to_u32()
+    let first: u32 = Vulkan.x_ask_shown(x, id)
+    let second: u32 = Vulkan.x_ask_size(x, id)
+    let wrong: u64 = 0
+    let shown: u64 = Vulkan.x_shown(x, first, mut wrong)
+    Vulkan.free(wrong)
+    wrong = 0
+    let size: u64 = Vulkan.x_size(x, second, mut wrong)
+    Vulkan.free(wrong)
+    let it: XWindow = XWindow {}
+    if shown != 0 && size != 0 {
+        // Whether it's shown is the byte 26 on, and that's 2 if all that it's in is shown too. The size is two numbers of
+        // 16 bits, 16 bytes on.
+        let state: u64 = (vk_word(shown + 24) >> 16) & 0xff
+        let sides: u64 = vk_word(size + 16)
+        it = XWindow { there: true, shown: state == 2, w: (sides & 0xffff).to_u32(), h: ((sides >> 16) & 0xffff).to_u32() }
+    }
+    Vulkan.free(shown)
+    Vulkan.free(size)
+    it
+}

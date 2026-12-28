@@ -31,13 +31,13 @@ priv fn vk_next(mut s: VkSurface) -> VkFrame needs { Vulkan } fails { Error } {
 }
 
 test "small writes wait for the next frame, and go with it, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
-        let window: u64 = vk_a_window(200, 150)?
-        defer vk_end_window(window)
-        let s = d.surface(window)?
+        let window = vk_a_window(200, 150)?
+        defer vk_test_close(window)
+        let s = d.surface(window.raw)?
         defer s.close()
         let on = d.texture(2, 2, .Bgra8)?
         defer on.close()
@@ -73,7 +73,7 @@ test "small writes wait for the next frame, and go with it, with Vulkan" {
 }
 
 test "smaller copies are filled together with what was written, and are 0 before that, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -124,7 +124,7 @@ priv fn vk_copy_at(d: VkDevice, p: VkPipeline, t: VkTexture, side: u32) -> u8 ne
 
 // A new texture's memory is often 0 without being cleared. So this makes one new again that has something in every copy.
 test "a new texture has all of its smaller copies cleared, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -143,7 +143,7 @@ test "a new texture has all of its smaller copies cleared, with Vulkan" {
 }
 
 test "a large write goes at once, and takes along what waits, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -170,7 +170,7 @@ test "a large write goes at once, and takes along what waits, with Vulkan" {
 }
 
 test "a program that writes and never draws doesn't pile up memory, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -192,7 +192,7 @@ test "a program that writes and never draws doesn't pile up memory, with Vulkan"
 }
 
 test "all can be closed while writes wait, in any order, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         for order in 0u64..4 {
             let d = open_vulkan()?
@@ -238,7 +238,7 @@ test "all can be closed while writes wait, in any order, with Vulkan" {
 }
 
 test "writes between frames that are open at once show in those that are finished later, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -272,7 +272,7 @@ test "writes between frames that are open at once show in those that are finishe
 }
 
 test "two frames of one texture can be open at once, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -293,13 +293,13 @@ test "two frames of one texture can be open at once, with Vulkan" {
 }
 
 test "a window's next picture waits until the one before is drawn, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
-        let window: u64 = vk_a_window(200, 150)?
-        defer vk_end_window(window)
-        let s = d.surface(window)?
+        let window = vk_a_window(200, 150)?
+        defer vk_test_close(window)
+        let s = d.surface(window.raw)?
         defer s.close()
         for _ in 0u64..5 {
             vk_next(mut s)?.finish()?
@@ -323,7 +323,7 @@ priv fn vk_draw_slowly(mut to: VkTexture, from: VkTexture, p: VkPipeline) needs 
 }
 
 test "there can be more trips to the chip than it keeps up with, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()

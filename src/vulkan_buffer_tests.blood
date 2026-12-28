@@ -1,4 +1,4 @@
-/// Has Vulkan's shaders read buffers, goes by depth, and looks at the pixels. These need Windows, and pass elsewhere without
+/// Has Vulkan's shaders read buffers, goes by depth, and looks at the pixels. These need Windows or Linux, and pass elsewhere without
 /// drawing anything.
 namespace ferritin
 
@@ -69,7 +69,7 @@ priv fn vk_block(left: f32, right: f32, far: f32, r: f32, g: f32, b: f32) -> Vec
 }
 
 test "Vulkan draws corners from a buffer, in the order that another says" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -108,7 +108,7 @@ test "Vulkan draws corners from a buffer, in the order that another says" {
 }
 
 test "Vulkan replaces part of a buffer, and only that" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -136,7 +136,7 @@ test "Vulkan replaces part of a buffer, and only that" {
 }
 
 test "Vulkan hands shaders four buffers, and nothing where there is none" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -178,7 +178,7 @@ test "Vulkan hands shaders four buffers, and nothing where there is none" {
 }
 
 test "Vulkan refuses buffers and writes that don't fit" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -211,7 +211,7 @@ priv fn vk_red_then_blue(mut f: VkFrame, p: VkPipeline, q: VkPipeline, b: VkBuff
 }
 
 test "with Vulkan, what's further away stays hidden, unless the pipeline says otherwise" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -240,7 +240,7 @@ test "with Vulkan, what's further away stays hidden, unless the pipeline says ot
 }
 
 test "a texture can have depth to be drawn on, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()

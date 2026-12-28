@@ -20,11 +20,23 @@ pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u
 priv const VK_OUT_OF_DATE: i32 = -1000001004
 /// The same, but they can still be shown.
 priv const VK_SUBOPTIMAL: i32 = 1000001003
+/// The window is gone.
+priv const VK_LOST: i32 = -1000000000
 /// How long to wait for the chip or the display, in nanoseconds: a second.
 priv const VK_PATIENCE: u64 = 1000000000
 
-/// Draws in `window`, a `HWND` that the program opened, from the next `begin` on. That can be in any thread, while the window's
-/// own goes on to handle its messages.
+/// Whether that's what Vulkan answers. On Linux a window can go at any moment, also right after the X server said that it's
+/// there. That's no mistake of the program's, and the next `begin` has nothing to draw on.
+priv fn vk_is_lost(result: i32) -> bool { std.os.target() is .Linux && result == VK_LOST }
+
+/// Draws in `window`, which the program opened, from the next `begin` on. That is a `HWND` on Windows, and on Linux the number
+/// of a window of X11.
+///
+/// It can be in any thread, while the window's own goes on to handle its messages.
+///
+/// On Linux this asks the X server by itself. So the server has to have heard of the window, which it has once it answered the
+/// program something else, as with `XSync`. The window needs the screen's usual colours, as one has that takes them from its
+/// parent.
 ///
 /// What Windows draws itself, as `SetDIBitsToDevice` does, may never show again in a window that this has drawn in, also after
 /// `close`. A program that wants to go back to that gives this a child window, and hides it then.
@@ -41,9 +53,15 @@ priv fn vk_open_surface(d: VkDevice, window: u64, depth: bool) -> VkSurface need
 }
 
 priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
-    if Vulkan.is_window(s.window) == 0 { fail Error { what: "there is no window ${s.window}" } }
-    vk_check(Vulkan.create_surface(s.instance, VkSurfaceInfo { program: Vulkan.program(0), window: s.window }, 0, mut s.surface), "draw in a window")?
+    if !(std.os.target() is .Linux | .Windows) { return }
+    let x: u64 = vk_connection(s.base)?
+    if !vk_is_window(x, s.window) { fail Error { what: "there is no window ${s.window}" } }
+    let made: i32 = match std.os.target() {
+        .Linux => Vulkan.create_x_surface(s.instance, XcbSurfaceInfo { connection: x, window: s.window.to_u32() }, 0, mut s.surface)
+        .Windows => Vulkan.create_surface(s.instance, VkSurfaceInfo { program: Vulkan.program(0), window: s.window }, 0, mut s.surface)
+        _ => -1
+    }
+    vk_check(made, "draw in a window")?
     let yes: u32 = 0
     vk_check(Vulkan.shows(s.chip, family, s.surface, mut yes), "ask about a window")?
     if yes == 0 { fail Error { what: "the graphics chip can't show anything in a window" } }
@@ -62,7 +80,7 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
 }
 
 pub fn VkSurface.close(move s: VkSurface) needs { Vulkan } {
-    if std.os.target() is .Windows {
+    if std.os.target() is .Linux | .Windows {
         vk_drop_pictures(mut s)
         let device: u64 = s.base.device
         Vulkan.destroy_chain(device, s.chain, 0)
@@ -74,8 +92,21 @@ pub fn VkSurface.close(move s: VkSurface) needs { Vulkan } {
     let VkSurface { .. } = move s
 }
 
-/// How big a window is inside. Both are 0 while it's minimized, and once it's gone.
-priv fn vk_inside(window: u64) -> (u32, u32) needs { Vulkan } {
+/// Whether there is such a window. `x` is the connection on Linux, and 0 on Windows.
+priv fn vk_is_window(x: u64, window: u64) -> bool needs { Vulkan } {
+    match std.os.target() {
+        .Linux => vk_x_window(x, window).there
+        .Windows => Vulkan.is_window(window) != 0
+        _ => false
+    }
+}
+
+/// How big a window is inside. Both are 0 once it's gone, on Windows also while it's minimized, and on Linux while it's hidden.
+priv fn vk_inside(x: u64, window: u64) -> (u32, u32) needs { Vulkan } {
+    if std.os.target() is .Linux {
+        let it: XWindow = vk_x_window(x, window)
+        return if it.shown { (it.w, it.h) } else { (0, 0) }
+    }
     let edges: [i32; 4] = [0; 4]
     if !(std.os.target() is .Windows) || Vulkan.inside(window, mut edges) == 0 { return (0, 0) }
     (edges[2].to_u32(), edges[3].to_u32())
@@ -83,7 +114,7 @@ priv fn vk_inside(window: u64) -> (u32, u32) needs { Vulkan } {
 
 /// Waits until the chip is done, and lets go of what belongs to the pictures, but not of the pictures.
 priv fn vk_drop_pictures(mut s: VkSurface) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let _ = Vulkan.wait(s.base.queue)
     for shot in s.shots {
         Vulkan.destroy_framebuffer(s.base.device, shot.framebuffer, 0)
@@ -97,14 +128,16 @@ priv fn vk_drop_pictures(mut s: VkSurface) needs { Vulkan } {
 
 /// Makes pictures of the size that the window has now. There are none if it has no size.
 priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let device: u64 = s.base.device
     // Until there are some that fit.
     s.stale = true
     vk_drop_pictures(mut s)
     // The fewest and most pictures, the size now, the smallest and biggest, layers, turns, the turn now, and two more.
     let about: [u32; 13] = [0; 13]
-    vk_check(Vulkan.surface_about(s.chip, s.surface, mut about), "ask about a window")?
+    let asked: i32 = Vulkan.surface_about(s.chip, s.surface, mut about)
+    if vk_is_lost(asked) { return }
+    vk_check(asked, "ask about a window")?
     s.w = about[2]
     s.h = about[3]
     if s.w == 0 || s.h == 0 { return }
@@ -115,6 +148,7 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
     let made: i32 = Vulkan.create_chain(device, VkChainInfo { surface: s.surface, count, w: s.w, h: s.h, turn: about[10], old }, 0, mut chain)
     s.chain = chain
     Vulkan.destroy_chain(device, old, 0)
+    if vk_is_lost(made) { return }
     vk_check(made, "make pictures for a window")?
 
     let images: [u64; 16] = [0; 16]
@@ -143,8 +177,8 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
 /// until the display is ready for one, up to a second. There is none while the window has no size, once it's gone, and now
 /// and then when it changes: what should be shown then has to be drawn again later.
 pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return .None }
-    let (w, h) = vk_inside(s.window)
+    if !(std.os.target() is .Linux | .Windows) { return .None }
+    let (w, h) = vk_inside(vk_connection(s.base)?, s.window)
     if w == 0 || h == 0 { return .None }
     let base: VkBase = s.base
     let done: i32 = vk_wait_trip(base, vk_word(vk_trip_at(s.pools)), VK_PATIENCE)
@@ -156,7 +190,7 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs 
 
     let index: u32 = 0
     let next: i32 = Vulkan.next_image(base.device, s.chain, VK_PATIENCE, s.there, 0, mut index)
-    if next == VK_OUT_OF_DATE { s.stale = true; return .None }
+    if next == VK_OUT_OF_DATE || vk_is_lost(next) { s.stale = true; return .None }
     vk_check(next, "get a window's next picture")?
     if next == VK_SUBOPTIMAL { s.stale = true } else if next != 0 { return .None }
     let shot: VkShot = s.shots[index.to_u64()]
@@ -167,11 +201,11 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs 
 
 /// Has the chip draw the picture, and then the display show it. `pools` are those of the frame.
 priv fn vk_show(base: VkBase, shown: VkShown, commands: u64, pools: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     vk_check(Vulkan.end(commands), "end a picture")?
     vk_set_word(vk_trip_at(pools), vk_send(base, commands, shown, "draw a picture")?)
     let list: u64 = Vulkan.put_words(base.room, [shown.drawn, shown.chain, shown.index.to_u64()], 24)
     let result: i32 = Vulkan.present(base.queue, VkPresentInfo { waits: list, chains: list + 8, indices: list + 16 })
     // The next `begin` sees that too, and makes new ones.
-    if result != VK_OUT_OF_DATE { vk_check(result, "show a picture")? }
+    if result != VK_OUT_OF_DATE && !vk_is_lost(result) { vk_check(result, "show a picture")? }
 }

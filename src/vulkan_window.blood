@@ -3,6 +3,8 @@
 ///
 /// Windows wants a function to call for each window. This gives it Windows' own, as every program that fetches this package
 /// would have to allow one of ours. So we don't hear when someone closes the window: it's just gone.
+///
+/// On Linux there are none so far, and `VkDevice.surface` draws in one that the program has.
 namespace ferritin
 
 /// A window, and what it shows. Release it with `close`, before its device.
@@ -21,6 +23,7 @@ pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow need
 pub fn VkDevice.window_with_depth(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, true)? }
 
 priv fn vk_open_window(d: VkDevice, title: str, w: u32, h: u32, depth: bool) -> VkWindow needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only opens windows on macOS and Windows so far" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a window can't be $w by $h" } }
     let raw: u64 = vk_new_window(d.base.room, title, w.to_i32(), h.to_i32())?
     errdefer vk_end_window(raw)
@@ -92,7 +95,7 @@ pub fn VkWindow.poll(mut win: VkWindow) -> bool needs { Vulkan } {
 }
 
 /// How many pixels the window has inside. Both are 0 while it's minimized, and once it's closed.
-pub fn VkWindow.size(win: VkWindow) -> (u32, u32) needs { Vulkan } { vk_inside(win.raw) }
+pub fn VkWindow.size(win: VkWindow) -> (u32, u32) needs { Vulkan } { vk_inside(0, win.raw) }
 
 /// Windows' own number for the window.
 pub fn VkWindow.number(win: VkWindow) -> u64 { win.raw }

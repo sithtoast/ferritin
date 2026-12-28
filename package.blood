@@ -14,7 +14,9 @@ Package {
             "memcpy", "pthread_main_np",
             "CGAssociateMouseAndMouseCursorPosition", "CGColorSpaceCreateWithName", "CGWarpMouseCursorPosition",
             "ferritin_window_closing",
-            // Only on Windows.
+            // Only on Linux.
+            "dlopen", "dlsym", "ferritin_vkCreateXcbSurfaceKHR", "ferritin_xcb_*",
+            // Only on Windows, but for what is Vulkan's, which Linux has too.
             "AdjustWindowRectExForDpi", "ClientToScreen", "ClipCursor", "CreateWindowExW", "DefWindowProcW",
             "DestroyWindow", "DispatchMessageW", "GetCapture", "GetClientRect", "GetCursorPos", "GetDpiForWindow",
             "GetFocus", "GetForegroundWindow", "GetKeyState", "GetModuleHandleW", "GetProcAddress", "GetRawInputData",
@@ -53,6 +55,8 @@ Package {
             "ferritin_vkResetFences", "ferritin_vkUpdateDescriptorSets", "ferritin_vkWaitForFences",
         ]
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
+        // Each processor's linker takes the one that is for it.
+        linux: Link { libs: ["ferritin-vulkan", "dl"], lib_dirs: ["lib/linux-x64", "lib/linux-arm64"] }
         windows: Link { libs: ["ferritin-vulkan", "user32"], lib_dirs: ["lib"] }
     }
 }

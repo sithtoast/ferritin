@@ -1,4 +1,4 @@
-/// Has Vulkan's shaders read textures, and looks at the pixels. These need Windows, and pass elsewhere without drawing
+/// Has Vulkan's shaders read textures, and looks at the pixels. These need Windows or Linux, and pass elsewhere without drawing
 /// anything.
 namespace ferritin
 
@@ -101,7 +101,7 @@ priv fn vk_shown(d: VkDevice, w: u32, h: u32, fragment: str, floats: [f32], t: V
 }
 
 test "Vulkan shows textures of each format" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -140,7 +140,7 @@ test "Vulkan shows textures of each format" {
 }
 
 test "Vulkan writes parts of a texture" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -160,7 +160,7 @@ test "Vulkan writes parts of a texture" {
 }
 
 test "Vulkan reads a texture in four ways" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -180,7 +180,7 @@ test "Vulkan reads a texture in four ways" {
 }
 
 test "Vulkan hands shaders four textures, and nothing where there is none" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -220,7 +220,7 @@ test "Vulkan hands shaders four textures, and nothing where there is none" {
 }
 
 test "with Vulkan, textures and buffers that share a set are nothing where there is none" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -255,7 +255,7 @@ test "with Vulkan, textures and buffers that share a set are nothing where there
 }
 
 test "frames show what was written before they were finished, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -290,7 +290,7 @@ test "frames show what was written before they were finished, with Vulkan" {
 priv fn vk_paint(mut t: VkTexture, color: Color) needs { Vulkan } fails { Error } { t.begin(color)?.finish()? }
 
 test "Vulkan's shaders read what was drawn on a texture" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -329,7 +329,7 @@ test "Vulkan's shaders read what was drawn on a texture" {
 }
 
 test "a frame shows what was drawn on a texture before it was finished, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -371,7 +371,7 @@ priv fn vk_draw_from(mut to: VkTexture, from: VkTexture, p: VkPipeline) needs { 
 }
 
 test "textures that are drawn from each other go in turn, with Vulkan" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -391,7 +391,7 @@ test "textures that are drawn from each other go in turn, with Vulkan" {
 }
 
 test "Vulkan says what's wrong with textures and what's written" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()

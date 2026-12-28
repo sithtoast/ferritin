@@ -31,7 +31,7 @@ priv fn vk_trip_at(pools: u64) -> u64 { pools + VK_POOLS * 8 }
 
 /// Makes the list of pools, with none in it, and none used.
 priv fn vk_new_pools() -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let at: u64 = Vulkan.room(VK_POOLS * 8 + 8)
     if at == 0 { fail Error { what: "there was no memory" } }
     Vulkan.put_words(at, [0u64; 21], VK_POOLS * 8 + 8)
@@ -39,7 +39,7 @@ priv fn vk_new_pools() -> u64 needs { Vulkan } fails { Error } {
 
 /// Lets go of the pools, and of the list. The chip has to be done with them.
 priv fn vk_drop_pools(device: u64, pools: u64) needs { Vulkan } {
-    if !(std.os.target() is .Windows) || pools == 0 { return }
+    if !(std.os.target() is .Linux | .Windows) || pools == 0 { return }
     let all: [u64; 20] = [0; 20]
     let _ = Vulkan.get_words(mut all, pools, VK_POOLS * 8)
     for pool in all { if pool != 0 { Vulkan.destroy_set_pool(device, pool, 0) } }
@@ -48,14 +48,14 @@ priv fn vk_drop_pools(device: u64, pools: u64) needs { Vulkan } {
 
 /// Makes a pool for `sets` sets with a buffer (7) and a picture (2) each.
 priv fn vk_new_shared_pool(base: VkBase, sets: u32, mut pool: u64) -> i32 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let sizes: u64 = Vulkan.put_words(base.room, [vk_two(7, sets), vk_two(2, sets)], 16)
     Vulkan.create_set_pool(base.device, VkSetPoolInfo { sets, count: 2, sizes }, 0, mut pool)
 }
 
 /// Makes a set of `size` bytes of a buffer, from its start on, and a texture.
 priv fn vk_new_shared(base: VkBase, pool: u64, buffer: u64, size: u64, view: u64, mut set: u64) -> i32 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let layouts: u64 = Vulkan.put_words(base.room, [base.numbers], 8)
     let result: i32 = Vulkan.create_set(base.device, VkSetInfo { pool, layouts }, mut set)
     if result < 0 { return result }
@@ -69,7 +69,7 @@ priv fn vk_new_shared(base: VkBase, pool: u64, buffer: u64, size: u64, view: u64
 /// Hands over what a frame now has for buffer `at` and the texture that goes with it. `own` is the set of the one that came
 /// last, which will do if the other isn't there.
 priv fn vk_hand_over(mut f: VkFrame, at: u64, own: u64) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     if f.shared.views[at] != 0 && f.shared.buffers[at] != 0 { f.shared.wants = f.shared.wants | (1u32 << at.to_u32()); return }
     Vulkan.use_sets(f.commands, 0, f.base.layout, (VK_FIRST_BUFFER + at).to_u32(), 1, [own], 0, 0)
 }
@@ -77,7 +77,7 @@ priv fn vk_hand_over(mut f: VkFrame, at: u64, own: u64) needs { Vulkan } {
 /// Makes the sets that the next draw wants. If there's no memory for one, that isn't drawn, and `finish` says so.
 priv fn vk_share(mut f: VkFrame) -> bool needs { Vulkan } {
     if f.shared.wants == 0 { return true }
-    if !(std.os.target() is .Windows) || f.shared.result < 0 { return false }
+    if !(std.os.target() is .Linux | .Windows) || f.shared.result < 0 { return false }
     for at in 0..VK_MOST_BUFFERS {
         if (f.shared.wants >> at.to_u32()) & 1 == 0 { continue }
         if f.shared.left == 0 { f.shared.result = vk_next_pool(mut f) }
@@ -94,7 +94,7 @@ priv fn vk_share(mut f: VkFrame) -> bool needs { Vulkan } {
 /// Goes on to the next pool: one of an earlier frame, which the chip is done with, or a new one.
 priv fn vk_next_pool(mut f: VkFrame) -> i32 needs { Vulkan } {
     // -1 is that there's no memory.
-    if !(std.os.target() is .Windows) || f.shared.used == VK_POOLS { return -1 }
+    if !(std.os.target() is .Linux | .Windows) || f.shared.used == VK_POOLS { return -1 }
     if f.shared.pools == 0 { f.shared.pools = try { vk_new_pools()? } catch { Error { .. } => 0 } }
     if f.shared.pools == 0 { return -1 }
     let place: u64 = f.shared.pools + f.shared.used * 8

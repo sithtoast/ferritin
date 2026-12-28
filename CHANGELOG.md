@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The experiment with Vulkan also draws on Linux, on x86-64 and ARM64, and so does `ferritin.any`: in a picture in memory, and with `surface` in a window of X11 that the program opened by itself, also with Wayland if Xwayland shows it. Ferritin opens no windows there yet, so `window` fails, and there are no keys and no mouse. A program also starts on a PC without Vulkan, where `open` fails. So far it was only tried on ARM64, with Vulkan that draws with the processor.
+- The example `guest` draws in a window of another program, on Linux and Windows.
+
 ## 0.3.1 - 2026-12-27
 
 - Textures can have smaller copies of themselves, or mipmaps, on macOS, so that they don't flicker where they're drawn small. `texture_with` makes such a texture, with `Extra { smaller: true }`, and `fill_smaller` fills the copies after the texture was written or drawn on. A shader reads them if its sampler has a `mip_filter`. Other textures stay as they were.

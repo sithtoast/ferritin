@@ -60,7 +60,7 @@ priv fn vk_format(f: TextureFormat) -> u32 { match f { .R8 => 9, .Rg8 => 16, .Bg
 
 /// Says what a set has in it, with the four ways to read, which `samplers` keeps.
 priv fn vk_say_sets(device: u64, room: u64, mut samplers: [u64; 4], mut layout: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     for i in 0..4u64 {
         let smooth: u32 = (i % 2).to_u32()
         // 2 stays at the edge, and 0 repeats.
@@ -105,7 +105,7 @@ pub fn VkDevice.texture_with(d: VkDevice, w: u32, h: u32, format: TextureFormat,
 }
 
 priv fn vk_texture(d: VkDevice, mut t: VkTexture, depth: bool) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let (device, room) = (t.rooms.base.device, t.rooms.base.room)
     let format: u32 = vk_format(t.format)
     // Shaders read it (4), pixels are copied to it (2), and some are drawn on (16). Drawing
@@ -154,7 +154,7 @@ priv fn vk_only_picture(move t: VkTexture) -> VkPicture needs { Vulkan } {
 }
 
 priv fn vk_drop_picture(device: u64, p: VkPicture) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     // Its sets go with it.
     Vulkan.destroy_set_pool(device, p.sets, 0)
     Vulkan.destroy_framebuffer(device, p.framebuffer, 0)
@@ -172,7 +172,7 @@ pub fn VkTexture.size(t: VkTexture) -> (u32, u32) { (t.w, t.h) }
 /// It goes as with `write`: frames that were finished before this one still show the old picture, and those that are
 /// finished after it the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`.
 pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan } fails { Error } requires t.format.is_drawable() {
-    if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
+    if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
     let base: VkBase = t.rooms.base
     let index: u64 = vk_find_room(mut t.rooms, 0)?
     if t.rooms.all[index].pools == 0 { t.rooms.all[index].pools = vk_new_pools()? }
@@ -190,7 +190,7 @@ pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan
 
 /// Has the chip draw on a texture, in turn with what reads it. `pools` are those of the frame.
 priv fn vk_drew(base: VkBase, commands: u64, image: u64, pools: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     // The picture, but not its smaller copies, ends ready to be copied (6), once that can begin (0x1000). Shaders (0x88, reading 0x20) want it their way (5).
     Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image })
     // Nothing uses them if this goes wrong.
@@ -211,7 +211,7 @@ pub fn VkTexture.write(mut t: VkTexture, pixels: [u8]) needs { Vulkan } fails { 
 /// Replaces part of the picture. A row of `pixels` starts `row` bytes after the one above it.
 pub fn VkTexture.write_part(mut t: VkTexture, part: Part, pixels: [u8], row: u64) needs { Vulkan } fails { Error } {
     let size: u64 = vk_needed(t, part, pixels.len(), row)?
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let room: u64 = vk_find_room(mut t.rooms, size)?
     let _ = Vulkan.put_bytes(t.rooms.all[room].at, pixels, size)
     t.rooms.all[room].trip = vk_fill(t, t.rooms.all[room].buffer, .Some(vk_part(t, part, row)), size)?
@@ -227,7 +227,7 @@ pub fn VkTexture.write_colors_part(mut t: VkTexture, part: Part, pixels: [u32], 
     if !(t.format is .Bgra8 | .Bgra8Srgb) { fail Error { what: "colours don't go in a texture of ${texture_name(t.format)}" } }
     if row > LONGEST_ROW { fail Error { what: "a row of $row pixels is too long" } }
     let size: u64 = vk_needed(t, part, pixels.len() * 4, row * 4)?
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let room: u64 = vk_find_room(mut t.rooms, size)?
     let _ = Vulkan.put_ints(t.rooms.all[room].at, pixels, size)
     t.rooms.all[room].trip = vk_fill(t, t.rooms.all[room].buffer, .Some(vk_part(t, part, row * 4)), size)?
@@ -254,7 +254,7 @@ priv fn vk_part(t: VkTexture, part: Part, row: u64) -> VkCopy {
 /// Has the chip copy `size` bytes of pixels from a `buffer`, in turn with what it draws. Without a `part` it makes the whole new
 /// texture 0, with its smaller copies. Gives the trip that it goes with.
 priv fn vk_fill(t: VkTexture, buffer: u64, part: Option<VkCopy>, size: u64) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let image: u64 = t.picture.image
     let commands: u64 = vk_begin_write(t.rooms.base)?
     let levels: u32 = if part is .Some(_) { 1 } else { vk_levels(t) }
@@ -284,7 +284,7 @@ priv fn vk_fill(t: VkTexture, buffer: u64, part: Option<VkCopy>, size: u64) -> u
 pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error } requires t.smaller {
     let levels: u32 = vk_levels(t)
     // A single pixel has none.
-    if !(std.os.target() is .Windows) || levels == 1 { return }
+    if !(std.os.target() is .Linux | .Windows) || levels == 1 { return }
     let image: u64 = t.picture.image
     let commands: u64 = vk_begin_write(t.rooms.base)?
     // It waits for what still reads and writes them, as a write does. What was in the copies (0) doesn't matter.
@@ -308,7 +308,7 @@ pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error }
 /// Hands a texture to both shaders, as number `index` of 8, and the start of this file says where they find it. Those that a frame wasn't given are all 0. While a texture is drawn on,
 /// that frame can't read it.
 pub fn VkFrame.set_texture(mut f: VkFrame, index: u64, t: VkTexture) needs { Vulkan } requires index < VK_MOST_TEXTURES && t.picture.image != f.image {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     if index < VK_FIRST_TEXTURES { Vulkan.use_sets(f.commands, 0, f.base.layout, index.to_u32(), 1, [t.picture.set], 0, 0); return }
     let at: u64 = VK_MOST_TEXTURES - 1 - index
     f.shared.views[at] = t.picture.view

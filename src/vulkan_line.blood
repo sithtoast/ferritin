@@ -26,12 +26,12 @@ priv const VK_LATER: u64 = 0xffff_ffff_ffff_ffff
 
 /// One of those numbers, at an address.
 priv fn vk_word(at: u64) -> u64 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let one: [u64; 1] = [0]
     let _ = Vulkan.get_words(mut one, at, 8)
     one[0]
 }
-priv fn vk_set_word(at: u64, n: u64) needs { Vulkan } { if std.os.target() is .Windows { let _ = Vulkan.put_words(at, [n], 8) } }
+priv fn vk_set_word(at: u64, n: u64) needs { Vulkan } { if std.os.target() is .Linux | .Windows { let _ = Vulkan.put_words(at, [n], 8) } }
 
 /// The same for this line.
 priv fn vk_line(base: VkBase, which: u64) -> u64 needs { Vulkan } { vk_word(base.room + VK_ROOM + which * 8) }
@@ -39,7 +39,7 @@ priv fn vk_set_line(base: VkBase, which: u64, n: u64) needs { Vulkan } { vk_set_
 
 /// Lets go of the fences. The commands go with their pool.
 priv fn vk_drop_line(base: VkBase) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     for i in 0..vk_line(base, VK_MADE) { Vulkan.destroy_fence(base.device, vk_line(base, VK_LIST + i * 3 + 1), 0) }
 }
 
@@ -57,7 +57,7 @@ priv fn vk_fence_of(base: VkBase, trip: u64) -> (u64, u64) needs { Vulkan } {
 /// Whether the chip is done with a trip.
 priv fn vk_is_done(base: VkBase, trip: u64) -> bool needs { Vulkan } {
     if trip <= vk_line(base, VK_DONE) { return true }
-    if !(std.os.target() is .Windows) || trip > vk_line(base, VK_SENT) { return false }
+    if !(std.os.target() is .Linux | .Windows) || trip > vk_line(base, VK_SENT) { return false }
     let (number, fence) = vk_fence_of(base, trip)
     if fence == 0 { return true }
     // 0 is done, and 1 is not yet.
@@ -70,7 +70,7 @@ priv fn vk_is_done(base: VkBase, trip: u64) -> bool needs { Vulkan } {
 /// doesn't wait for one that hasn't been sent, which is 2 too.
 priv fn vk_wait_trip(base: VkBase, trip: u64, nanoseconds: u64) -> i32 needs { Vulkan } {
     if vk_is_done(base, trip) { return 0 }
-    if !(std.os.target() is .Windows) || trip > vk_line(base, VK_SENT) { return 2 }
+    if !(std.os.target() is .Linux | .Windows) || trip > vk_line(base, VK_SENT) { return 2 }
     let (number, fence) = vk_fence_of(base, trip)
     let result: i32 = Vulkan.wait_fence(base.device, 1, [fence], 1, nanoseconds)
     if result == 0 { vk_set_line(base, VK_DONE, number) }
@@ -79,7 +79,7 @@ priv fn vk_wait_trip(base: VkBase, trip: u64, nanoseconds: u64) -> i32 needs { V
 
 /// Waits until the chip has done all that was sent.
 priv fn vk_wait_all(base: VkBase) -> i32 needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let result: i32 = Vulkan.wait(base.queue)
     if result >= 0 { vk_set_line(base, VK_DONE, vk_line(base, VK_SENT)) }
     result
@@ -87,7 +87,7 @@ priv fn vk_wait_all(base: VkBase) -> i32 needs { Vulkan } {
 
 /// Finds a place in the list that the chip is done with, or makes one.
 priv fn vk_find_trip(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let made: u64 = vk_line(base, VK_MADE)
     let (first, oldest): (u64, u64) = (0, VK_LATER)
     for i in 0..made {
@@ -116,7 +116,7 @@ priv fn vk_find_trip(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
 /// The commands that wait, to put a write in. `vk_end_write` has to follow, and nothing else that uses the line may come
 /// between.
 priv fn vk_begin_write(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let place: u64 = vk_line(base, VK_WAITING)
     if place == 0 {
         place = vk_find_trip(base)? + 1
@@ -141,7 +141,7 @@ priv fn vk_send_line(base: VkBase) needs { Vulkan } fails { Error } {
 /// Sends the writes that wait and then the commands of a `frame`, if that isn't 0, in one trip, and gives its number. If that
 /// goes wrong, all of it is lost. For a window, `shown` says what the frame waits for and what it tells the display.
 priv fn vk_send(base: VkBase, frame: u64, shown: VkShown, what: str) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let waiting: u64 = vk_line(base, VK_WAITING)
     let at: u64 = VK_LIST + (if waiting != 0 { waiting - 1 } else { vk_find_trip(base)? }) * 3
     let (fence, writes) = (vk_line(base, at + 1), vk_line(base, at + 2))

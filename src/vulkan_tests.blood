@@ -1,4 +1,4 @@
-/// Draws on pictures in memory with Vulkan, and looks at the pixels. These need Windows, and pass elsewhere without
+/// Draws on pictures in memory with Vulkan, and looks at the pixels. These need Windows or Linux, and pass elsewhere without
 /// drawing anything.
 namespace ferritin
 
@@ -36,7 +36,7 @@ priv fn vk_pixel(all: [u8], wide: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
 }
 
 test "Vulkan clears a picture" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let all = vulkan_clear(37, 5, Color { r: 1.0, g: 0.6, b: 0.2, a: 0.8 })?
         assert all.len() == 37 * 5 * 4
@@ -45,7 +45,7 @@ test "Vulkan clears a picture" {
 }
 
 test "Vulkan draws what the shaders say, in the colour they were handed" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -75,7 +75,7 @@ test "Vulkan draws what the shaders say, in the colour they were handed" {
 }
 
 test "Vulkan draws on two pictures at once" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
@@ -107,7 +107,7 @@ test "Vulkan draws on two pictures at once" {
 }
 
 test "Vulkan says what's wrong with shaders and sizes" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()

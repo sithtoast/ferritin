@@ -1,4 +1,4 @@
-/// Draws textures with smaller copies of themselves with `ferritin.any`, on macOS and Windows alike, and looks at the pixels.
+/// Draws textures with smaller copies of themselves with `ferritin.any`, on macOS, Windows and Linux alike, and looks at the pixels.
 /// The sides are powers of two, as only then every pixel counts in the copies. The last test also has others, in a single
 /// colour. On other systems these pass without drawing anything.
 namespace ferritin

@@ -1,8 +1,8 @@
-/// Draws the same with `ferritin.any` on macOS and Windows, and looks at the pixels. These need one of the two, and pass
+/// Draws the same with `ferritin.any` on macOS, Windows and Linux, and looks at the pixels. These need one of them, and pass
 /// elsewhere without drawing anything.
 namespace ferritin
 
-priv fn nothing_to_draw_with() -> bool { !(std.os.target() is .MacOs) && !(std.os.target() is .Windows) }
+priv fn nothing_to_draw_with() -> bool { !(std.os.target() is .Linux | .MacOs | .Windows) }
 
 /// What `VK_MIX_SHADERS` has, in Metal's language.
 priv const ANY_MIX: str = "
@@ -84,7 +84,7 @@ priv fn any_shown(d: any.Device, w: u32, h: u32, t: any.Texture) -> Vec<u8> need
 
 test "with either chip, a picture has a size and is cleared" {
     if nothing_to_draw_with() {
-        provide { any.Chip } { assert (try { any.open()?.close(); "" } catch { Error { what } => what }) == "ferritin only draws on macOS and Windows so far" }
+        provide { any.Chip } { assert (try { any.open()?.close(); "" } catch { Error { what } => what }) == "ferritin only draws on macOS, Windows and Linux so far" }
         return
     }
     provide { any.Chip } {
@@ -172,7 +172,7 @@ test "with either chip, shaders find four buffers and four textures" {
         let s = d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?
         defer s.close()
         // With Metal, `cover` can't read a texture that a frame may not have, so there's another that does.
-        let q = d.pipeline(s, if std.os.target() is .Windows { "cover" } else { "cover_four" }, "four", .Bgra8)?
+        let q = d.pipeline(s, if with_vulkan() { "cover" } else { "cover_four" }, "four", .Bgra8)?
         defer q.close()
         let (one, two) = (d.texture(1, 1, .R8)?, d.texture(1, 1, .R8)?)
         defer one.close()
@@ -776,8 +776,8 @@ test "with either chip, pictures and textures are as wide or high as it says, to
     }
 }
 
-/// Draws on surfaces for `window` in the thread that this is called in, and says what went wrong.
-priv fn any_on_surfaces(window: u64) -> str needs { any.Chip } {
+/// Draws on surfaces for `window`, whose size is `inside`, in the thread that this is called in, and says what went wrong.
+priv fn any_on_surfaces(window: u64, inside: (u32, u32)) -> str needs { any.Chip } {
     try {
         let d = any.open()?
         defer d.close()
@@ -786,12 +786,12 @@ priv fn any_on_surfaces(window: u64) -> str needs { any.Chip } {
         for depth in [false, true] {
             let s = if depth { d.surface_with_depth(window)? } else { d.surface(window)? }
             defer s.close()
-            if (s.layer() == 0) != on_windows() { return "the layer is ${s.layer()}" }
+            if (s.layer() == 0) != with_vulkan() { return "the layer is ${s.layer()}" }
             let how: How = How { depth: if depth { .Some(Depth {}) } else { .None } }
             let p = d.pipeline_with(shaders, "all", "paint", .Bgra8, how)?
             defer p.close()
-            // On Windows it's as big as the window, whatever this says.
-            let size: (u32, u32) = if on_windows() { vk_inside(window) } else { (64, 48) }
+            // With Vulkan it's as big as the window, whatever this says.
+            let size: (u32, u32) = if with_vulkan() { inside } else { (64, 48) }
             let drawn: u64 = 0
             for _ in 0..10u64 {
                 s.resize(64, 48)
@@ -814,22 +814,23 @@ priv fn any_on_surfaces(window: u64) -> str needs { any.Chip } {
 test "either chip draws in a window that the program has, in its thread and in another" {
     if nothing_to_draw_with() { return }
     provide { any.Chip, std.tasks.PoolTasks } {
-        let window: u64 = vk_a_window(200, 150)?
-        defer vk_end_window(window)
-        assert any_on_surfaces(window) == ""
+        let its = vk_a_window(200, 150)?
+        defer vk_test_close(its)
+        let (window, inside) = (its.raw, vk_test_inside(its))
+        assert any_on_surfaces(window, inside) == ""
         let started = std.sync.WaitFlag.new()
         defer started.close()
         let done = std.sync.Atomic.new(false)
         scope {
             let t = fork {
                 started.notify_all()
-                let why: str = any_on_surfaces(window)
+                let why: str = any_on_surfaces(window, inside)
                 done.store(true, .SeqCst)
                 move why
             }
             // A `join` of one that no other thread has taken yet would do it in this thread.
             assert started.wait_timeout(10_000_000_000)
-            while on_windows() && !done.load(.SeqCst) { vk_hear_messages() }
+            while std.os.target() is .Windows && !done.load(.SeqCst) { vk_hear_messages() }
             assert t.join_ok() == ""
         }
     }

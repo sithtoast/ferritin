@@ -1,18 +1,60 @@
-/// Draws in windows that aren't shown, on Windows only. These pass elsewhere without drawing anything, and can't see what
-/// would be on the display.
+/// Draws in windows that aren't shown on Windows, and that are on Linux, where they need an X server such as `xvfb-run` starts.
+/// These pass elsewhere without drawing anything, and can't see what would be on the display.
 namespace ferritin
 
-/// A window as a program could have it: this package only opened it, and never hears of it again. It isn't shown.
-priv fn vk_a_window(w: i32, h: i32) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+/// A window as a program could have it: this package only opened it, and never hears of it again. On Linux, `x` is a connection
+/// of its own, as a program has one.
+priv linear struct VkTestWindow { x: u64, raw: u64 }
+
+/// Opens one, `w` by `h`. On Linux whatever looks after windows is told to leave it alone.
+priv fn vk_a_window(w: i32, h: i32) -> VkTestWindow needs { Vulkan } fails { Error } {
+    if std.os.target() is .Linux {
+        let x: u64 = vk_connect()?
+        let screens: XcbScreens = Vulkan.x_screens(Vulkan.x_about(x))
+        let raw: u32 = Vulkan.x_new_number(x)
+        // The first number about a screen is the window that is all of it. All that isn't said here is as it has it.
+        let _ = Vulkan.x_create_window(x, 0, raw, (vk_word(screens.first) & 0xffff_ffff).to_u32(), 0, 0, w.to_u16(), h.to_u16(), 0, 1, 0, 0x200, [1])
+        let _ = Vulkan.x_show(x, raw)
+        let window = VkTestWindow { x, raw: raw.to_u64() }
+        let _ = vk_test_inside(window)
+        return move window
+    }
+    if !(std.os.target() is .Windows) { return VkTestWindow { x: 0, raw: 0 } }
     let room: u64 = Vulkan.room(64)
     defer Vulkan.free(room)
-    vk_new_window(room, "A test", w, h)?
+    VkTestWindow { x: 0, raw: vk_new_window(room, "A test", w, h)? }
 }
 
-/// Makes a window `w` by `h`, with its edges.
-priv fn vk_place(window: u64, w: i32, h: i32) needs { Vulkan } {
-    if std.os.target() is .Windows { let _ = Vulkan.place_window(window, 0, 0, 0, w, h, 22) }
+/// Makes it `w` by `h`, with its edges.
+priv fn vk_test_place(window: VkTestWindow, w: i32, h: i32) needs { Vulkan } {
+    if std.os.target() is .Linux { let _ = Vulkan.x_place(window.x, window.raw.to_u32(), 12, [w.to_u32(), h.to_u32()]) }
+    if std.os.target() is .Windows { let _ = Vulkan.place_window(window.raw, 0, 0, 0, w, h, 22) }
+    let _ = vk_test_inside(window)
+}
+
+/// How big it is inside. The X server has done all that this asked for before, once it answers this.
+priv fn vk_test_inside(window: VkTestWindow) -> (u32, u32) needs { Vulkan } { vk_inside(window.x, window.raw) }
+
+/// Leaves nothing of it to draw on, or lets it have a size again.
+priv fn vk_test_hide(window: VkTestWindow, on: bool) needs { Vulkan } {
+    if std.os.target() is .Linux {
+        let _ = if on { Vulkan.x_hide(window.x, window.raw.to_u32()) } else { Vulkan.x_show(window.x, window.raw.to_u32()) }
+    }
+    // Only the title is left of it.
+    vk_test_place(window, 300, if on { 1 } else { 200 })
+}
+
+/// What happens when someone closes it.
+priv fn vk_test_end(window: VkTestWindow) needs { Vulkan } {
+    if std.os.target() is .Linux { let _ = Vulkan.x_destroy_window(window.x, window.raw.to_u32()) } else { vk_end_window(window.raw) }
+    let _ = vk_test_inside(window)
+}
+
+priv fn vk_test_close(move window: VkTestWindow) needs { Vulkan } {
+    let VkTestWindow { x, raw } = move window
+    vk_end_window(raw)
+    // Its windows go with a connection.
+    if std.os.target() is .Linux { Vulkan.x_disconnect(x) }
 }
 
 /// What a window's thread has to go on doing while another one draws.
@@ -36,63 +78,96 @@ priv fn vk_draw_some(mut s: VkSurface, count: u64) -> (u32, u32) needs { Vulkan 
 }
 
 test "Vulkan draws in a window that the program has, and leaves it there" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
-        let window: u64 = vk_a_window(200, 150)?
-        defer vk_end_window(window)
+        let window = vk_a_window(200, 150)?
+        defer vk_test_close(window)
         for depth in [false, true] {
-            let s = if depth { d.surface_with_depth(window)? } else { d.surface(window)? }
+            let s = if depth { d.surface_with_depth(window.raw)? } else { d.surface(window.raw)? }
             defer s.close()
             for (w, h) in [(300i32, 200i32), (500, 400), (300, 200)] {
-                vk_place(window, w, h)
-                let inside: (u32, u32) = vk_inside(window)
-                assert inside.0 > 0 && inside.0 < w.to_u32() && inside.1 > 0 && inside.1 < h.to_u32()
+                vk_test_place(window, w, h)
+                let inside: (u32, u32) = vk_test_inside(window)
+                assert inside.0 > 0 && inside.0 <= w.to_u32() && inside.1 > 0 && inside.1 <= h.to_u32()
                 assert vk_draw_some(mut s, 4)? == inside
             }
         }
         // Each `close` left the window alone.
-        assert vk_inside(window).0 > 0
+        assert vk_test_inside(window).0 > 0
     }
 }
 
 test "Vulkan has no picture for a window without a size, and has one again later" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
-        let window: u64 = vk_a_window(200, 150)?
-        defer vk_end_window(window)
-        let s = d.surface(window)?
+        let window = vk_a_window(200, 150)?
+        defer vk_test_close(window)
+        let s = d.surface(window.raw)?
         defer s.close()
         let before: (u32, u32) = vk_draw_some(mut s, 2)?
-        // Only the title is left of it.
-        vk_place(window, 300, 1)
-        assert vk_inside(window).1 == 0
+        vk_test_hide(window, true)
+        assert vk_test_inside(window).1 == 0
         for _ in 0..3u64 { if s.begin(Color {})? is .Some(f) { f.finish()?; assert false } }
-        vk_place(window, 300, 200)
-        assert vk_draw_some(mut s, 2)? == vk_inside(window)
-        assert before != vk_inside(window)
+        vk_test_hide(window, false)
+        assert vk_draw_some(mut s, 2)? == vk_test_inside(window)
+        assert before != vk_test_inside(window)
         // Someone closes it. There's nothing to draw on then, and nothing breaks.
-        vk_end_window(window)
+        vk_test_end(window)
         for _ in 0..3u64 { if s.begin(Color {})? is .Some(f) { f.finish()?; assert false } }
     }
 }
 
 test "Vulkan says so if there is no such window" {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     provide { Vulkan } {
         let d = open_vulkan()?
         defer d.close()
         assert (try { d.surface(0)?.close(); "" } catch { Error { what } => what }) == "there is no window 0"
-        let window: u64 = vk_a_window(200, 150)?
-        vk_end_window(window)
-        assert (try { d.surface_with_depth(window)?.close(); "" } catch { Error { what } => what }) == "there is no window $window"
+        let window = vk_a_window(200, 150)?
+        defer vk_test_close(window)
+        vk_test_end(window)
+        assert (try { d.surface_with_depth(window.raw)?.close(); "" } catch { Error { what } => what }) == "there is no window ${window.raw}"
         // It goes on to work.
         let t = d.target(1, 1)?
         defer t.close()
         t.begin(Color { r: 1.0 })?.finish()?
         assert vk_pixel(t.read(), 1, 0, 0) == (0, 0, 255, 255)
+    }
+}
+
+test "a window can go at any moment on Linux, also while Vulkan draws in it" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        for before in 0u64..4 {
+            let window = vk_a_window(200, 150)?
+            defer vk_test_close(window)
+            let s = d.surface(window.raw)?
+            defer s.close()
+            if before > 0 { let _ = vk_draw_some(mut s, before)? }
+            let f = vk_next(mut s)?
+            vk_test_end(window)
+            f.finish()?
+            for _ in 0..3u64 { if s.begin(Color {})? is .Some(f) { f.finish()?; assert false } }
+            // Vulkan can be the first to hear of it.
+            vk_make_pictures(mut s)?
+            assert s.stale && s.shots.is_empty()
+        }
+    }
+}
+
+test "Vulkan opens no window on Linux, and says so" {
+    if !(std.os.target() is .Linux) { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        for depth in [false, true] {
+            assert (try { (if depth { d.window_with_depth("A test", 200, 150)? } else { d.window("A test", 200, 150)? }).close(); "" } catch { Error { what } => what }) == "ferritin only opens windows on macOS and Windows so far"
+        }
     }
 }

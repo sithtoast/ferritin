@@ -2,7 +2,7 @@
 
 Draws with Metal from [Blood](https://github.com/anomalyco/blood), in Blood alone. There is no C or Objective-C in it: every call goes straight to the system. Shaders are written in Metal's own language.
 
-It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, hears the keys and the mouse, or draws in a picture in memory that can be read back. macOS only, on Apple silicon, but for an experiment on Windows that draws triangles with Vulkan.
+It's at the start. It opens a window and draws triangles in it, with textures, buffers and depth, hears the keys and the mouse, or draws in a picture in memory that can be read back. macOS only, on Apple silicon, but for an experiment on Windows and Linux that draws triangles with Vulkan.
 
 ## Try it
 
@@ -269,9 +269,9 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.Ho
 - A texture that was cleared with `Color { a: 0.0 }` and drawn on with `.Over` has colours that are multiplied by their alpha already. Draw it on something else with `.OverMultiplied`.
 - With depth, draw what's solid first, and then what can be seen through, from far to near, with `How { mix: .Over, depth: .Some(ferritin.Depth { keep: false }) }`. Then it's hidden behind solid things, but hides nothing itself.
 
-### macOS and Windows
+### macOS, Windows and Linux
 
-With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
+With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows. On Linux it does too, but only in a picture in memory or in a window that your program opened: [Linux](#linux) says how. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
 
 ```blood
 let device = ferritin.any.open()?
@@ -298,12 +298,31 @@ while window.poll() {
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. `Device.compile` says where they are in SPIR-V: from the fifth on, textures share theirs with the buffers.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits.
-- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` on Windows. The copies can differ a little between the two, as they don't round the same.
-- Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip on Windows, and at least 4096.
-- If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
+- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` with Vulkan. The copies can differ a little between the two, as they don't round the same.
+- Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip elsewhere, and at least 4096.
+- If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`, and on Linux the number of a window of X11. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
 - Any thread can draw, but only one at a time with the same device and what's made from it. Blood doesn't lend them to a `fork`: make them in there, send them through a `std.sync.Channel`, or keep them in a `std.sync.Mutex`. Only `device.window` is for the program's first.
 - There's no `set_bytes` or `write_at`. For those, use `ferritin.Device` on macOS.
+
+### Linux
+
+This is the newest part of the experiment. It was tried on Ubuntu 26.04 on ARM64 with Blood 0.0.23, in windows of an X server and of Xwayland, but only with Mesa's Vulkan that draws with the processor. No PC with a real graphics chip has tried it, nor one with x86-64.
+
+- `ferritin.any.open` and `open_vulkan` need a driver for Vulkan, and `libvulkan.so.1`. Without those they fail, and the program can draw in another way.
+- `surface(window)` draws in a window of X11 that your program opened, however it did that: all it needs is the window's number. Ferritin has a connection of its own to the X server, through `libxcb.so.1`, so the server has to have heard of the window first. It has once it answered your program something else, as `XSync` makes sure.
+- The window needs the screen's usual colours, as one has that takes them from its parent. Give it a child window if your program may want to go back to drawing by itself.
+- There is no picture while the window is hidden, or once it's gone.
+- `device.window` fails: Ferritin opens no windows on Linux yet, and hears no keys and no mouse. It doesn't draw in windows of Wayland itself either.
+- Mesa's Vulkan that draws with the processor doesn't wait for the display, so a loop runs as fast as it can. `name` says `llvmpipe` then, and your program may well draw faster by itself.
+- On ARM64 it takes GNU's linker, which says that it's `skipping incompatible` what is for x86-64. That's fine. LLVM's `lld` stops there instead, and `--lto full` needs that one. On x86-64 either should do.
+
+[The example](examples/src/guest.blood) draws in a window that another program has. Its number is what `xwininfo -tree` says about the innermost one:
+
+```sh
+blood build ferritin.examples.guest.main -o guest
+./guest 0x1c00007
+```
 
 ## What it can't do yet
 
@@ -313,7 +332,7 @@ while window.poll() {
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too and have smaller copies. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. That experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too and have smaller copies. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 
@@ -326,7 +345,13 @@ blood lint
 
 The tests draw with the real graphics chip and look at the pixels, but don't show a window. `FERRITIN_SECONDS=3 ./triangle` opens one and closes it by itself, and so do the others.
 
-`tools/check` does more: it also builds the examples, compiles for Linux, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+On Linux, only the tests for Vulkan and `ferritin.any` can pass, as the others need a Mac. They want an X server, which `xvfb-run` starts. With Vulkan's validation layer, `--show-output` shows what that has to say:
+
+```sh
+VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation xvfb-run blood test src/any*_tests.blood src/vulkan*_tests.blood --show-output
+```
+
+`tools/check` does more: it's for the Mac, and also builds the examples, compiles for Linux and Windows, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
 
 ## Versions
 

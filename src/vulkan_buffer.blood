@@ -32,7 +32,7 @@ pub fn VkDevice.buffer(d: VkDevice, size: u64) -> VkBuffer needs { Vulkan } fail
 }
 
 priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let device: u64 = b.rooms.base.device
     // Shaders read it (0x20), it says which corners to draw (0x40), and it's copied to (2).
     vk_check(Vulkan.create_buffer(device, VkBufferInfo { size: b.size, usage: 0x62 }, 0, mut b.numbers.buffer), "make a buffer")?
@@ -48,7 +48,7 @@ priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error }
 
 /// Says what the set of a buffer has in it: one (7), and a picture (2), for both shaders.
 priv fn vk_say_numbers(device: u64, room: u64, mut layout: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     let all: u64 = Vulkan.put_words(room, [vk_two(0, 7), vk_two(1, VK_SHADERS), 0, vk_two(1, 2), vk_two(1, VK_SHADERS), 0], 48)
     vk_check(Vulkan.create_set_layout(device, VkSetLayoutInfo { count: 2, all }, 0, mut layout), "say how shaders get buffers")?
 }
@@ -66,7 +66,7 @@ priv fn vk_only_numbers(move b: VkBuffer) -> VkNumbers needs { Vulkan } {
 }
 
 priv fn vk_drop_numbers(device: u64, n: VkNumbers) needs { Vulkan } {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     // Its set goes with it.
     Vulkan.destroy_set_pool(device, n.sets, 0)
     vk_drop_buffer(device, n.buffer, n.memory)
@@ -81,7 +81,7 @@ pub fn VkBuffer.size(b: VkBuffer) -> u64 { b.size }
 /// before still use the old ones, and those that are finished after it the new ones, also if they had begun.
 pub fn VkBuffer.write(mut b: VkBuffer, at: u64, bytes: [u8]) needs { Vulkan } fails { Error } {
     vk_fits(b, at, bytes.len())?
-    if !(std.os.target() is .Windows) || bytes.len() == 0 { return }
+    if !(std.os.target() is .Linux | .Windows) || bytes.len() == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, bytes.len())?
     let _ = Vulkan.put_bytes(b.rooms.all[room].at, bytes, bytes.len())
     b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(bytes.len()))?
@@ -91,7 +91,7 @@ pub fn VkBuffer.write(mut b: VkBuffer, at: u64, bytes: [u8]) needs { Vulkan } fa
 pub fn VkBuffer.write_floats(mut b: VkBuffer, at: u64, floats: [f32]) needs { Vulkan } fails { Error } {
     let size: u64 = floats.len() * 4
     vk_fits(b, at, size)?
-    if !(std.os.target() is .Windows) || size == 0 { return }
+    if !(std.os.target() is .Linux | .Windows) || size == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, size)?
     let _ = Vulkan.put_floats(b.rooms.all[room].at, floats, size)
     b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(size))?
@@ -101,7 +101,7 @@ pub fn VkBuffer.write_floats(mut b: VkBuffer, at: u64, floats: [f32]) needs { Vu
 pub fn VkBuffer.write_indices(mut b: VkBuffer, at: u64, indices: [u32]) needs { Vulkan } fails { Error } {
     let size: u64 = indices.len() * 4
     vk_fits(b, at, size)?
-    if !(std.os.target() is .Windows) || size == 0 { return }
+    if !(std.os.target() is .Linux | .Windows) || size == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, size)?
     let _ = Vulkan.put_ints(b.rooms.all[room].at, indices, size)
     b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(size))?
@@ -115,7 +115,7 @@ priv fn vk_fits(b: VkBuffer, at: u64, size: u64) fails { Error } {
 /// Has the chip copy `size` bytes from the buffer `from` to the byte `at`. Without a `size` it makes the whole new buffer 0. Gives
 /// the trip that it goes with.
 priv fn vk_put(b: VkBuffer, from: u64, at: u64, size: Option<u64>) -> u64 needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return 0 }
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
     let commands: u64 = vk_begin_write(b.rooms.base)?
     // Copying (0x1000, writing 0x1000) waits for what still reads the old bytes: what looks up corners (4), both shaders
     // (0x88), and copies before it.
@@ -132,7 +132,7 @@ priv fn vk_put(b: VkBuffer, from: u64, at: u64, size: Option<u64>) -> u64 needs 
 /// Hands a buffer to both shaders, as set 4 + `index`. Those that a frame wasn't given are all 0, and so is what's past the
 /// end of one, or it's something else that is in it.
 pub fn VkFrame.set_buffer(mut f: VkFrame, index: u64, b: VkBuffer) needs { Vulkan } requires index < VK_MOST_BUFFERS {
-    if !(std.os.target() is .Windows) { return }
+    if !(std.os.target() is .Linux | .Windows) { return }
     f.shared.buffers[index] = b.numbers.buffer
     f.shared.sizes[index] = b.size
     vk_hand_over(mut f, index, b.numbers.set)
@@ -142,7 +142,7 @@ pub fn VkFrame.set_buffer(mut f: VkFrame, index: u64, b: VkBuffer) needs { Vulka
 /// `gl_VertexIndex`. It draws one for each three of `count`, from number `first` on. Corners are
 /// numbered up to 16777214 with every chip. Needs a pipeline.
 pub fn VkFrame.draw_indexed(mut f: VkFrame, indices: VkBuffer, first: u64, count: u64) needs { Vulkan } requires f.ready && first <= indices.size / 4 && count <= indices.size / 4 - first {
-    if !(std.os.target() is .Windows) || count == 0 || !vk_share(mut f) { return }
+    if !(std.os.target() is .Linux | .Windows) || count == 0 || !vk_share(mut f) { return }
     // 1 is `u32`.
     Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
     Vulkan.draw_indexed(f.commands, count.to_u32(), 1, first.to_u32(), 0, 0)
@@ -150,7 +150,7 @@ pub fn VkFrame.draw_indexed(mut f: VkFrame, indices: VkBuffer, first: u64, count
 
 /// The same `copies` times, all at once, as `draw_many` does it.
 pub fn VkFrame.draw_indexed_many(mut f: VkFrame, indices: VkBuffer, first: u64, count: u64, copies: u64) needs { Vulkan } requires f.ready && first <= indices.size / 4 && count <= indices.size / 4 - first {
-    if !(std.os.target() is .Windows) || count == 0 || copies == 0 || !vk_share(mut f) { return }
+    if !(std.os.target() is .Linux | .Windows) || count == 0 || copies == 0 || !vk_share(mut f) { return }
     Vulkan.use_indices(f.commands, indices.numbers.buffer, 0, 1)
     Vulkan.draw_indexed(f.commands, count.to_u32(), copies.to_u32(), first.to_u32(), 0, 0)
 }

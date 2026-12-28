@@ -1,0 +1,63 @@
+/// A triangle that turns, drawn with Vulkan in a window that another program has, on Linux and Windows. Give it the number of
+/// that window, which `xwininfo` says on Linux: `./guest 0x1c00007`. `FERRITIN_SECONDS=3` ends it after that long, and it also
+/// ends once the window is gone for a second.
+///
+/// This is how a program draws in a window that it opened by itself, and all there is on Linux so far.
+namespace ferritin.examples.guest
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let words: Vec<str> = std.os.args()
+    let window: u64 = if words.len() == 1 { number(words[0]) } else { 0 }
+    if window == 0 { std.sys.Stdio.eprintln("usage: guest WINDOW, such as 0x1c00007"); return 2 }
+    provide { ferritin.Vulkan } {
+        try { show(window)?; 0 } catch { e => { std.sys.Stdio.eprintln("guest: ${e.what}"); 1 } }
+    }
+}
+
+/// Reads a number, which can start with `0x`. 0 if it isn't one.
+priv fn number(text: str) -> u64 {
+    if !text.starts_with("0x") { return std.text.parse_u64(text) ?? 0 }
+    let n: u64 = 0
+    for c in std.bytes.of_str(text)[2..] {
+        let digit: u64 = match c {
+            x if x >= 48 && x <= 57 => c.to_u64() - 48
+            x if x >= 97 && x <= 102 => c.to_u64() - 87
+            x if x >= 65 && x <= 70 => c.to_u64() - 55
+            _ => { return 0 }
+        }
+        if n >> 60 != 0 { return 0 }
+        n = n << 4 | digit
+    }
+    n
+}
+
+priv fn show(window: u64) needs { ferritin.Vulkan, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.open_vulkan()?
+    defer device.close()
+    let pipeline = device.pipeline(ferritin.examples.vulkan.SHADERS, "corner", "paint", .Bgra8)?
+    defer pipeline.close()
+    let surface = device.surface(window)?
+    defer surface.close()
+
+    let limit: u64 = (std.text.parse_u64(std.sys.Env.var("FERRITIN_SECONDS") ?? "") ?? 0) * 1_000_000_000
+    let start: u64 = std.sys.Clock.now()
+    let last: u64 = start
+    let frames: u64 = 0
+    let size: (u32, u32) = (0, 0)
+    std.sys.Stdio.eprintln("${device.name()}, window $window")
+    while true {
+        let now: u64 = std.sys.Clock.now()
+        if (limit > 0 && now - start > limit) || now - last > 1_000_000_000 { break }
+        if surface.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+            if frame.size() != size { size = frame.size(); std.sys.Stdio.eprintln("${size.0} by ${size.1} pixels") }
+            let shape: f32 = size.0.to_f32() / size.1.to_f32()
+            frame.use_pipeline(pipeline)
+            frame.set_floats([((now - start).to_f64() / 1e9).to_f32(), if shape > 1.0 { 1.0 / shape } else { 1.0 }, if shape > 1.0 { 1.0 } else { shape }])
+            frame.draw(0, 3)
+            frame.finish()?
+            frames += 1
+            last = now
+        }
+    }
+    std.sys.Stdio.eprintln("$frames frames in ${(last - start) / 1_000_000} ms")
+}
