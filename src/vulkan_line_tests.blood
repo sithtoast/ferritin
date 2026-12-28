@@ -72,6 +72,42 @@ test "small writes wait for the next frame, and go with it, with Vulkan" {
     }
 }
 
+test "smaller copies are filled together with what was written, and are 0 before that, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(ANY_SMALLER_SHADERS, "all_of_it", "mixed", .Bgra8)?
+        defer p.close()
+        for format in [TextureFormat.Bgra8, .R8] {
+            let t = d.texture_with(16, 16, format, Extra { smaller: true })?
+            defer t.close()
+            let out = d.target(1, 1)?
+            defer out.close()
+            for (filled, red) in [(false, 0u8), (true, 200)] {
+                let sent: u64 = vk_line(d.base, VK_SENT)
+                t.write(Vec.filled(256 * format.pixel_bytes(), 200u8))?
+                if filled { t.fill_smaller()? }
+                assert vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent
+                let f = out.begin(Color { g: 1.0 })?
+                f.use_pipeline(p)
+                f.set_texture(0, t)
+                f.set_floats([1.0f32, 1.0])
+                f.draw(0, 3)
+                f.finish()?
+                assert vk_line(d.base, VK_SENT) == sent + 1
+                assert vk_pixel(out.read(), 1, 0, 0).2 == red
+            }
+        }
+        // One that's closed before they are filled, or drawn.
+        let t = d.texture_with(16, 16, .Bgra8, Extra { depth: true, smaller: true })?
+        let filled = try t.fill_smaller()
+        t.close()
+        filled?
+        assert !vk_waits(d.base)
+    }
+}
+
 test "a large write goes at once, and takes along what waits, with Vulkan" {
     if !(std.os.target() is .Windows) { return }
     provide { Vulkan } {

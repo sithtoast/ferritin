@@ -1,0 +1,303 @@
+/// Draws textures with smaller copies of themselves with `ferritin.any`, on macOS and Windows alike, and looks at the pixels.
+/// The sides are powers of two, as both systems halve those in the same way. Elsewhere these pass without drawing anything.
+namespace ferritin
+
+/// What `ANY_SMALLER_SHADERS` has, in Metal's language.
+priv const ANY_SMALLER: str = "
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+constexpr sampler mix_two(filter::linear, mip_filter::linear, address::clamp_to_edge);
+constexpr sampler mix_two_again(filter::linear, mip_filter::linear, address::repeat);
+constexpr sampler nearest_one(filter::nearest, address::clamp_to_edge);
+constexpr sampler no_copies(filter::linear, address::clamp_to_edge);
+constexpr sampler any_copy(filter::linear, mip_filter::nearest, address::clamp_to_edge);
+// All of the texture on all of the picture, which is so wide and high.
+fragment float4 mixed(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(4)]]) { return t.sample(mix_two, at.xy / size); }
+fragment float4 again(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(4)]]) { return t.sample(mix_two_again, at.xy / size); }
+fragment float4 last(float4 at [[position]], texture2d<float> t [[texture(7)]], constant float2 &size [[buffer(4)]]) { return t.sample(mix_two, at.xy / size); }
+fragment float4 near(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(4)]]) { return t.sample(nearest_one, at.xy / size); }
+fragment float4 plain(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(4)]]) { return t.sample(no_copies, at.xy / size); }
+fragment float4 third(float4 at [[position]], texture2d<float> t [[texture(0)]], constant float2 &size [[buffer(4)]]) { return t.sample(any_copy, at.xy / size, level(3)); }
+"
+
+/// `any_smaller_tests.spvasm`: `all_of_it` covers the picture, and the others show all of a texture on it, each in its own way.
+priv const ANY_SMALLER_SHADERS: [u32; 678] = [
+    0x07230203, 0x00010300, 0x00070000, 0x00000072, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+    0x0008000f, 0x00000000, 0x00000001, 0x5f6c6c61, 0x695f666f, 0x00000074, 0x00000002, 0x00000003, 0x0007000f, 0x00000004,
+    0x00000004, 0x6578696d, 0x00000064, 0x00000005, 0x00000006, 0x0007000f, 0x00000004, 0x00000007, 0x69616761, 0x0000006e,
+    0x00000005, 0x00000006, 0x0007000f, 0x00000004, 0x00000008, 0x7473616c, 0x00000000, 0x00000005, 0x00000006, 0x0007000f,
+    0x00000004, 0x00000009, 0x7261656e, 0x00000000, 0x00000005, 0x00000006, 0x0007000f, 0x00000004, 0x0000000a, 0x69616c70,
+    0x0000006e, 0x00000005, 0x00000006, 0x0007000f, 0x00000004, 0x0000000b, 0x72696874, 0x00000064, 0x00000005, 0x00000006,
+    0x00030010, 0x00000004, 0x00000007, 0x00030010, 0x00000007, 0x00000007, 0x00030010, 0x00000008, 0x00000007, 0x00030010,
+    0x00000009, 0x00000007, 0x00030010, 0x0000000a, 0x00000007, 0x00030010, 0x0000000b, 0x00000007, 0x00040047, 0x00000002,
+    0x0000000b, 0x0000002a, 0x00040047, 0x00000003, 0x0000000b, 0x00000000, 0x00040047, 0x00000005, 0x0000000b, 0x0000000f,
+    0x00040047, 0x00000006, 0x0000001e, 0x00000000, 0x00030047, 0x0000000c, 0x00000002, 0x00050048, 0x0000000c, 0x00000000,
+    0x00000023, 0x00000000, 0x00040047, 0x0000000d, 0x00000022, 0x00000000, 0x00040047, 0x0000000d, 0x00000021, 0x00000000,
+    0x00040047, 0x0000000e, 0x00000022, 0x00000004, 0x00040047, 0x0000000e, 0x00000021, 0x00000001, 0x00040047, 0x0000000f,
+    0x00000022, 0x00000000, 0x00040047, 0x0000000f, 0x00000021, 0x00000001, 0x00040047, 0x00000010, 0x00000022, 0x00000000,
+    0x00040047, 0x00000010, 0x00000021, 0x00000002, 0x00040047, 0x00000011, 0x00000022, 0x00000000, 0x00040047, 0x00000011,
+    0x00000021, 0x00000004, 0x00020013, 0x00000012, 0x00030021, 0x00000013, 0x00000012, 0x00040015, 0x00000014, 0x00000020,
+    0x00000001, 0x00040015, 0x00000015, 0x00000020, 0x00000000, 0x00030016, 0x00000016, 0x00000020, 0x00040017, 0x00000017,
+    0x00000016, 0x00000002, 0x00040017, 0x00000018, 0x00000016, 0x00000004, 0x0004002b, 0x00000015, 0x00000019, 0x00000003,
+    0x0004001c, 0x0000001a, 0x00000018, 0x00000019, 0x0003001e, 0x0000000c, 0x00000017, 0x00090019, 0x0000001b, 0x00000016,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x0002001a, 0x0000001c, 0x0003001b, 0x0000001d,
+    0x0000001b, 0x00040020, 0x0000001e, 0x00000001, 0x00000014, 0x00040020, 0x0000001f, 0x00000001, 0x00000018, 0x00040020,
+    0x00000020, 0x00000003, 0x00000018, 0x00040020, 0x00000021, 0x00000009, 0x0000000c, 0x00040020, 0x00000022, 0x00000009,
+    0x00000017, 0x00040020, 0x00000023, 0x00000000, 0x0000001b, 0x00040020, 0x00000024, 0x00000000, 0x0000001c, 0x00040020,
+    0x00000025, 0x00000007, 0x0000001a, 0x00040020, 0x00000026, 0x00000007, 0x00000018, 0x0004002b, 0x00000014, 0x00000027,
+    0x00000000, 0x0004002b, 0x00000016, 0x00000028, 0x00000000, 0x0004002b, 0x00000016, 0x00000029, 0x3f800000, 0x0004002b,
+    0x00000016, 0x0000002a, 0x40400000, 0x0004002b, 0x00000016, 0x0000002b, 0xbf800000, 0x0007002c, 0x00000018, 0x0000002c,
+    0x0000002b, 0x0000002b, 0x00000028, 0x00000029, 0x0007002c, 0x00000018, 0x0000002d, 0x0000002a, 0x0000002b, 0x00000028,
+    0x00000029, 0x0007002c, 0x00000018, 0x0000002e, 0x0000002b, 0x0000002a, 0x00000028, 0x00000029, 0x0006002c, 0x0000001a,
+    0x0000002f, 0x0000002c, 0x0000002d, 0x0000002e, 0x0004003b, 0x0000001e, 0x00000002, 0x00000001, 0x0004003b, 0x00000020,
+    0x00000003, 0x00000003, 0x0004003b, 0x0000001f, 0x00000005, 0x00000001, 0x0004003b, 0x00000020, 0x00000006, 0x00000003,
+    0x0004003b, 0x00000021, 0x00000030, 0x00000009, 0x0004003b, 0x00000023, 0x0000000d, 0x00000000, 0x0004003b, 0x00000023,
+    0x0000000e, 0x00000000, 0x0004003b, 0x00000024, 0x0000000f, 0x00000000, 0x0004003b, 0x00000024, 0x00000010, 0x00000000,
+    0x0004003b, 0x00000024, 0x00000011, 0x00000000, 0x00050036, 0x00000012, 0x00000001, 0x00000000, 0x00000013, 0x000200f8,
+    0x00000031, 0x0005003b, 0x00000025, 0x00000032, 0x00000007, 0x0000002f, 0x0004003d, 0x00000014, 0x00000033, 0x00000002,
+    0x00050041, 0x00000026, 0x00000034, 0x00000032, 0x00000033, 0x0004003d, 0x00000018, 0x00000035, 0x00000034, 0x0003003e,
+    0x00000003, 0x00000035, 0x000100fd, 0x00010038, 0x00050036, 0x00000012, 0x00000004, 0x00000000, 0x00000013, 0x000200f8,
+    0x00000036, 0x0004003d, 0x00000018, 0x00000037, 0x00000005, 0x0007004f, 0x00000017, 0x00000038, 0x00000037, 0x00000037,
+    0x00000000, 0x00000001, 0x00050041, 0x00000022, 0x00000039, 0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x0000003a,
+    0x00000039, 0x00050088, 0x00000017, 0x0000003b, 0x00000038, 0x0000003a, 0x0004003d, 0x0000001b, 0x0000003c, 0x0000000d,
+    0x0004003d, 0x0000001c, 0x0000003d, 0x00000010, 0x00050056, 0x0000001d, 0x0000003e, 0x0000003c, 0x0000003d, 0x00050057,
+    0x00000018, 0x0000003f, 0x0000003e, 0x0000003b, 0x0003003e, 0x00000006, 0x0000003f, 0x000100fd, 0x00010038, 0x00050036,
+    0x00000012, 0x00000007, 0x00000000, 0x00000013, 0x000200f8, 0x00000040, 0x0004003d, 0x00000018, 0x00000041, 0x00000005,
+    0x0007004f, 0x00000017, 0x00000042, 0x00000041, 0x00000041, 0x00000000, 0x00000001, 0x00050041, 0x00000022, 0x00000043,
+    0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x00000044, 0x00000043, 0x00050088, 0x00000017, 0x00000045, 0x00000042,
+    0x00000044, 0x0004003d, 0x0000001b, 0x00000046, 0x0000000d, 0x0004003d, 0x0000001c, 0x00000047, 0x00000011, 0x00050056,
+    0x0000001d, 0x00000048, 0x00000046, 0x00000047, 0x00050057, 0x00000018, 0x00000049, 0x00000048, 0x00000045, 0x0003003e,
+    0x00000006, 0x00000049, 0x000100fd, 0x00010038, 0x00050036, 0x00000012, 0x00000008, 0x00000000, 0x00000013, 0x000200f8,
+    0x0000004a, 0x0004003d, 0x00000018, 0x0000004b, 0x00000005, 0x0007004f, 0x00000017, 0x0000004c, 0x0000004b, 0x0000004b,
+    0x00000000, 0x00000001, 0x00050041, 0x00000022, 0x0000004d, 0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x0000004e,
+    0x0000004d, 0x00050088, 0x00000017, 0x0000004f, 0x0000004c, 0x0000004e, 0x0004003d, 0x0000001b, 0x00000050, 0x0000000e,
+    0x0004003d, 0x0000001c, 0x00000051, 0x00000010, 0x00050056, 0x0000001d, 0x00000052, 0x00000050, 0x00000051, 0x00050057,
+    0x00000018, 0x00000053, 0x00000052, 0x0000004f, 0x0003003e, 0x00000006, 0x00000053, 0x000100fd, 0x00010038, 0x00050036,
+    0x00000012, 0x00000009, 0x00000000, 0x00000013, 0x000200f8, 0x00000054, 0x0004003d, 0x00000018, 0x00000055, 0x00000005,
+    0x0007004f, 0x00000017, 0x00000056, 0x00000055, 0x00000055, 0x00000000, 0x00000001, 0x00050041, 0x00000022, 0x00000057,
+    0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x00000058, 0x00000057, 0x00050088, 0x00000017, 0x00000059, 0x00000056,
+    0x00000058, 0x0004003d, 0x0000001b, 0x0000005a, 0x0000000d, 0x0004003d, 0x0000001c, 0x0000005b, 0x0000000f, 0x00050056,
+    0x0000001d, 0x0000005c, 0x0000005a, 0x0000005b, 0x00050057, 0x00000018, 0x0000005d, 0x0000005c, 0x00000059, 0x0003003e,
+    0x00000006, 0x0000005d, 0x000100fd, 0x00010038, 0x00050036, 0x00000012, 0x0000000a, 0x00000000, 0x00000013, 0x000200f8,
+    0x0000005e, 0x0004003d, 0x00000018, 0x0000005f, 0x00000005, 0x0007004f, 0x00000017, 0x00000060, 0x0000005f, 0x0000005f,
+    0x00000000, 0x00000001, 0x00050041, 0x00000022, 0x00000061, 0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x00000062,
+    0x00000061, 0x00050088, 0x00000017, 0x00000063, 0x00000060, 0x00000062, 0x0004003d, 0x0000001b, 0x00000064, 0x0000000d,
+    0x0004003d, 0x0000001c, 0x00000065, 0x00000010, 0x00050056, 0x0000001d, 0x00000066, 0x00000064, 0x00000065, 0x00070058,
+    0x00000018, 0x00000067, 0x00000066, 0x00000063, 0x00000002, 0x00000028, 0x0003003e, 0x00000006, 0x00000067, 0x000100fd,
+    0x00010038, 0x00050036, 0x00000012, 0x0000000b, 0x00000000, 0x00000013, 0x000200f8, 0x00000068, 0x0004003d, 0x00000018,
+    0x00000069, 0x00000005, 0x0007004f, 0x00000017, 0x0000006a, 0x00000069, 0x00000069, 0x00000000, 0x00000001, 0x00050041,
+    0x00000022, 0x0000006b, 0x00000030, 0x00000027, 0x0004003d, 0x00000017, 0x0000006c, 0x0000006b, 0x00050088, 0x00000017,
+    0x0000006d, 0x0000006a, 0x0000006c, 0x0004003d, 0x0000001b, 0x0000006e, 0x0000000d, 0x0004003d, 0x0000001c, 0x0000006f,
+    0x00000010, 0x00050056, 0x0000001d, 0x00000070, 0x0000006e, 0x0000006f, 0x00070058, 0x00000018, 0x00000071, 0x00000070,
+    0x0000006d, 0x00000002, 0x0000002a, 0x0003003e, 0x00000006, 0x00000071, 0x000100fd, 0x00010038,
+]
+
+/// What `t` looks like when it's drawn on `w` by `h` pixels, with the shader called `how`.
+priv fn any_small(d: any.Device, t: any.Texture, how: str, w: u32, h: u32) -> Vec<u8> needs { any.Chip } fails { Error } {
+    let s = d.compile(ANY_SMALLER, ANY_SMALLER_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", how, .Bgra8)?
+    defer p.close()
+    let to = d.target(w, h)?
+    defer to.close()
+    let .Some(f) = to.begin(Color { g: 0.5 })? else { fail Error { what: "there was no frame" } }
+    any_small_draw(mut f, p, t, w, h)
+    f.finish()?
+    to.read()
+}
+
+priv fn any_small_draw(mut f: any.Frame, p: any.Pipeline, t: any.Texture, w: u32, h: u32) needs { any.Chip } {
+    f.use_pipeline(p)
+    f.set_texture(0, t)
+    f.set_texture(7, t)
+    f.set_floats([w.to_f32(), h.to_f32()])
+    f.draw(0, 3)
+}
+
+/// The same for one of its pixels.
+priv fn any_small_one(d: any.Device, t: any.Texture, how: str, w: u32, h: u32, x: u64, y: u64) -> (u8, u8, u8, u8) needs { any.Chip } fails { Error } {
+    vk_pixel(any_small(d, t, how, w, h)?, w.to_u64(), x, y)
+}
+
+test "with either chip, a texture that's drawn small shows all of its pixels only with smaller copies" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let without = d.texture(64, 64, .Bgra8)?
+        defer without.close()
+        let with = d.texture_with(64, 64, .Bgra8, Extra { smaller: true })?
+        defer with.close()
+        without.write_colors(dots(0xffff_ffff))?
+        with.write_colors(dots(0xffff_ffff))?
+        with.fill_smaller()?
+        // Whether it reads the copies that fit best.
+        for (how, copies) in [("mixed", true), ("again", true), ("last", true), ("near", false), ("plain", false)] {
+            let (a, b) = (any_small(d, without, how, 4, 4)?, any_small(d, with, how, 4, 4)?)
+            for i in 0u64..16 {
+                // Without copies it's white, whatever the shader asks for. 4 of 256 pixels are, and so is 4 of 255.
+                assert vk_pixel(a, 4, i % 4, i / 4) == (255, 255, 255, 255)
+                let (blue, green, red, alpha) = vk_pixel(b, 4, i % 4, i / 4)
+                assert alpha == 255
+                for v in [blue, green, red] { assert is_near(v, if copies { 4 } else { 255 }) }
+            }
+        }
+        // As large as it is, it looks the same in every way.
+        let whole = any_shown(d, 64, 64, without)?
+        for how in ["mixed", "again", "last", "near", "plain"] { assert any_small(d, with, how, 64, 64)? == whole }
+
+        // A shader can also say which copy. Each pixel of the third stands for 64, of which one is white.
+        let third = any_small(d, with, "third", 64, 64)?
+        for i in 0u64..64 * 64 { assert is_near(vk_pixel(third, 64, i % 64, i / 64).2, 4) }
+
+        // Columns of 16 pixels, white and black in turn. The copy of 4 by 4 pixels still has them, and the next one is grey. Each
+        // of 3 by 3 pixels stands for 21 by 21, which is between the two, so it's some of both.
+        let columns: Vec<u32> = []
+        for i in 0u64..64 * 64 { columns.push(if i % 64 / 16 % 2 == 0 { 0xffff_ffffu32 } else { 0xff00_0000 }) }
+        with.write_colors(columns)?
+        with.fill_smaller()?
+        let both: u8 = any_small_one(d, with, "mixed", 3, 3, 0, 1)?.2
+        assert both > 150 && both < 200
+    }
+}
+
+test "with either chip, smaller copies stay as they were until they're filled again" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let t = d.texture_with(64, 64, .Bgra8, Extra { smaller: true })?
+        defer t.close()
+        t.write_colors(Vec.filled(64 * 64, 0xff00_0000u32))?
+        t.fill_smaller()?
+        // A quarter of it becomes red: the whole picture has that, and the copies don't.
+        t.write_colors_part(Part { w: 32, h: 32 }, Vec.filled(32 * 32, 0xffff_0000u32), 32)?
+        assert any_small_one(d, t, "plain", 2, 2, 0, 0)? == (0, 0, 255, 255)
+        assert any_small_one(d, t, "mixed", 2, 2, 0, 0)? == (0, 0, 0, 255)
+        t.fill_smaller()?
+        let all = any_small(d, t, "mixed", 2, 2)?
+        assert vk_pixel(all, 2, 0, 0) == (0, 0, 255, 255)
+        for (x, y) in [(1u64, 0u64), (0, 1), (1, 1)] { assert vk_pixel(all, 2, x, y) == (0, 0, 0, 255) }
+        assert is_near(any_small_one(d, t, "mixed", 1, 1, 0, 0)?.2, 64)
+        // The same for all of it.
+        t.write_colors(Vec.filled(64 * 64, 0xff00_ff00u32))?
+        assert any_small_one(d, t, "mixed", 2, 2, 0, 0)? == (0, 0, 255, 255)
+        t.fill_smaller()?
+        assert any_small_one(d, t, "mixed", 1, 1, 0, 0)? == (0, 255, 0, 255)
+    }
+}
+
+test "with either chip, a texture that's drawn on can have smaller copies, also with depth" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile(ANY_SMALLER, ANY_SMALLER_SHADERS)?
+        defer s.close()
+        let from = d.texture(2, 1, .Bgra8)?
+        defer from.close()
+        from.write_colors([0xffff_0000u32, 0xff00_0000])?
+        for (format, depth) in [(TextureFormat.Bgra8, false), (.Bgra8, true), (.Bgra8Srgb, false), (.Bgra8Srgb, true)] {
+            let drawn: Format = if format is .Bgra8 { .Bgra8 } else { .Bgra8Srgb }
+            let p = d.pipeline_with(s, "all_of_it", "near", drawn, How { depth: if depth { .Some(Depth {}) } else { .None } })?
+            defer p.close()
+            let t = d.texture_with(64, 32, format, Extra { depth, smaller: true })?
+            defer t.close()
+            let .Some(f) = t.begin(Color { b: 1.0 })? else { assert false; return }
+            f.finish()?
+            t.fill_smaller()?
+            // Its left half red, and the right one black.
+            let .Some(f) = t.begin(Color {})? else { assert false; return }
+            any_small_draw(mut f, p, from, 64, 32)
+            f.finish()?
+            assert any_small_one(d, t, "plain", 2, 1, 0, 0)? == (0, 0, 255, 255)
+            assert any_small_one(d, t, "mixed", 2, 1, 0, 0)? == (255, 0, 0, 255)
+            t.fill_smaller()?
+            let all = any_small(d, t, "mixed", 2, 1)?
+            assert vk_pixel(all, 2, 0, 0) == (0, 0, 255, 255)
+            assert vk_pixel(all, 2, 1, 0) == (0, 0, 0, 255)
+        }
+        assert (try { d.texture_with(4, 4, .R8, Extra { depth: true, smaller: true })?.close(); "" } catch { e => e.what }) == "a texture of R8 can't be drawn on"
+        assert (try { d.texture_with(4, 4, .Rgba16Float, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("ferritin.any has no textures of")
+        assert (try { d.texture_with(0, 4, .R8, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")
+    }
+}
+
+test "with either chip, smaller copies are filled in turn with writing and frames" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile(ANY_SMALLER, ANY_SMALLER_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "mixed", .Bgra8)?
+        defer p.close()
+        // Large enough for the chip to be busy with one while the next is on its way. Writing 1024 of them goes at once, and 512
+        // waits for the frame.
+        for side in [1024u32, 512] {
+            let pixels: u64 = side.to_u64() * side.to_u64()
+            let t = d.texture_with(side, side, .R8, Extra { smaller: true })?
+            defer t.close()
+            let kept = d.texture(1, 1, .Bgra8)?
+            defer kept.close()
+            let to = d.texture(1, 1, .Bgra8)?
+            defer to.close()
+            for i in 0u64..20 {
+                t.write(Vec.filled(pixels, (i * 10).to_u8()))?
+                t.fill_smaller()?
+                // The one before the last is kept, and more is written after it.
+                if i < 18 { continue }
+                let frame: Option<any.Frame> = if i == 18 { kept.begin(Color {})? } else { to.begin(Color {})? }
+                let .Some(f) = move frame else { assert false; return }
+                any_small_draw(mut f, p, t, 1, 1)
+                f.finish()?
+            }
+            assert any_small_one(d, kept, "plain", 1, 1, 0, 0)? == (0, 0, 180, 255)
+            assert any_small_one(d, to, "plain", 1, 1, 0, 0)? == (0, 0, 190, 255)
+
+            // A frame that had begun shows those that were filled before it was finished.
+            let late = d.target(1, 1)?
+            defer late.close()
+            let .Some(f) = late.begin(Color {})? else { assert false; return }
+            any_small_draw(mut f, p, t, 1, 1)
+            let filled = try { t.write(Vec.filled(pixels, 7u8))?; t.fill_smaller()? }
+            f.finish()?
+            filled?
+            assert vk_pixel(late.read(), 1, 0, 0).2 == 7
+        }
+    }
+}
+
+test "with either chip, every format can have smaller copies, and so can every size" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb] {
+            let t = d.texture_with(2, 2, format, Extra { smaller: true })?
+            defer t.close()
+            // The upper two pixels are full, and the lower two are empty.
+            let bytes: Vec<u8> = Vec.filled(4 * format.pixel_bytes(), 0u8)
+            for i in 0..2 * format.pixel_bytes() { bytes[i] = 255 }
+            t.write(bytes)?
+            t.fill_smaller()?
+            assert is_near(any_small_one(d, t, "mixed", 1, 1, 0, 0)?.2, 128)
+        }
+        // 0x80 is about a fifth of the light, and half of that is left. The numbers' own average would be 13.
+        let light = d.texture_with(2, 1, .Bgra8Srgb, Extra { smaller: true })?
+        defer light.close()
+        light.write_colors([0xff80_8080u32, 0xff00_0000])?
+        light.fill_smaller()?
+        assert is_near(any_small_one(d, light, "mixed", 1, 1, 0, 0)?.2, 27)
+
+        for (w, h) in [(1u32, 1u32), (1, 8), (256, 1), (5, 3), (300, 7), (d.most_pixels(), 1), (1, d.most_pixels())] {
+            let t = d.texture_with(w, h, .R8, Extra { smaller: true })?
+            defer t.close()
+            t.write(Vec.filled(w.to_u64() * h.to_u64(), 200u8))?
+            t.fill_smaller()?
+            for how in ["mixed", "plain", "third"] { assert is_near(any_small_one(d, t, how, 1, 1, 0, 0)?.2, 200) }
+        }
+        assert (try { d.texture_with(d.most_pixels() + 1, 1, .R8, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")
+    }
+}

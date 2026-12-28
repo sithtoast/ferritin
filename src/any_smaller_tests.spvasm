@@ -1,0 +1,171 @@
+; The shaders in any_smaller_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those. Metal's are
+; there too.
+; `all_of_it` covers the picture, and is handed how wide and high that is. The others show all of texture 0 on it, `last` all of
+; texture 7. `mixed` reads the smaller copies that fit best, with the smooth sampler, `again` does with the one that repeats, and
+; `last` with that of set 0. `near` has the one for the nearest pixel. `plain` says that it wants the whole picture (0), and
+; `third` that it wants the third copy (3).
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %all "all_of_it" %index %out
+OpEntryPoint Fragment %mixed "mixed" %place %color
+OpEntryPoint Fragment %again "again" %place %color
+OpEntryPoint Fragment %last "last" %place %color
+OpEntryPoint Fragment %near "near" %place %color
+OpEntryPoint Fragment %plain "plain" %place %color
+OpEntryPoint Fragment %third "third" %place %color
+OpExecutionMode %mixed OriginUpperLeft
+OpExecutionMode %again OriginUpperLeft
+OpExecutionMode %last OriginUpperLeft
+OpExecutionMode %near OriginUpperLeft
+OpExecutionMode %plain OriginUpperLeft
+OpExecutionMode %third OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %place BuiltIn FragCoord
+OpDecorate %color Location 0
+OpDecorate %Given Block
+OpMemberDecorate %Given 0 Offset 0
+OpDecorate %t0 DescriptorSet 0
+OpDecorate %t0 Binding 0
+OpDecorate %t7 DescriptorSet 4
+OpDecorate %t7 Binding 1
+OpDecorate %nearest DescriptorSet 0
+OpDecorate %nearest Binding 1
+OpDecorate %smooth DescriptorSet 0
+OpDecorate %smooth Binding 2
+OpDecorate %repeats DescriptorSet 0
+OpDecorate %repeats Binding 4
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%three = OpConstant %uint 3
+%corners = OpTypeArray %v4 %three
+%Given = OpTypeStruct %v2
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%sampler = OpTypeSampler
+%seen = OpTypeSampledImage %image
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%given_all = OpTypePointer PushConstant %Given
+%given_v2 = OpTypePointer PushConstant %v2
+%an_image = OpTypePointer UniformConstant %image
+%a_sampler = OpTypePointer UniformConstant %sampler
+%my_corners = OpTypePointer Function %corners
+%my_v4 = OpTypePointer Function %v4
+%i0 = OpConstant %int 0
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%f3 = OpConstant %float 3
+%n1 = OpConstant %float -1
+%c0 = OpConstantComposite %v4 %n1 %n1 %f0 %f1
+%c1 = OpConstantComposite %v4 %f3 %n1 %f0 %f1
+%c2 = OpConstantComposite %v4 %n1 %f3 %f0 %f1
+%all_corners = OpConstantComposite %corners %c0 %c1 %c2
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%place = OpVariable %in_v4 Input
+%color = OpVariable %out_v4 Output
+%given = OpVariable %given_all PushConstant
+%t0 = OpVariable %an_image UniformConstant
+%t7 = OpVariable %an_image UniformConstant
+%nearest = OpVariable %a_sampler UniformConstant
+%smooth = OpVariable %a_sampler UniformConstant
+%repeats = OpVariable %a_sampler UniformConstant
+%all = OpFunction %void None %fn
+%all_1 = OpLabel
+%list = OpVariable %my_corners Function %all_corners
+%i = OpLoad %int %index
+%one = OpAccessChain %my_v4 %list %i
+%corner = OpLoad %v4 %one
+OpStore %out %corner
+OpReturn
+OpFunctionEnd
+%mixed = OpFunction %void None %fn
+%mixed_1 = OpLabel
+%mixed_at4 = OpLoad %v4 %place
+%mixed_at = OpVectorShuffle %v2 %mixed_at4 %mixed_at4 0 1
+%mixed_size_at = OpAccessChain %given_v2 %given %i0
+%mixed_size = OpLoad %v2 %mixed_size_at
+%mixed_from = OpFDiv %v2 %mixed_at %mixed_size
+%mixed_image = OpLoad %image %t0
+%mixed_way = OpLoad %sampler %smooth
+%mixed_seen = OpSampledImage %seen %mixed_image %mixed_way
+%mixed_got = OpImageSampleImplicitLod %v4 %mixed_seen %mixed_from
+OpStore %color %mixed_got
+OpReturn
+OpFunctionEnd
+%again = OpFunction %void None %fn
+%again_1 = OpLabel
+%again_at4 = OpLoad %v4 %place
+%again_at = OpVectorShuffle %v2 %again_at4 %again_at4 0 1
+%again_size_at = OpAccessChain %given_v2 %given %i0
+%again_size = OpLoad %v2 %again_size_at
+%again_from = OpFDiv %v2 %again_at %again_size
+%again_image = OpLoad %image %t0
+%again_way = OpLoad %sampler %repeats
+%again_seen = OpSampledImage %seen %again_image %again_way
+%again_got = OpImageSampleImplicitLod %v4 %again_seen %again_from
+OpStore %color %again_got
+OpReturn
+OpFunctionEnd
+%last = OpFunction %void None %fn
+%last_1 = OpLabel
+%last_at4 = OpLoad %v4 %place
+%last_at = OpVectorShuffle %v2 %last_at4 %last_at4 0 1
+%last_size_at = OpAccessChain %given_v2 %given %i0
+%last_size = OpLoad %v2 %last_size_at
+%last_from = OpFDiv %v2 %last_at %last_size
+%last_image = OpLoad %image %t7
+%last_way = OpLoad %sampler %smooth
+%last_seen = OpSampledImage %seen %last_image %last_way
+%last_got = OpImageSampleImplicitLod %v4 %last_seen %last_from
+OpStore %color %last_got
+OpReturn
+OpFunctionEnd
+%near = OpFunction %void None %fn
+%near_1 = OpLabel
+%near_at4 = OpLoad %v4 %place
+%near_at = OpVectorShuffle %v2 %near_at4 %near_at4 0 1
+%near_size_at = OpAccessChain %given_v2 %given %i0
+%near_size = OpLoad %v2 %near_size_at
+%near_from = OpFDiv %v2 %near_at %near_size
+%near_image = OpLoad %image %t0
+%near_way = OpLoad %sampler %nearest
+%near_seen = OpSampledImage %seen %near_image %near_way
+%near_got = OpImageSampleImplicitLod %v4 %near_seen %near_from
+OpStore %color %near_got
+OpReturn
+OpFunctionEnd
+%plain = OpFunction %void None %fn
+%plain_1 = OpLabel
+%plain_at4 = OpLoad %v4 %place
+%plain_at = OpVectorShuffle %v2 %plain_at4 %plain_at4 0 1
+%plain_size_at = OpAccessChain %given_v2 %given %i0
+%plain_size = OpLoad %v2 %plain_size_at
+%plain_from = OpFDiv %v2 %plain_at %plain_size
+%plain_image = OpLoad %image %t0
+%plain_way = OpLoad %sampler %smooth
+%plain_seen = OpSampledImage %seen %plain_image %plain_way
+%plain_got = OpImageSampleExplicitLod %v4 %plain_seen %plain_from Lod %f0
+OpStore %color %plain_got
+OpReturn
+OpFunctionEnd
+%third = OpFunction %void None %fn
+%third_1 = OpLabel
+%third_at4 = OpLoad %v4 %place
+%third_at = OpVectorShuffle %v2 %third_at4 %third_at4 0 1
+%third_size_at = OpAccessChain %given_v2 %given %i0
+%third_size = OpLoad %v2 %third_size_at
+%third_from = OpFDiv %v2 %third_at %third_size
+%third_image = OpLoad %image %t0
+%third_way = OpLoad %sampler %smooth
+%third_seen = OpSampledImage %seen %third_image %third_way
+%third_got = OpImageSampleExplicitLod %v4 %third_seen %third_from Lod %f3
+OpStore %color %third_got
+OpReturn
+OpFunctionEnd

@@ -123,6 +123,14 @@ pub fn Device.most_pixels(d: Device) -> u32 { if ferritin.on_windows() { d.vk.mo
 /// - The samplers in SPIR-V are at bindings 1 to 4 of sets 0 to 3, for the nearest pixel, a smooth one, and the same for a
 ///   picture that repeats. Those of set 0 do for every texture. Metal's shaders have their own.
 ///
+/// How a shader chooses among the smaller copies of a texture differs too:
+///
+/// - In Metal's language, its sampler says so: `mip_filter::linear` mixes the two copies that fit best, `mip_filter::nearest`
+///   takes one, and without either it only reads the whole picture.
+/// - In SPIR-V, the two smooth samplers mix the two that fit best, as `mip_filter::linear` does, and the two for the nearest
+///   pixel only read the whole picture. For anything else, the shader says which copy: `textureLod(..., 0)` in GLSL is the
+///   whole picture, 1 is the first copy, and so on.
+///
 /// Where a frame wasn't given one, shaders must not read it.
 pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { return Shaders { mac: ferritin.no_shaders(), spirv: spirv.to_vec() } }
@@ -196,16 +204,20 @@ pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Chip
 /// Makes a texture, up to `most_pixels` wide and high. What's in it is not defined until it's written or drawn on. Those of 16
 /// bits are only there with `ferritin.Device` so far.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: ferritin.TextureFormat) -> Texture needs { Chip } fails { ferritin.Error } {
-    ferritin.check_texture_format(format)?
-    if ferritin.on_windows() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture(w, h, format)? } }
-    Texture { mac: d.mac.texture(w, h, format)?, vk: ferritin.no_vk_texture() }
+    d.texture_with(w, h, format, ferritin.Extra {})?
 }
 
 /// The same with depth for what's drawn on it, as `window_with_depth` has it. Shaders only read the colours.
 pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: ferritin.TextureFormat) -> Texture needs { Chip } fails { ferritin.Error } {
+    d.texture_with(w, h, format, ferritin.Extra { depth: true })?
+}
+
+/// The same, with all that can be chosen, such as smaller copies for where it's drawn small. What's in those is not defined
+/// until the first `fill_smaller`, and `compile` says how a shader reads them.
+pub fn Device.texture_with(d: Device, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> Texture needs { Chip } fails { ferritin.Error } {
     ferritin.check_texture_format(format)?
-    if ferritin.on_windows() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture_with_depth(w, h, format)? } }
-    Texture { mac: d.mac.texture_with_depth(w, h, format)?, vk: ferritin.no_vk_texture() }
+    if ferritin.on_windows() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture_with(w, h, format, extra)? } }
+    Texture { mac: d.mac.texture_with(w, h, format, extra)?, vk: ferritin.no_vk_texture() }
 }
 
 pub fn Texture.close(move t: Texture) needs { Chip } {
@@ -217,7 +229,8 @@ pub fn Texture.close(move t: Texture) needs { Chip } {
 pub fn Texture.size(t: Texture) -> (u32, u32) { if ferritin.on_windows() { t.vk.size() } else { t.mac.size() } }
 
 /// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8` or `Bgra8Srgb`. Those of `R8` and
-/// `Rg8` can't be drawn on. Frames that are finished after this one show what was drawn, also if they had begun.
+/// `Rg8` can't be drawn on. Frames that are finished after this one show what was drawn, also if they had begun. Smaller copies
+/// stay as they were until `fill_smaller`.
 pub fn Texture.begin(mut t: Texture, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
     let (w, h) = t.size()
     if ferritin.on_windows() { return .Some(on_vulkan(t.vk.begin(clear)?, w, h)) }
@@ -228,7 +241,8 @@ pub fn Texture.begin(mut t: Texture, clear: ferritin.Color) -> Option<Frame> nee
 /// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
 ///
 /// The pixels are copied, and frames that were finished before still show the old picture. Those that are finished after it
-/// show the new one, also if they had begun.
+/// show the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`, and so they do with all
+/// that write below.
 pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { t.vk.write(pixels)? } else { t.mac.write(pixels)? }
 }
@@ -246,6 +260,15 @@ pub fn Texture.write_colors(mut t: Texture, pixels: [u32]) needs { Chip } fails 
 /// The same for a part of it. A row of `pixels` starts `row` pixels after the one above it.
 pub fn Texture.write_colors_part(mut t: Texture, part: ferritin.Part, pixels: [u32], row: u64) needs { Chip } fails { ferritin.Error } {
     if ferritin.on_windows() { t.vk.write_colors_part(part, pixels, row)? } else { t.mac.write_colors_part(part, pixels, row)? }
+}
+
+/// Makes the smaller copies again, all of them from the whole picture, for a texture made with `Extra { smaller: true }`.
+///
+/// Nothing else changes them, so call this once after the last write to the texture, or frame drawn on it, and before the frame
+/// that shows it is finished. A pixel of a copy is the average of the four that it stands for in the one before, as light with
+/// `Bgra8Srgb`. With sides that aren't powers of two, it's near that, and the two systems can differ a little.
+pub fn Texture.fill_smaller(mut t: Texture) needs { Chip } fails { ferritin.Error } requires t.mac.smaller || t.vk.smaller {
+    if ferritin.on_windows() { t.vk.fill_smaller()? } else { t.mac.fill_smaller()? }
 }
 
 /// Makes a picture in memory to draw on, up to `most_pixels` wide and high, of the format `Bgra8`.

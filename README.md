@@ -296,7 +296,8 @@ while window.poll() {
 - A program also starts on a PC without Vulkan. `open` fails there, and the program can draw in another way.
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. `Device.compile` says where they are in SPIR-V: from the fifth on, textures share theirs with the buffers.
-- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits or smaller copies.
+- It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits.
+- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` on Windows. With sides that aren't powers of two, the copies can differ a little between the two.
 - Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip on Windows, and at least 4096.
 - If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
@@ -306,13 +307,12 @@ while window.poll() {
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Textures with smaller copies of themselves on Windows, or with `ferritin.any`.
 - Fill smaller copies with pictures of your own. They are always averages.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `open` fails there. On Windows that experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too and have smaller copies. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). The window hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 

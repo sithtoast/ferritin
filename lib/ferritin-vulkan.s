@@ -45,6 +45,7 @@ table:
     vk vkCmdBindDescriptorSets
     vk vkCmdBindIndexBuffer
     vk vkCmdBindPipeline
+    vk vkCmdBlitImage
     vk vkCmdClearColorImage
     vk vkCmdCopyBuffer
     vk vkCmdCopyBufferToImage

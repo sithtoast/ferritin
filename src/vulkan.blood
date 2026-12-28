@@ -53,6 +53,9 @@ priv struct VkPassBegin { s: u32 = 43, next: u64 = 0, pass: u64, framebuffer: u6
 priv struct VkBarrier { s: u32 = 46, next: u64 = 0, wrote: u32, reads: u32 }
 @repr(C) @derive(Copy)
 priv struct VkCopy { offset: u64 = 0, row: u32 = 0, rows: u32 = 0, aspect: u32 = 1, level: u32 = 0, layer: u32 = 0, layers: u32 = 1, x: i32 = 0, y: i32 = 0, z: i32 = 0, w: u32, h: u32, d: u32 = 1 }
+/// All of one level of a picture, `w` by `h`, that becomes all of another, `to_w` by `to_h`.
+@repr(C)
+priv struct VkShrink { aspect: u32 = 1, level: u32, layer: u32 = 0, layers: u32 = 1, x: i32 = 0, y: i32 = 0, z: i32 = 0, w: i32, h: i32, d: i32 = 1, to_aspect: u32 = 1, to_level: u32, to_layer: u32 = 0, to_layers: u32 = 1, to_x: i32 = 0, to_y: i32 = 0, to_z: i32 = 0, to_w: i32, to_h: i32, to_d: i32 = 1 }
 @repr(C) @derive(Copy)
 priv struct VkSurfaceInfo { s: u32 = 1000009000, next: u64 = 0, flags: u32 = 0, program: u64, window: u64 }
 /// Pictures for a window, to be drawn on (`usage` 16), that leave nothing of the desktop to see (`alpha` 1), and are shown
@@ -220,6 +223,9 @@ pub shareable extern service Vulkan {
     /// `parts` is what of it: which aspect, the first level and how many, and the first layer and how many.
     @target(os: "windows")
     priv fn clear_image(commands: u64, image: u64, layout: u32, @ptr color: [f32], count: u32, @ptr parts: [u32]) = "ferritin_vkCmdClearColorImage"
+    /// `smooth` is 1 to mix the pixels that it takes together, and 0 for the nearest.
+    @target(os: "windows")
+    priv fn shrink(commands: u64, from: u64, from_layout: u32, to: u64, to_layout: u32, count: u32, part: VkShrink, smooth: u32) = "ferritin_vkCmdBlitImage"
     @target(os: "windows")
     priv fn create_sampler(device: u64, info: VkSamplerInfo, none: u64, mut sampler: u64) -> i32 = "ferritin_vkCreateSampler"
     @target(os: "windows")

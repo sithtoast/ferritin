@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Textures can have smaller copies of themselves, or mipmaps, on macOS, so that they don't flicker where they're drawn small. `texture_with` makes such a texture, with `Extra { smaller: true }`, and `fill_smaller` fills the copies after the texture was written or drawn on. A shader reads them if its sampler has a `mip_filter`. Other textures stay as they were.
+- The same on Windows, with Vulkan and `ferritin.any`. There, the smooth samplers read the copies and mix the two that fit best, and those for the nearest pixel don't. `Device.compile` in `ferritin.any` says how a shader chooses on each system.
 - On macOS, a program that writes to several buffers and textures for each picture takes less of the processor. Writes of less than 1 MB now wait for the next frame that is finished, and go to the chip together with it. What a frame shows stays the same.
 - The same on Windows, with Vulkan and `ferritin.any`: there, five small writes for each picture took about as much of the processor as the rest of a small program, and now nearly nothing.
 
