@@ -1,0 +1,65 @@
+/// Writes that wait for the next picture, so that they all go to the chip in one trip. A trip for each takes the processor
+/// longer than copying what's in it, unless that's a lot.
+namespace ferritin
+
+/// What all that a device made shares: Metal's queue, the commands and the encoder of the writes that wait, if there are any,
+/// and a lock for those two, as things of one device can be in more than one thread.
+@derive(Copy)
+priv struct Line { queue: u64 = 0, lock: u64 = 0, waiting: u64 = 0 }
+
+/// From this many bytes on, a write goes at once, so that the chip can copy it while the program goes on.
+priv const WORTH_A_TRIP: u64 = 0x10_0000
+
+/// Takes over `queue`.
+priv fn new_line(queue: u64) -> Line needs { Mac } { Line { queue, lock: make(c"NSLock"), waiting: make(c"NSMutableArray") } }
+
+priv fn keep_line(l: Line) -> Line needs { Mac } {
+    let _ = retain(l.queue)
+    let _ = retain(l.lock)
+    let _ = retain(l.waiting)
+    l
+}
+
+/// What waits goes first: Metal ends the program if an encoder is let go before its end.
+priv fn leave_line(l: Line) needs { Mac } {
+    send_line(l)
+    release(l.waiting)
+    release(l.lock)
+    release(l.queue)
+}
+
+/// The commands that wait and their encoder, to put a write in. `end_write` has to follow, and nothing else that uses the
+/// line may come between. If the encoder is 0, Metal didn't make one. Whoever calls this has a pool open.
+priv fn begin_write(l: Line) -> (u64, u64) needs { Mac } {
+    let _ = ask(l.lock, c"lock")
+    if ask(l.waiting, c"count") == 0 {
+        let commands: u64 = ask(l.queue, c"commandBuffer")
+        let encoder: u64 = ask(commands, c"blitCommandEncoder")
+        if encoder == 0 { return (0, 0) }
+        let _ = tell(l.waiting, c"addObject:", commands)
+        let _ = tell(l.waiting, c"addObject:", encoder)
+    }
+    (tell(l.waiting, c"objectAtIndex:", 0), tell(l.waiting, c"objectAtIndex:", 1))
+}
+
+priv fn end_write(l: Line, bytes: u64) needs { Mac } {
+    if bytes >= WORTH_A_TRIP { send_held(l) }
+    let _ = ask(l.lock, c"unlock")
+}
+
+/// Sends the writes that wait. What is sent to the queue after this comes after them.
+priv fn send_line(l: Line) needs { Mac } {
+    let _ = ask(l.lock, c"lock")
+    send_held(l)
+    let _ = ask(l.lock, c"unlock")
+}
+
+/// The same for who has the lock.
+priv fn send_held(l: Line) needs { Mac } {
+    if ask(l.waiting, c"count") == 0 { return }
+    let pool: u64 = open_pool()
+    let _ = ask(tell(l.waiting, c"objectAtIndex:", 1), c"endEncoding")
+    let _ = ask(tell(l.waiting, c"objectAtIndex:", 0), c"commit")
+    let _ = ask(l.waiting, c"removeAllObjects")
+    close_pool(pool)
+}

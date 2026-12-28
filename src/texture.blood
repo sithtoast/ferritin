@@ -99,7 +99,7 @@ pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
 /// finished after it the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`.
 pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.is_drawable() {
     let pool: u64 = open_pool()
-    let frame: Option<Frame> = start(t.rooms.queue, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
+    let frame: Option<Frame> = start(t.rooms.line, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
     close_pool(pool)
     move frame
 }
@@ -192,13 +192,13 @@ priv fn Texture.needed(t: Texture, part: Part, given: u64, row: u64) -> u64 fail
 priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Mac } fails { Error } {
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = open_pool()
-    let commands: u64 = ask(t.rooms.queue, c"commandBuffer")
-    let encoder: u64 = ask(commands, c"blitCommandEncoder")
+    let (commands, encoder) = begin_write(t.rooms.line)
     if encoder != 0 {
         Mac.copy_to_texture(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"),
             t.rooms.raw[room], 0, row, 0, Three { a: part.w.to_u64(), b: part.h.to_u64(), c: 1 }, t.raw, 0, 0, Three { a: part.x.to_u64(), b: part.y.to_u64(), c: 0 })
-        send_room(mut t.rooms, room, commands, encoder)
+        use_room(mut t.rooms, room, commands)
     }
+    end_write(t.rooms.line, row * part.h.to_u64())
     close_pool(pool)
     if encoder == 0 { fail Error { what: "Metal didn't take the pixels" } }
 }
@@ -216,13 +216,9 @@ pub fn Texture.fill_smaller(mut t: Texture) needs { Mac } fails { Error } requir
     if t.w == 1 && t.h == 1 { return }
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = open_pool()
-    let commands: u64 = ask(t.rooms.queue, c"commandBuffer")
-    let encoder: u64 = ask(commands, c"blitCommandEncoder")
-    if encoder != 0 {
-        let _ = tell(encoder, c"generateMipmapsForTexture:", t.raw)
-        let _ = ask(encoder, c"endEncoding")
-        let _ = ask(commands, c"commit")
-    }
+    let (_, encoder) = begin_write(t.rooms.line)
+    if encoder != 0 { let _ = tell(encoder, c"generateMipmapsForTexture:", t.raw) }
+    end_write(t.rooms.line, 0)
     close_pool(pool)
     if encoder == 0 { fail Error { what: "Metal didn't make the smaller copies" } }
 }

@@ -47,7 +47,7 @@ pub struct How {
 }
 
 /// The graphics chip. Release it with `close`.
-pub linear struct Device { priv raw: u64, priv queue: u64 }
+pub linear struct Device { priv raw: u64, priv line: Line }
 /// Compiled shaders. Release them with `close`; the pipelines made from them go on working.
 pub linear struct Shaders { priv raw: u64 }
 /// How to draw: a vertex and a fragment shader, for one format. Release it with `close`.
@@ -62,12 +62,12 @@ pub fn open() -> Device needs { Mac } fails { Error } {
     if raw == 0 { fail Error { what: "this Mac has no graphics chip that Metal can use" } }
     let queue: u64 = ask(raw, c"newCommandQueue")
     if queue == 0 { release(raw); fail Error { what: "Metal didn't make a command queue" } }
-    Device { raw, queue }
+    Device { raw, line: new_line(queue) }
 }
 
 pub fn Device.close(move d: Device) needs { Mac } {
-    let Device { raw, queue } = move d
-    release(queue)
+    let Device { raw, line } = move d
+    leave_line(line)
     release(raw)
 }
 

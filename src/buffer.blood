@@ -66,12 +66,12 @@ priv fn Buffer.check(b: Buffer, at: u64, size: u64) fails { Error } {
 priv fn Buffer.take(mut b: Buffer, room: u64, at: u64, size: u64) needs { Mac } fails { Error } {
     if !(std.os.target() is .MacOs) { return }
     let pool: u64 = open_pool()
-    let commands: u64 = ask(b.rooms.queue, c"commandBuffer")
-    let encoder: u64 = ask(commands, c"blitCommandEncoder")
+    let (commands, encoder) = begin_write(b.rooms.line)
     if encoder != 0 {
         let _ = Mac.send_6(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), b.rooms.raw[room], 0, b.raw, at, size, 0)
-        send_room(mut b.rooms, room, commands, encoder)
+        use_room(mut b.rooms, room, commands)
     }
+    end_write(b.rooms.line, size)
     close_pool(pool)
     if encoder == 0 { fail Error { what: "Metal didn't take what was written" } }
 }

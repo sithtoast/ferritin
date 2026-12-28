@@ -1165,6 +1165,194 @@ test "every format can have smaller copies, and so can every size" {
     }
 }
 
+/// Whether writes to what `d` made wait for a frame.
+priv fn has_waiting(l: Line) -> bool needs { Mac } { ask(l.waiting, c"count") != 0 }
+
+/// The commands that something was written with, if it was once.
+priv fn user_of(r: Rooms) -> u64 { r.users[0] | r.users[1] | r.users[2] }
+
+test "small writes wait for the next frame, and go with it" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture_with(2, 2, .Bgra8, Extra { smaller: true })?
+        defer t.close()
+        let b = d.buffer(16)?
+        defer b.close()
+        let to = d.target(2, 2, .Bgra8)?
+        defer to.close()
+        assert !has_waiting(d.line)
+        t.write_colors([0xffff_0000u32, 0xffff_0000, 0xffff_0000, 0xffff_0000])?
+        t.fill_smaller()?
+        b.write_indices(0, [1u32, 2, 3, 4])?
+        // All three are in the same commands, which haven't been sent.
+        assert has_waiting(d.line)
+        let (one, other) = (user_of(t.rooms), user_of(b.rooms))
+        assert one != 0 && one == other
+        assert ask(other, c"status") < 2
+        let .Some(f) = to.begin(Color {}) else { assert false; return }
+        assert has_waiting(d.line)
+        f.finish()?
+        assert !has_waiting(d.line)
+        // The frame came after them, so they are done as well.
+        assert ask(other, c"status") == 4
+        assert pixel(seen(d, t)?, 2, 1, 1) == (0, 0, 255, 255)
+    }
+}
+
+test "a large write goes at once, and takes along what waits" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let small = d.texture(2, 2, .R8)?
+        defer small.close()
+        let large = d.texture(1024, 1024, .R8)?
+        defer large.close()
+        small.write([1u8, 2, 3, 4])?
+        assert has_waiting(d.line)
+        large.write(Vec.filled(1024 * 1024, 9u8))?
+        assert !has_waiting(d.line)
+        assert pixel(seen(d, small)?, 2, 1, 1).2 == 4
+        assert pixel(seen(d, large)?, 1024, 1023, 1023).2 == 9
+    }
+}
+
+test "a program that writes and never draws doesn't pile up memory" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let t = d.texture(256, 256, .R8)?
+        defer t.close()
+        let (last, together) = (0u64, 0u64)
+        for i in 0u64..200 {
+            t.write(Vec.filled(256 * 256, i.to_u8()))?
+            assert has_waiting(d.line)
+            let commands: u64 = tell(d.line.waiting, c"objectAtIndex:", 0)
+            // Kept, so that no others can have the same number.
+            let _ = retain(commands)
+            together = if commands == last { together + 1 } else { 1 }
+            release(last)
+            last = commands
+            assert together <= ROOMS
+        }
+        release(last)
+        assert pixel(seen(d, t)?, 256, 255, 255).2 == 199
+    }
+}
+
+test "all can be closed while writes wait, in any order" {
+    provide { Mac } {
+        for order in 0u64..4 {
+            let d = open()?
+            let line: Line = keep_line(d.line)
+            let t = try { d.texture(2, 2, .R8)? } catch { _ => { d.close(); assert false; return } }
+            let b = try { d.buffer(16)? } catch { _ => { t.close(); d.close(); assert false; return } }
+            let wrote = try { t.write([1u8, 2, 3, 4])?; b.write_indices(0, [1u32, 2, 3, 4])?; true } catch { Error { .. } => false }
+            let waited: bool = has_waiting(line)
+            let more: bool = true
+            match order {
+                0 => { d.close(); t.close(); b.close() },
+                1 => { t.close(); b.close(); d.close() },
+                2 => { b.close(); d.close(); t.close() },
+                _ => {
+                    d.close()
+                    // They still work without the device.
+                    more = try { t.write([5u8, 6, 7, 8])?; b.write_indices(0, [5u32, 6, 7, 8])?; has_waiting(line) } catch { Error { .. } => false }
+                    b.close()
+                    t.close()
+                },
+            }
+            let left: bool = has_waiting(line)
+            leave_line(line)
+            assert wrote && waited && more && !left
+        }
+    }
+}
+
+test "writes between frames that are open at once show in those that are finished later" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(TEXTURE_SHADERS)?
+        defer s.close()
+        let p = d.pipeline(s, "all_of_it", "show", .Bgra8)?
+        defer p.close()
+        let t = d.texture(1, 1, .Bgra8)?
+        defer t.close()
+        let first = d.texture(1, 1, .Bgra8)?
+        defer first.close()
+        let second = d.texture(1, 1, .Bgra8)?
+        defer second.close()
+        for i in 0u64..50 {
+            let (a, b) = (0xff00_0000u32 | i.to_u32(), 0xff00_0000u32 | (i + 100).to_u32())
+            let .Some(one) = first.begin(Color {}) else { assert false; return }
+            let .Some(two) = second.begin(Color {}) else { one.finish()?; assert false; return }
+            one.use_pipeline(p); one.set_texture(0, t); one.draw(0, 3)
+            two.use_pipeline(p); two.set_texture(0, t); two.draw(0, 3)
+            let wrote = try { t.write_colors([7u32])?; t.write_colors([a])? }
+            let done = try { one.finish()? }
+            let again = try { t.write_colors([b])? }
+            two.finish()?
+            done?
+            wrote?
+            again?
+            assert pixel(seen(d, first)?, 1, 0, 0).0 == i.to_u8()
+            assert pixel(seen(d, second)?, 1, 0, 0).0 == (i + 100).to_u8()
+        }
+    }
+}
+
+/// Writes and draws `times` with a device that shares its line with others. Says how many pictures were wrong.
+priv fn write_and_draw(device: u64, line: Line, start: u64, times: u64) -> u64 needs { Mac } fails { Error } {
+    let d = Device { raw: retain(device), line: keep_line(line) }
+    defer d.close()
+    let s = d.compile(TEXTURE_SHADERS)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", "show", .Bgra8)?
+    defer p.close()
+    let t = d.texture(2, 2, .Bgra8)?
+    defer t.close()
+    let to = d.target(2, 2, .Bgra8)?
+    defer to.close()
+    let wrong: u64 = 0
+    for i in 0u64..times {
+        // One that's closed while its write waits.
+        let gone = d.buffer(16)?
+        let wrote = try { gone.write_indices(0, [1u32, 2, 3, 4])? }
+        gone.close()
+        wrote?
+        let color: u32 = 0xff00_0000 | (start + i).to_u32()
+        t.write_colors([color, color, color, color])?
+        if to.begin(Color {}) is .Some(f) {
+            f.use_pipeline(p)
+            f.set_texture(0, t)
+            f.draw(0, 3)
+            f.finish()?
+        }
+        let (low, high, _, _) = pixel(to.read(), 2, 1, 1)
+        if low.to_u64() + high.to_u64() * 256 != start + i { wrong += 1 }
+    }
+    wrong
+}
+
+test "threads can write and draw at once with what one device made" {
+    provide { Mac, std.tasks.PoolTasks } {
+        let d = open()?
+        defer d.close()
+        let (device, line): (u64, Line) = (d.raw, d.line)
+        let started = std.sync.WaitFlag.new()
+        defer started.close()
+        scope {
+            let other = fork { started.notify_all(); write_and_draw(device, line, 1000, 500)? }
+            // A `join` of one that no other thread has taken yet would do it in this thread.
+            assert started.wait_timeout(10_000_000_000)
+            let here = try { write_and_draw(device, line, 30000, 500)? }
+            assert other.join()? == 0
+            assert here? == 0
+        }
+    }
+}
+
 priv fn told(mut i: Input) -> Vec<Event> { std.mem.take(mut i.events) }
 
 test "keys that are held are known, and only those go up" {

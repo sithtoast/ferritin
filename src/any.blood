@@ -16,9 +16,9 @@ priv fn check_texture_format(f: TextureFormat) fails { Error } {
     if f is .R16 | .Rg16 | .Rgba16Float { fail Error { what: "ferritin.any has no textures of ${texture_name(f)} so far" } }
 }
 
-priv fn no_rooms() -> Rooms { Rooms { device: 0, queue: 0, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
+priv fn no_rooms() -> Rooms { Rooms { device: 0, line: Line {}, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
 priv fn no_vk_rooms() -> VkRooms { VkRooms { base: VkBase {}, chip: 0, all: [] } }
-priv fn no_device() -> Device { Device { raw: 0, queue: 0 } }
+priv fn no_device() -> Device { Device { raw: 0, line: Line {} } }
 priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
 priv fn no_shaders() -> Shaders { Shaders { raw: 0 } }
 priv fn no_pipeline() -> Pipeline { Pipeline { raw: 0, depth: 0, format: 0 } }
@@ -27,9 +27,9 @@ priv fn no_buffer() -> Buffer { Buffer { raw: 0, size: 0, rooms: no_rooms() } }
 priv fn no_vk_buffer() -> VkBuffer { VkBuffer { numbers: VkNumbers {}, size: 0, rooms: no_vk_rooms() } }
 priv fn no_texture() -> Texture { Texture { raw: 0, depth: 0, w: 0, h: 0, format: .Bgra8, rooms: no_rooms() } }
 priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {}, deep: VkPicture {}, rooms: no_vk_rooms(), w: 0, h: 0, format: .Bgra8 } }
-priv fn no_target() -> Target { Target { texture: 0, queue: 0, depth: 0, format: 0, w: 0, h: 0 } }
+priv fn no_target() -> Target { Target { texture: 0, line: Line {}, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
-priv fn no_surface() -> Surface { Surface { layer: 0, queue: 0, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
+priv fn no_surface() -> Surface { Surface { layer: 0, line: Line {}, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
 priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
