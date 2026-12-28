@@ -345,7 +345,7 @@ pub fn Device.surface_with_depth(d: Device, window: u64) -> Surface needs { Chip
 ///
 /// `bright` works on any Mac. On Windows it fails where Windows or the chip's driver has no such pictures for the window, which
 /// can also be because HDR is off, and on Linux it always does. A program that can do without draws in the usual way then, with
-/// pipelines for `Bgra8`.
+/// pipelines for `Bgra8`. If someone turns HDR off on Windows later, `begin` fails in the same way, until it's on again.
 pub fn Device.surface_with(d: Device, window: u64, showing: ferritin.Showing) -> Surface needs { Chip } fails { ferritin.Error } {
     if ferritin.with_vulkan() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface_with(window, showing)? } }
     Surface { mac: ferritin.open_mac_surface(d.mac, showing)?, vk: ferritin.no_vk_surface() }
