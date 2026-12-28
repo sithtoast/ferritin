@@ -13,15 +13,15 @@ struct Corner { float4 at [[position]]; float3 color; };
 // and how far away someone looks.
 struct Look { float turn, across, up, size, way, around, above, away; };
 
+// Turn something around the axis that goes up, and around the one that goes to the right.
+static float3x3 around(float a) { return float3x3(cos(a), 0, -sin(a), 0, 1, 0, sin(a), 0, cos(a)); }
+static float3x3 over(float a) { return float3x3(1, 0, 0, 0, cos(a), sin(a), 0, -sin(a), cos(a)); }
+
 vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *corners [[buffer(0)]], constant Look &look [[buffer(4)]]) {
     float3 p = float3(corners[i]);
     float3 color = mix(float3(0.35, 0.03, 0.12), look.way > 0 ? float3(1.0, 0.6, 0.2) : float3(0.5, 0.75, 0.95), p * 0.5 + 0.5);
-    p *= look.size;
-    float a = look.turn * look.way, b = look.turn * 0.6;
-    p = float3(p.x * cos(a) + p.z * sin(a), p.y, p.z * cos(a) - p.x * sin(a));
-    p = float3(p.x, p.y * cos(b) - p.z * sin(b), p.y * sin(b) + p.z * cos(b));
-    p = float3(p.x * cos(look.around) + p.z * sin(look.around), p.y, p.z * cos(look.around) - p.x * sin(look.around));
-    p = float3(p.x, p.y * cos(look.above) - p.z * sin(look.above), p.y * sin(look.above) + p.z * cos(look.above));
+    // What stands last goes first: the cube turns, and then who looks goes around it.
+    p = over(look.above) * around(look.around) * over(look.turn * 0.6) * around(look.turn * look.way) * p * look.size;
     // Who looks sees what is from one to ten away.
     p.z += look.away;
     const float near = 1, far = 10, zoom = 2;

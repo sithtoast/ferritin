@@ -133,7 +133,10 @@ priv fn Maker.type_called(m: Maker, text: str) -> Option<u64> {
         if text == kinds[i] { return .Some(i + 1) }
         for n in 2u64..=4 { if text == "${kinds[i]}$n" { return .Some(many(i + 1, n)) } }
     }
-    for n in 2u64..=4 { if text == "packed_float$n" { return .Some(PACKED2 + n - 2) } }
+    for n in 2u64..=4 {
+        if text == "packed_float$n" { return .Some(PACKED2 + n - 2) }
+        for rows in 2u64..=4 { if text == "float${n}x$rows" { return .Some(matrix(n, rows)) } }
+    }
     for i in 0..m.made.len() { if m.made[i].is_struct && m.shapes[m.made[i].n].name == text { return .Some(MADE + i) } }
     .None
 }
@@ -159,7 +162,7 @@ priv fn Maker.type_here(mut m: Maker) -> u64 fails { ferritin.Error } {
         return TEXTURE
     }
     let .Some(t) = m.type_called(text) else {
-        fail wrong(line, "$text isn't a type that works with Vulkan. There are bool, int, uint and float, float2 to float4 and so on, packed_float2 to packed_float4, texture2d<float>, and structs")
+        fail wrong(line, "$text isn't a type that works with Vulkan. There are bool, int, uint and float, float2 to float4 and so on, packed_float2 to packed_float4, float2x2 to float4x4, texture2d<float>, and structs")
     }
     t
 }
@@ -168,6 +171,7 @@ priv fn Maker.type_name(m: Maker, t: u64) -> str {
     if t == VOID { return "void" }
     if t == TEXTURE { return "a texture" }
     if t >= PACKED2 && t <= PACKED4 { return "packed_float${t - PACKED2 + 2}" }
+    if is_matrix(t) { return "float${columns_of(t)}x${rows_of(t)}" }
     if t >= MADE {
         let made: Made = m.made[t - MADE]
         if made.is_struct { return m.shapes[made.n].name.clone() }
@@ -189,11 +193,13 @@ priv fn Maker.array_of(mut m: Maker, of: u64, n: u64) -> u64 {
 
 /// How many parts it has, and the type of one of them.
 priv fn Maker.parts(m: Maker, t: u64) -> u64 {
+    if is_matrix(t) { return columns_of(t) }
     if t < MADE { return count_of(plain(t)) }
     let made: Made = m.made[t - MADE]
     if made.is_struct { m.shapes[made.n].fields.len() } else { made.n }
 }
 priv fn Maker.part_type(m: Maker, t: u64, i: u64) -> u64 {
+    if is_matrix(t) { return column(t) }
     if t < MADE { return base_of(plain(t)) }
     let made: Made = m.made[t - MADE]
     if made.is_struct { m.shapes[made.n].fields[i].t } else { made.of }
@@ -204,6 +210,10 @@ priv fn round_up(n: u64, to: u64) -> u64 { (n + to - 1) / to * to }
 /// How many bytes it takes in a buffer, and what those have to start at a multiple of. Both are Metal's.
 priv fn Maker.room(m: Maker, t: u64) -> (u64, u64) {
     if t >= PACKED2 && t <= PACKED4 { return ((t - PACKED2 + 2) * 4, 4) }
+    if is_matrix(t) {
+        let (size, align): (u64, u64) = m.room(column(t))
+        return (size * columns_of(t), align)
+    }
     if t < MADE {
         let n: u64 = if count_of(t) == 3 { 4 } else { count_of(t) }
         return (n * 4, n * 4)
@@ -224,7 +234,7 @@ priv fn Maker.room(m: Maker, t: u64) -> (u64, u64) {
 
 /// Can it be in a buffer? A bool can't.
 priv fn Maker.can_be_handed(m: Maker, t: u64) -> bool {
-    if t < MADE { return t != VOID && t != TEXTURE && base_of(plain(t)) != BOOL }
+    if t < MADE { return is_matrix(t) || (t != VOID && t != TEXTURE && base_of(plain(t)) != BOOL) }
     if m.parts(t) == 0 { return false }
     for i in 0..m.parts(t) { if !m.can_be_handed(m.part_type(t, i)) { return false }; if !m.made[t - MADE].is_struct { break } }
     true
@@ -259,7 +269,8 @@ priv fn Maker.memory(mut m: Maker, t: u64) -> u32 {
     if is_struct {
         for i in 0..m.parts(t) { about.push(m.memory(m.part_type(t, i))) }
     } else {
-        // What is packed is so many numbers in a row: Vulkan wants more room around float3 and float4.
+        // What is packed is so many numbers in a row: Vulkan wants more room around float3 and float4. A matrix is so many
+        // columns, which needs nothing else to say where they are.
         about.push(m.memory(m.part_type(t, 0)))
         about.push(m.s.whole(m.parts(t)))
     }
@@ -349,7 +360,7 @@ priv fn Maker.part(mut m: Maker, v: Value, index: u32, t: u64) -> Value {
     let shape: u32 = m.pointer(v.place, t)
     let id: u32 = m.s.id()
     put(mut m.code, 65, [shape, id, v.id, index])
-    Value { t, id, place: v.place, locked: v.locked, piece: v.t < MADE }
+    Value { t, id, place: v.place, locked: v.locked, piece: v.t < MADE && !is_matrix(v.t) }
 }
 
 /// Which parts `pick` means, counted from 0.
@@ -470,9 +481,35 @@ priv fn Maker.common(m: Maker, a: u64, b: u64) -> u64 fails { ferritin.Error } {
     fail m.wrong("${m.type_name(a)} and ${m.type_name(b)} don't go together. Convert one of them")
 }
 
+/// The same where at least one is a matrix. Metal has nothing else, and wants a `float` for a single number.
+priv fn Maker.with_matrix(mut m: Maker, sign: str, a: Value, b: Value) -> Value fails { ferritin.Error } {
+    if sign == "*" && a.t == FLOAT { return m.make(143, b.t, [b.id, a.id]) }
+    if sign == "*" && b.t == FLOAT { return m.make(143, a.t, [a.id, b.id]) }
+    if sign == "*" && is_matrix(a.t) && is_numbers(b.t) && b.t == many(FLOAT, columns_of(a.t)) { return m.make(145, column(a.t), [a.id, b.id]) }
+    if sign == "*" && is_matrix(b.t) && a.t == column(b.t) { return m.make(144, many(FLOAT, columns_of(b.t)), [a.id, b.id]) }
+    if sign == "*" && is_matrix(a.t) && is_matrix(b.t) && columns_of(a.t) == rows_of(b.t) { return m.make(146, matrix(columns_of(b.t), rows_of(a.t)), [a.id, b.id]) }
+    if (sign == "/" && is_matrix(a.t) && b.t == FLOAT) || ((sign == "+" || sign == "-") && a.t == b.t) {
+        // Vulkan only does this for each column.
+        let ids: Vec<u32> = []
+        let by: Value = if sign == "/" { m.spread(b, rows_of(a.t)) } else { b }
+        for i in 0..columns_of(a.t) {
+            let x: Value = m.make(81, column(a.t), [a.id, i.to_u32()])
+            let y: Value = if sign == "/" { by } else { m.make(81, column(a.t), [b.id, i.to_u32()]) }
+            ids.push(m.make(match sign { "/" => 136, "+" => 129, _ => 131 }, column(a.t), [x.id, y.id]).id)
+        }
+        return m.make(80, a.t, ids)
+    }
+    let more: str = if is_one_whole(a.t) || is_one_whole(b.t) { ". A single number has to be a float, such as 2.0" } else { "" }
+    fail m.wrong("${m.type_name(a.t)} $sign ${m.type_name(b.t)} doesn't work$more")
+}
+
+/// Is it one whole number, or a bool?
+priv fn is_one_whole(t: u64) -> bool { t >= BOOL && t < FLOAT }
+
 priv fn Maker.arithmetic(mut m: Maker, sign: str, first: Value, second: Value) -> Value fails { ferritin.Error } {
     let a: Value = m.load(first)?
     let b: Value = m.load(second)?
+    if is_matrix(a.t) || is_matrix(b.t) { return m.with_matrix(sign, a, b)? }
     if !is_numbers(a.t) || !is_numbers(b.t) { fail m.wrong("$sign only works with numbers") }
     let t: u64 = m.common(a.t, b.t)?
     let compares: bool = sign == "==" || sign == "!=" || sign == "<" || sign == ">" || sign == "<=" || sign == ">="
@@ -566,6 +603,12 @@ priv fn Maker.expression(mut m: Maker) -> Value fails { ferritin.Error } {
 priv fn Maker.change(mut m: Maker, to: Value, sign: str, v: Value) fails { ferritin.Error } {
     let before: Value = m.load(to)?
     let after: Value = m.arithmetic(sign, before, v)?
+    if is_matrix(before.t) {
+        // Metal has no *= for two of them.
+        if sign == "*" && is_matrix(m.load(v)?.t) { fail m.wrong("*= doesn't work with two matrices. Write a = a * b") }
+        m.store(to, after)?
+        return
+    }
     if count_of(after.t) != count_of(before.t) { fail m.wrong("this is ${m.type_name(after.t)}, and should be ${m.type_name(before.t)}") }
     m.store(to, m.to_kind(after, base_of(before.t)))?
 }
@@ -703,11 +746,11 @@ priv fn Maker.after(mut m: Maker, start: Value) -> Value fails { ferritin.Error 
                 continue
             }
             if v.pick != 0 { v = m.load(v)? }
-            let several: bool = if v.t >= MADE { !m.made[v.t - MADE].is_struct } else { v.t != TEXTURE && v.t != VOID && count_of(plain(v.t)) > 1 }
+            let several: bool = if is_matrix(v.t) { true } else if v.t >= MADE { !m.made[v.t - MADE].is_struct } else { v.t != TEXTURE && v.t != VOID && count_of(plain(v.t)) > 1 }
             if !several { fail m.wrong("${m.type_name(v.t)} has nothing to count with [ ]") }
             if m.known_bits(index) is .Some(n) { if n.to_u64() >= m.parts(v.t) { fail m.wrong("${m.type_name(v.t)} has only ${m.parts(v.t)}, counted from 0") } }
             let t: u64 = m.part_type(v.t, 0)
-            if v.place == ITSELF && v.t < MADE { v = m.make(77, t, [v.id, index.id]); continue }
+            if v.place == ITSELF && v.t < MADE && !is_matrix(v.t) { v = m.make(77, t, [v.id, index.id]); continue }
             if v.place == ITSELF {
                 let to: Value = m.local(v.t)
                 m.store(to, v)?
@@ -731,6 +774,7 @@ priv fn Maker.after(mut m: Maker, start: Value) -> Value fails { ferritin.Error 
                 if v.place == ITSELF { v = m.make(81, t, [v.id, found.to_u32()]) } else { let index: u32 = m.s.whole(found); v = m.part(v, index, t) }
                 continue
             }
+            if is_matrix(v.t) { fail wrong(line, "${m.type_name(v.t)} has no $name. [ ] has its columns") }
             let n: u64 = if v.t == VOID { 1 } else { count_of(plain(v.t)) }
             let pick: u32 = pick_of(name, n)
             if n == 1 || pick == 0 { fail wrong(line, "${m.type_name(v.t)} has no $name") }
@@ -774,6 +818,7 @@ priv fn pick_of(name: str, n: u64) -> u32 {
 priv fn Maker.build(mut m: Maker, t: u64, from: [Value]) -> Value fails { ferritin.Error } {
     let to: u64 = plain(t)
     if !is_numbers(to) {
+        if is_matrix(to) { return m.build_matrix(to, from)? }
         if from.len() == 1 && from[0].t == to { return from[0] }
         fail m.wrong("${m.type_name(t)} is made with { }")
     }
@@ -795,6 +840,35 @@ priv fn Maker.build(mut m: Maker, t: u64, from: [Value]) -> Value fails { ferrit
     m.make(80, to, ids)
 }
 
+/// The same for a matrix: from a number for its diagonal, all of its columns, or all of its numbers, column after column.
+priv fn Maker.build_matrix(mut m: Maker, t: u64, from: [Value]) -> Value fails { ferritin.Error } {
+    let (columns, rows): (u64, u64) = (columns_of(t), rows_of(t))
+    if from.is_empty() { return m.zeros(t) }
+    if from.len() == 1 && from[0].t == t { return from[0] }
+    let ids: Vec<u32> = []
+    let (all_columns, all_single): (bool, bool) = (true, true)
+    for v in from {
+        all_columns = all_columns && v.t == column(t)
+        all_single = all_single && is_numbers(v.t) && count_of(v.t) == 1
+    }
+    if all_columns && from.len() == columns {
+        for v in from { ids.push(v.id) }
+        return m.make(80, t, ids)
+    }
+    if all_single && (from.len() == 1 || from.len() == columns * rows) {
+        let zero: Value = m.zeros(FLOAT)
+        for i in 0..columns {
+            let each: Vec<u32> = []
+            for k in 0..rows {
+                if from.len() > 1 { each.push(m.to_kind(from[i * rows + k], FLOAT).id) } else { each.push(if i == k { m.to_kind(from[0], FLOAT).id } else { zero.id }) }
+            }
+            ids.push(m.make(80, column(t), each).id)
+        }
+        return m.make(80, t, ids)
+    }
+    fail m.wrong("${m.type_name(t)} is made of one number for its diagonal, $columns ${m.type_name(column(t))}, or ${columns * rows} numbers")
+}
+
 /// What follows up to the `end`, with commas between.
 priv fn Maker.list(mut m: Maker, end: str) -> Vec<Value> fails { ferritin.Error } {
     let out: Vec<Value> = []
@@ -807,18 +881,76 @@ priv fn Maker.list(mut m: Maker, end: str) -> Vec<Value> fails { ferritin.Error 
 
 /// A value for something of the type `t`: an expression, or what's in `{ }`.
 priv fn Maker.value_for(mut m: Maker, t: u64) -> Value fails { ferritin.Error } {
-    if !m.take("{") { return m.as_type(m.expression()?, t)? }
-    if t < MADE { let all: Vec<Value> = m.list("}")?; return m.build(t, all)? }
+    if !m.is("{") { return m.as_type(m.expression()?, t)? }
+    if is_matrix(t) { return m.columns_in_braces(t)? }
+    if t < MADE { return m.numbers_in_braces(plain(t), false)? }
+    m.at += 1
     let ids: Vec<u32> = []
     let n: u64 = m.parts(t)
     while !m.take("}") {
         if !ids.is_empty() { m.need(",")?; if m.take("}") { break } }
         if ids.len() == n { fail m.wrong("${m.type_name(t)} has only $n parts") }
-        ids.push(m.value_for(m.part_type(t, ids.len()))?.id)
+        let part: u64 = m.part_type(t, ids.len())
+        if m.is("{") { ids.push(m.value_for(part)?.id); continue }
+        let v: Value = m.load(m.expression()?)?
+        if is_numbers(plain(part)) && count_of(plain(part)) == 1 { m.keeps_kind(v, part)? }
+        ids.push(m.as_type(v, part)?.id)
     }
     if ids.is_empty() { return m.zeros(t) }
     for i in ids.len()..n { ids.push(m.zeros(m.part_type(t, i)).id) }
     m.make(80, t, ids)
+}
+
+/// In `{ }`, a number can't become one of another kind, unless it's written there and fits.
+priv fn Maker.keeps_kind(m: Maker, v: Value, t: u64) fails { ferritin.Error } {
+    let (from, to): (u64, u64) = (v.t, base_of(plain(t)))
+    if !is_numbers(from) || count_of(from) != 1 { fail m.wrong("this is ${m.type_name(from)}, and should be ${m.type_name(to)}") }
+    if from == to { return }
+    if m.known_bits(v) is .Some(bits) {
+        // What has the highest bit is below 0, or too large for a sign.
+        if (from == INT || from == UINT) && to != BOOL && bits <= 0x100_0000 { return }
+        if from == INT && to == FLOAT && signed(bits) < 0 && signed(bits) >= -0x100_0000 { return }
+    }
+    fail m.wrong("in { }, this should be ${m.type_name(to)} and not ${m.type_name(from)}. Convert it first")
+}
+
+/// One or several numbers in `{ }`. Those that are missing are 0, unless `whole` says that none can be.
+priv fn Maker.numbers_in_braces(mut m: Maker, t: u64, whole: bool) -> Value fails { ferritin.Error } {
+    m.need("{")?
+    if !is_numbers(t) { fail m.wrong("${m.type_name(t)} can't be made with { }") }
+    let n: u64 = count_of(t)
+    let ids: Vec<u32> = []
+    let same: Option<Value> = .None
+    while !m.take("}") {
+        if !ids.is_empty() { m.need(",")?; if m.take("}") { break } }
+        if ids.len() == n { fail m.wrong("${m.type_name(t)} has only $n numbers") }
+        let v: Value = m.load(m.expression()?)?
+        if v.t == t && ids.is_empty() && m.is("}") { same = .Some(v); ids.push(v.id); continue }
+        if is_numbers(v.t) && count_of(v.t) > 1 { fail m.wrong("only single numbers can stand in { }. Write ${m.type_name(t)}(...)") }
+        m.keeps_kind(v, t)?
+        ids.push(m.to_kind(v, base_of(t)).id)
+    }
+    if same is .Some(v) { return v }
+    if whole && ids.len() != n { fail m.wrong("${m.type_name(t)} needs $n numbers here, and here are ${ids.len()}") }
+    if ids.is_empty() { return m.zeros(t) }
+    if n == 1 { return Value { t, id: ids[0] } }
+    let zero: Value = m.zeros(base_of(t))
+    for _ in ids.len()..n { ids.push(zero.id) }
+    m.make(80, t, ids)
+}
+
+/// A matrix in `{ }`: its columns, each a value or in a `{ }` of its own. Metal makes a whole column of a single number here, which
+/// nobody expects.
+priv fn Maker.columns_in_braces(mut m: Maker, t: u64) -> Value fails { ferritin.Error } {
+    m.need("{")?
+    let all: Vec<Value> = []
+    while !m.take("}") {
+        if !all.is_empty() { m.need(",")?; if m.take("}") { break } }
+        let v: Value = if m.is("{") { m.numbers_in_braces(column(t), true)? } else { m.load(m.expression()?)? }
+        if v.t != column(t) { fail m.wrong("in { }, ${m.type_name(t)} needs its columns. Its numbers can stand in ( )") }
+        all.push(v)
+    }
+    m.build_matrix(t, all)?
 }
 
 /// A number, a name, a call, or something in ( ).
@@ -1542,6 +1674,13 @@ priv fn Maker.known_function(mut m: Maker, name: str, line: u64) -> Value fails 
     m.need("(")?
     let all: Vec<Value> = m.list(")")?
     let n: u64 = all.len()
+    if name == "transpose" || name == "determinant" {
+        if n != 1 || !is_matrix(all[0].t) { fail wrong(line, "$name takes a matrix") }
+        let t: u64 = all[0].t
+        if name == "transpose" { return m.make(84, matrix(rows_of(t), columns_of(t)), [all[0].id]) }
+        if rows_of(t) != columns_of(t) { fail wrong(line, "determinant takes a matrix with as many columns as rows") }
+        return m.math_of(33, FLOAT, [all[0].id])
+    }
     for v in all { if !is_numbers(v.t) { fail wrong(line, "$name needs numbers") } }
     for way in ways() {
         if way.name != name { continue }
@@ -1755,8 +1894,18 @@ priv const TEXTURE: u64 = 20
 /// A texture together with a sampler, and a sampler alone.
 priv const SAMPLED: u64 = 21
 priv const SAMPLER: u64 = 22
+/// `float2x2` to `float4x4`: columns first, then how many numbers each has.
+priv const MATRIX: u64 = 23
 /// The first of `Maker.made`.
 priv const MADE: u64 = 32
+
+/// The matrix with so many columns, of so many numbers each.
+priv fn matrix(columns: u64, rows: u64) -> u64 { MATRIX + (columns - 2) * 3 + rows - 2 }
+priv fn is_matrix(t: u64) -> bool { t >= MATRIX && t < MADE }
+priv fn columns_of(t: u64) -> u64 { (t - MATRIX) / 3 + 2 }
+priv fn rows_of(t: u64) -> u64 { (t - MATRIX) % 3 + 2 }
+/// The type of one column.
+priv fn column(t: u64) -> u64 { many(FLOAT, rows_of(t)) }
 
 /// So many numbers of the kind `base`.
 priv fn many(base: u64, n: u64) -> u64 { base + (n - 1) * 4 }
@@ -1832,7 +1981,7 @@ priv fn Spirv.simple(mut s: Spirv, t: u64) -> u32 {
     let of: u64 = if t >= PACKED2 && t <= PACKED4 { many(FLOAT, t - PACKED2 + 2) } else { t }
     let found: u32 = s.find(ITSELF, of)
     if found != 0 { return found }
-    let inner: u32 = if of == TEXTURE { s.simple(FLOAT) } else if of == SAMPLED { s.simple(TEXTURE) } else if of > FLOAT && of <= FLOAT4 { s.simple(base_of(of)) } else { 0 }
+    let inner: u32 = if of == TEXTURE { s.simple(FLOAT) } else if of == SAMPLED { s.simple(TEXTURE) } else if is_matrix(of) { s.simple(column(of)) } else if of > FLOAT && of <= FLOAT4 { s.simple(base_of(of)) } else { 0 }
     let id: u32 = s.id()
     match of {
         VOID => put(mut s.shapes, 19, [id])
@@ -1844,7 +1993,7 @@ priv fn Spirv.simple(mut s: Spirv, t: u64) -> u32 {
         TEXTURE => put(mut s.shapes, 25, [id, inner, 1, 0, 0, 0, 1, 0])
         SAMPLED => put(mut s.shapes, 27, [id, inner])
         SAMPLER => put(mut s.shapes, 26, [id])
-        _ => put(mut s.shapes, 23, [id, inner, count_of(of).to_u32()])
+        _ => if is_matrix(of) { put(mut s.shapes, 24, [id, inner, columns_of(of).to_u32()]) } else { put(mut s.shapes, 23, [id, inner, count_of(of).to_u32()]) }
     }
     s.known.push(Known { place: ITSELF, of, id })
     id

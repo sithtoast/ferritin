@@ -6,6 +6,10 @@ priv struct Sum { of: str, is: f64 }
 
 /// `float a = 2.5, b = -1.25, c = 0.3; float2 v = (3, 4); float3 p = (1, 2, 3); float4 q = (0.1, 0.2, 0.3, 0.4);`
 /// `int i = 7, j = -3; uint u = 5;`
+///
+/// And these matrices, column after column: `float2x2 t = (a, b), (c, 1)`, `float3x2 k = (1, 2), (3, 4), (0.1, 0.2)`,
+/// `float2x3 w = (1, 2, 3), (0.1, 0.2, 0.3)`, `float3x3 n = (1, 2, 3), (3, 4, a), (b, c, 1)`, and
+/// `float4x4 m = q, (1, 2, 3, 0), (3, 4, 0, 1), (0, 1, 0, 2)`.
 priv fn sums() -> Vec<Sum> {
     [
         // Which sign goes first.
@@ -46,6 +50,19 @@ priv fn sums() -> Vec<Sum> {
         Sum { of: "add_up(10)", is: 45.0 }, Sum { of: "first_over(20)", is: 5.0 }, Sum { of: "odd_ones(9)", is: 25.0 }, Sum { of: "halves(20)", is: 5.0 }, Sum { of: "nested(4)", is: 6.0 },
         Sum { of: "early(a) + early(b)", is: 9.0 }, Sum { of: "both_ways(3)", is: 8.0 }, Sum { of: "parts()", is: 1234.0 }, Sum { of: "twice()", is: 13.0 }, Sum { of: "only_if_needed()", is: 1.0 },
         Sum { of: "grid()", is: 36.0 }, Sum { of: "TABLE[i % 3]", is: 20.0 }, Sum { of: "SUM", is: 60.0 }, Sum { of: "steps()", is: 1200.0 }, Sum { of: "shadow(a)", is: 6.0 }, Sum { of: "made().low.y", is: 8.0 },
+        // What is missing in { } is 0.
+        Sum { of: "in_braces()", is: 100.0 }, Sum { of: "two_in_braces(a)", is: 262.0 }, Sum { of: "empty_braces()", is: 0.0 }, Sum { of: "in_a_struct()", is: 57.0 },
+        // Matrices, which have their columns first.
+        Sum { of: "(t * v).x", is: 8.7 }, Sum { of: "(v * t).x", is: 2.5 }, Sum { of: "(t * v).y", is: 0.25 }, Sum { of: "(k * p).y", is: 10.6 }, Sum { of: "(v * k).z", is: 1.1 },
+        Sum { of: "(w * v).z", is: 10.2 }, Sum { of: "(p * w).y", is: 1.4 }, Sum { of: "(n * p).x", is: 3.25 }, Sum { of: "(p * n).x", is: 14.0 }, Sum { of: "(m * q).x", is: 1.11 },
+        Sum { of: "(q * m).w", is: 1.0 }, Sum { of: "(k * w)[1][0]", is: 0.73 }, Sum { of: "(w * k)[2][1]", is: 0.24 }, Sum { of: "(n * n)[2][0]", is: -1.6 }, Sum { of: "(m * m)[3].y", is: 4.0 },
+        Sum { of: "transpose(k)[1][2]", is: 0.2 }, Sum { of: "transpose(w)[2][0]", is: 3.0 }, Sum { of: "determinant(t)", is: 2.875 }, Sum { of: "determinant(n)", is: 8.7 },
+        Sum { of: "determinant(m)", is: -3.6 }, Sum { of: "(n * 2.0)[1].z", is: 5.0 }, Sum { of: "(a * n)[1].y", is: 10.0 }, Sum { of: "(n / a)[1].x", is: 1.2 }, Sum { of: "(n + n)[2][1]", is: 0.6 },
+        Sum { of: "(n - transpose(n))[0][1]", is: -1.0 }, Sum { of: "n[i % 3][u % 3]", is: 2.5 }, Sum { of: "k[2].y", is: 0.2 }, Sum { of: "n[1].zx.x", is: 2.5 },
+        Sum { of: "float3x3(a)[1][1]", is: 2.5 }, Sum { of: "float3x3(a)[1][2]", is: 0.0 }, Sum { of: "float2x3(7)[1][1]", is: 7.0 }, Sum { of: "float4x4()[1][1]", is: 0.0 },
+        Sum { of: "float2x2(1, 2, 3, 4)[0][1]", is: 2.0 }, Sum { of: "float2x3(1, 2, 3, 4, 5, 6)[1][0]", is: 4.0 }, Sum { of: "(n * float3x3(1.0))[2][0]", is: -1.25 },
+        Sum { of: "(i > 3 ? n : transpose(n))[0][1]", is: 2.0 }, Sum { of: "changed(n)", is: 1234.0 }, Sum { of: "listed()", is: 2468.0 }, Sum { of: "turned(p, n)", is: 20.375 },
+        Sum { of: "many_of_them()", is: 12.0 }, Sum { of: "GRID[1][0]", is: 3.0 }, Sum { of: "filled()", is: 9.0 },
     ]
 }
 
@@ -55,8 +72,10 @@ using namespace metal;
 struct In { float a, b, c; float2 v; float3 p; float4 q; int i, j; uint u; };
 struct Pair { float2 low, high; };
 struct Block { float few[3]; Pair pair; int n; };
+struct Turned { float3x3 one; float2x2 other; };
 constant float TABLE[3] = { 10, 20, 30 };
 constant float TEN = 10, SUM = TEN * 6;
+constant float2x2 GRID = { { 1, 2 }, { 3, 4 } };
 
 vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
 
@@ -85,12 +104,31 @@ static float grid() {
 }
 static int steps() { int n = 1; int a = n++; int b = n--; int c = --n; return 1000 * a + 100 * b + 10 * c + n; }
 static float shadow(float a) { float sum = 0; { float a = 1; sum += a; } for (int a = 0; a < 2; a++) sum += a; return sum + a + 1.5; }
+static void change_it(thread float3x3 &m, thread float3 &column) { m[1][2] = 4; column = float3(0, 30, 0); }
+static float changed(float3x3 m) { m[0] = float3(1000, 0, 0); m[1].xy = 200; m[1].y -= 200; change_it(m, m[2]); return m[0][0] + m[1][0] + m[1][1] + m[1][2] + m[2][1]; }
+static float listed() {
+    float2x2 a = float2x2(1000, 200, 30, 4), b = { { 1000, 200 }, { 30, 4 } }, c = { float2(1000, 200), float2(30, 4) };
+    a += b; b = a - c;
+    return a[0].x + a[0].y + a[1].x + a[1].y + b[0].x - c[0].x + (c[1][0] - 30);
+}
+static float turned(float3 p, float3x3 n) { float3x3 m = n; m *= 2.0; m += n; m /= 4.0; p *= n; return p.y + m[1][2]; }
+static float many_of_them() { float2x2 all[3]; for (int i = 0; i < 3; i++) all[i] = float2x2(i + 1.0); return (all[0] + all[1] + all[2])[1][1] * 2; }
+static float filled() { Turned all = {}; all.one[1] = 3; return all.one[0][0] + all.one[1].x + all.one[1].y + all.one[1].z + all.other[1][1]; }
+static float in_braces() { float3 v = { 1 }; return v.x * 100 + v.y * 10 + v.z; }
+static float empty_braces() { float3 v = {}; return v.x + v.y + v.z; }
+static float two_in_braces(float a) { float3 v = float3{ a, 1 }; int2 w = { -2 }; float x = { 4 }; return v.x * 100 + v.y * 10 + v.z + w.x + w.y + x; }
+static float in_a_struct() { Pair v = { { 5 }, 7 }; return v.low.x * 10 + v.low.y + v.high.y; }
 static Pair made() { Block all = { { 1, 2 }, { { 5, 6 }, 7 }, 9 }; all.pair.low.y += 2; return all.pair; }
 
 fragment float4 work(float4 at [[position]], const device In &in [[buffer(0)]]) {
     float a = in.a, b = in.b, c = in.c;
     float2 v = in.v; float3 p = in.p; float4 q = in.q;
     int i = in.i, j = in.j; uint u = in.u;
+    float2x2 t = float2x2(a, b, c, 1);
+    float3x2 k = float3x2(p.xy, v, q.xy);
+    float2x3 w = float2x3(p, q.xyz);
+    float3x3 n = float3x3(p, float3(v, a), float3(b, c, 1));
+    float4x4 m = float4x4(q, float4(p, 0), float4(v, 0, 1), float4(0, 1, 0, 2));
     int which = int(at.x);
     float x = 0;
 "
@@ -209,6 +247,46 @@ test "shaders that are written once find everything in a struct where Metal has 
     }
 }
 
+priv const MATRIX_PLACES: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Mixed { float a; float3x3 n; float2x2 k[2]; float3x2 w; };
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+fragment float4 work(float4 at [[position]], const device Mixed *all [[buffer(0)]], constant Mixed &one [[buffer(4)]]) {
+    int which = int(at.x) % 11, n = int(at.x) / 11;
+    Mixed m = one;
+    if (n > 0) m = all[n - 1];
+    const float x_of[11] = {
+        m.a, m.n[0].x, m.n[1].y, m.n[2].z, m.k[0][0].y, m.k[1][1].x, m.w[0].x, m.w[2].y,
+        // The same without a copy.
+        one.n[which - 7][which - 6], all[1].k[1][which - 9].y, (all[1].w * float3(0, 1, 0)).x,
+    };
+    float x = x_of[which];
+"
+
+test "shaders that are written once find matrices where Metal has them" {
+    if no_chip_here() { return }
+    provide { ferritin.any.Chip } {
+        let d = ferritin.any.open()?
+        defer d.close()
+        // As above: each number says how many come before it. This `Mixed` takes 32.
+        let numbers: Vec<u32> = []
+        for i in 0u64..64 { numbers.push(bits_of((i + 32).to_f64())) }
+        let floats: Vec<f32> = []
+        for i in 0u64..32 { floats.push(i.to_f32()) }
+        let source: str = MATRIX_PLACES.clone()
+        source.push(AS_BITS)
+        let out: Vec<f64> = worked(d, source, 33, numbers, floats)?
+        let at: [f64; 8] = [0.0, 4.0, 9.0, 14.0, 17.0, 22.0, 24.0, 29.0]
+        for i in 0u64..3 {
+            for k in 0u64..8 { assert out[i * 11 + k] == at[k] + (i * 32).to_f64() }
+            assert out[i * 11 + 8] == 10.0
+            assert out[i * 11 + 9] == 64.0 + 21.0
+            assert out[i * 11 + 10] == 64.0 + 26.0
+        }
+    }
+}
+
 /// Shaders that are refused, and why.
 priv fn refused() -> Vec<(str, str)> {
     [
@@ -218,7 +296,21 @@ priv fn refused() -> Vec<(str, str)> {
         ("fragment float4 f() { return nope; }", "line 1 of the shaders: nothing is called nope here"),
         ("fragment float4 f() { return nope(1); }", "line 1 of the shaders: no function is called nope here, or it doesn't work with Vulkan. One of your own has to come before what uses it"),
         ("fragment float4 f() { half x = 1; return x; }", "line 1 of the shaders: nothing is called half here"),
-        ("fragment float4 f() { float4x4 x; return x[0]; }", "line 1 of the shaders: nothing is called float4x4 here"),
+        ("fragment float4 f() { half4x4 x; return x[0]; }", "line 1 of the shaders: nothing is called half4x4 here"),
+        ("fragment float4 f() { float4x4 x = 1.0; return x[0]; }", "line 1 of the shaders: this is float, and should be float4x4"),
+        ("fragment float4 f() { float4x4 x = float4x4(1); return (x * 2)[0]; }", "line 1 of the shaders: float4x4 * int doesn't work. A single number has to be a float, such as 2.0"),
+        ("fragment float4 f() { float4x4 x = float4x4(1); return x * float3(1); }", "line 1 of the shaders: float4x4 * float3 doesn't work"),
+        ("fragment float4 f() { float4x4 x = float4x4(1); x *= x; return x[0]; }", "line 1 of the shaders: *= doesn't work with two matrices. Write a = a * b"),
+        ("fragment float4 f() { float2x2 x = { 1, 2, 3, 4 }; return x[0].x; }", "line 1 of the shaders: in { }, float2x2 needs its columns. Its numbers can stand in ( )"),
+        ("fragment float4 f() { int i = 1; float2 x = { i, 1 }; return x.x; }", "line 1 of the shaders: in { }, this should be float and not int. Convert it first"),
+        ("fragment float4 f() { int i = 1; float x[2] = { 1, i }; return x[0]; }", "line 1 of the shaders: in { }, this should be float and not int. Convert it first"),
+        ("fragment float4 f() { float2 a = 1; float3 x = { a, 1 }; return x.x; }", "line 1 of the shaders: only single numbers can stand in { }. Write float3(...)"),
+        ("fragment float4 f() { return { 1, 2, 3, 4, 5 }; }", "line 1 of the shaders: float4 has only 4 numbers"),
+        ("fragment float4 f() { float2x2 x = { { 1 }, { 2 } }; return x[0].x; }", "line 1 of the shaders: float2 needs 2 numbers here, and here are 1"),
+        ("fragment float4 f() { float4x4 x = float4x4(1); return x.x; }", "line 1 of the shaders: float4x4 has no x. [ ] has its columns"),
+        ("fragment float4 f() { float4x4 x = float4x4(float3x3(1)); return x[0]; }", "line 1 of the shaders: float4x4 is made of one number for its diagonal, 4 float4, or 16 numbers"),
+        ("fragment float4 f() { float3x3 x = float3x3(1); return x[3][0]; }", "line 1 of the shaders: float3x3 has only 3, counted from 0"),
+        ("struct S { float4 at [[position]]; float3x3 m; }; vertex S f() { S s; return s; }", "line 1 of the shaders: m can't go from the corners to the pixels, as it's float3x3"),
         ("fragment float4 f() { float3 a = 1; return a; }", "line 1 of the shaders: this is float3, and should be float4"),
         ("fragment float4 f() { return float3(1) + float2(1); }", "line 1 of the shaders: float3 and float2 don't go together. Convert one of them"),
         ("fragment float4 f() { int3 a = 1; return float4(a * 0.5, 1); }", "line 1 of the shaders: int3 and float don't go together. Convert one of them"),

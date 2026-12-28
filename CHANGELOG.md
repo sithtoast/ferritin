@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Shaders for `ferritin.any` can be written once: `compile_once` takes them in a part of Metal's language, and makes the SPIR-V for Vulkan itself while the program runs. What doesn't work is refused on every system, with its line. `compile` still takes both.
+- Shaders for `ferritin.any` can be written once: `compile_once` takes them in a part of Metal's language, matrices too, and makes the SPIR-V for Vulkan itself while the program runs. What doesn't work is refused on every system, with its line. `compile` still takes both.
 - `ferritin.shading.spirv` makes SPIR-V of such shaders without a graphics chip, for programs that use Vulkan by itself.
 
 ## 0.3.2 - 2026-12-28

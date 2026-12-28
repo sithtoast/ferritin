@@ -18,7 +18,7 @@ priv const TAKEN: str = " alignas alignof and asm auto break case catch char cla
 /// Is this a word that nothing can be called? The types that work here are not among them.
 priv fn is_taken(name: str) -> bool {
     if TAKEN.contains(" $name ") { return true }
-    // Such as `half3` and `float4x4`.
+    // Such as `half3` and `half4x4`.
     for kind in ["half", "float", "short", "ushort", "char", "uchar", "long", "ulong", "packed_half", "packed_int", "packed_uint", "packed_short", "packed_ushort", "packed_char", "packed_uchar"] {
         if !name.starts_with(kind) { continue }
         let rest: str = name[kind.len()..name.len()]
