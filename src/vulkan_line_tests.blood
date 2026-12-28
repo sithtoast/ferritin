@@ -108,6 +108,40 @@ test "smaller copies are filled together with what was written, and are 0 before
     }
 }
 
+/// The red in the middle of `t`, with 16 by 16 pixels, on `side` by `side` of them: 16 shows the whole picture, 8 the first copy,
+/// and so on.
+priv fn vk_copy_at(d: VkDevice, p: VkPipeline, t: VkTexture, side: u32) -> u8 needs { Vulkan } fails { Error } {
+    let out = d.target(side, side)?
+    defer out.close()
+    let f = out.begin(Color { g: 1.0 })?
+    f.use_pipeline(p)
+    f.set_texture(0, t)
+    f.set_floats([side.to_f32(), side.to_f32()])
+    f.draw(0, 3)
+    f.finish()?
+    vk_pixel(out.read(), side.to_u64(), side.to_u64() / 2, side.to_u64() / 2).2
+}
+
+// A new texture's memory is often 0 without being cleared. So this makes one new again that has something in every copy.
+test "a new texture has all of its smaller copies cleared, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(ANY_SMALLER_SHADERS, "all_of_it", "mixed", .Bgra8)?
+        defer p.close()
+        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb] {
+            let t = d.texture_with(16, 16, format, Extra { smaller: true })?
+            defer t.close()
+            t.write(Vec.filled(256 * format.pixel_bytes(), 255u8))?
+            t.fill_smaller()?
+            for side in [16u32, 8, 4, 2, 1] { assert vk_copy_at(d, p, t, side)? == 255 }
+            let _ = vk_fill(t, 0, .None, 0)?
+            for side in [16u32, 8, 4, 2, 1] { assert vk_copy_at(d, p, t, side)? == 0 }
+        }
+    }
+}
+
 test "a large write goes at once, and takes along what waits, with Vulkan" {
     if !(std.os.target() is .Windows) { return }
     provide { Vulkan } {
