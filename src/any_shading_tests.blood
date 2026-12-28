@@ -9,7 +9,8 @@ priv struct Sum { of: str, is: f64 }
 ///
 /// And these matrices, column after column: `float2x2 t = (a, b), (c, 1)`, `float3x2 k = (1, 2), (3, 4), (0.1, 0.2)`,
 /// `float2x3 w = (1, 2, 3), (0.1, 0.2, 0.3)`, `float3x3 n = (1, 2, 3), (3, 4, a), (b, c, 1)`, and
-/// `float4x4 m = q, (1, 2, 3, 0), (3, 4, 0, 1), (0, 1, 0, 2)`.
+/// `float4x4 m = q, (1, 2, 3, 0), (3, 4, 0, 1), (0, 1, 0, 2)`. `by_x` is `dfdx(at.x * 3)`, `by_y` is `dfdy(at.y * 3)`, and
+/// `by_both` is `fwidth(at.x * -3)`.
 priv fn sums() -> Vec<Sum> {
     [
         // Which sign goes first.
@@ -47,7 +48,7 @@ priv fn sums() -> Vec<Sum> {
         Sum { of: "cross(p, float3(1, 0, 0)).y", is: 3.0 }, Sum { of: "reflect(p, float3(0, 1, 0)).y", is: -2.0 }, Sum { of: "refract(normalize(p), float3(0, -1, 0), 1.0).x", is: 0.2672612 },
         Sum { of: "metal::max(a, b)", is: 2.5 }, Sum { of: "M_PI_F", is: 3.14159274 },
         Sum { of: "fabs(b)", is: 1.25 }, Sum { of: "sinh(b)", is: -1.6019191 }, Sum { of: "cosh(b)", is: 1.8884239 }, Sum { of: "tanh(b)", is: -0.8482836 }, Sum { of: "powr(a, 2.0)", is: 6.25 },
-        Sum { of: "fmin(a, 2)", is: 2.0 }, Sum { of: "fmax(b, 2)", is: 2.0 }, Sum { of: "dfdx(at.x * 3)", is: 3.0 }, Sum { of: "dfdy(at.y * 3)", is: 3.0 }, Sum { of: "fwidth(at.x * -3)", is: 3.0 },
+        Sum { of: "fmin(a, 2)", is: 2.0 }, Sum { of: "fmax(b, 2)", is: 2.0 }, Sum { of: "by_x", is: 3.0 }, Sum { of: "by_y", is: 3.0 }, Sum { of: "by_both", is: 3.0 },
         // What is written with statements.
         Sum { of: "add_up(10)", is: 45.0 }, Sum { of: "first_over(20)", is: 5.0 }, Sum { of: "odd_ones(9)", is: 25.0 }, Sum { of: "halves(20)", is: 5.0 }, Sum { of: "nested(4)", is: 6.0 },
         Sum { of: "early(a) + early(b)", is: 9.0 }, Sum { of: "both_ways(3)", is: 8.0 }, Sum { of: "parts()", is: 1234.0 }, Sum { of: "twice()", is: 13.0 }, Sum { of: "only_if_needed()", is: 1.0 },
@@ -136,6 +137,8 @@ fragment float4 work(float4 at [[position]], const device In &in [[buffer(0)]]) 
     float2x3 w = float2x3(p, q.xyz);
     float3x3 n = float3x3(p, float3(v, a), float3(b, c, 1));
     float4x4 m = float4x4(q, float4(p, 0), float4(v, 0, 1), float4(0, 1, 0, 2));
+    // With Vulkan, these have to stand where all pixels come by, and below, each has an `if` of its own.
+    float by_x = dfdx(at.x * 3), by_y = dfdy(at.y * 3), by_both = fwidth(at.x * -3);
     int which = int(at.x);
     float x = 0;
 "

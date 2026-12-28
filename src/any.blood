@@ -157,7 +157,8 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 /// `half`, `switch`, `#define` and pointers don't work, among others. Nor can two functions share a name, or have one of Metal's own,
 /// such as `rotate`. What doesn't work is refused on every system, with the line that it's in, so a program that draws on macOS
 /// doesn't fail for that on another one. What Metal leaves open, such as what's past the end of a buffer or what a number divided by
-/// 0 is, can be something else with Vulkan.
+/// 0 is, can be something else with Vulkan. So can `dfdx`, `dfdy`, `fwidth`, and `sample` without a `level`, in an `if` that only some
+/// pixels enter: work them out before it.
 pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Chip } fails { ferritin.Error } {
     let spirv: Vec<u32> = ferritin.shading.spirv(source)?
     if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv } }
