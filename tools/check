@@ -39,6 +39,7 @@ done
 try "it compiles for Linux" blood build ferritin.examples.triangle.main --target linux-x64 --emit ir -o "$work/linux"
 for target in linux-x64 linux-arm64 windows-x64; do
     try "Vulkan compiles for $target" blood build ferritin.examples.any_cube.main --target $target --emit ir -o "$work/any-$target"
+    try "a window that is brighter than white compiles for $target" blood build ferritin.examples.any_light.main --target $target --emit ir -o "$work/light-$target"
     try "Vulkan in another program's window compiles for $target" blood build ferritin.examples.guest.main --target $target --emit ir -o "$work/guest-$target"
 done
 

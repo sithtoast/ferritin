@@ -17,13 +17,16 @@ Package {
             // Only on Linux.
             "dlopen", "dlsym", "ferritin_vkCreateXcbSurfaceKHR", "ferritin_xcb_*",
             // Only on Windows, but for what is Vulkan's, which Linux has too.
-            "AdjustWindowRectExForDpi", "ClientToScreen", "ClipCursor", "CreateWindowExW", "DefWindowProcW",
-            "DestroyWindow", "DispatchMessageW", "GetCapture", "GetClientRect", "GetCursorPos", "GetDpiForWindow",
-            "GetFocus", "GetForegroundWindow", "GetKeyState", "GetModuleHandleW", "GetProcAddress", "GetRawInputData",
-            "IsIconic", "IsWindow", "LoadCursorW", "LoadLibraryW", "MapVirtualKeyW", "MsgWaitForMultipleObjects", "PeekMessageW",
+            "AdjustWindowRectExForDpi", "ClientToScreen", "ClipCursor", "CreateDXGIFactory1", "CreateWindowExW", "DefWindowProcW",
+            "DestroyWindow", "DispatchMessageW", "DisplayConfigGetDeviceInfo", "GetCapture", "GetClientRect", "GetCursorPos", "GetDpiForWindow",
+            "GetFocus", "GetForegroundWindow", "GetKeyState", "GetModuleHandleW", "GetMonitorInfoW", "GetProcAddress",
+            "GetRawInputData",
+            "IsIconic", "IsWindow", "LoadCursorW", "LoadLibraryW", "MapVirtualKeyW", "MonitorFromWindow",
+            "MsgWaitForMultipleObjects", "PeekMessageW", "QueryDisplayConfig",
             "RegisterClassExW", "RegisterRawInputDevices", "ReleaseCapture", "ScreenToClient", "SetCapture", "SetCursorPos",
             "SetProcessDpiAwarenessContext", "SetWindowPos", "ShowCursor", "ShowWindow", "TranslateMessage", "free",
-            "malloc", "ferritin_vulkan_table", "ferritin_vkAcquireNextImageKHR", "ferritin_vkAllocateCommandBuffers",
+            "malloc", "ferritin_com_about", "ferritin_com_ask", "ferritin_com_next", "ferritin_com_release",
+            "ferritin_vulkan_table", "ferritin_vkAcquireNextImageKHR", "ferritin_vkAllocateCommandBuffers",
             "ferritin_vkAllocateDescriptorSets", "ferritin_vkAllocateMemory", "ferritin_vkBeginCommandBuffer",
             "ferritin_vkBindBufferMemory", "ferritin_vkBindImageMemory", "ferritin_vkCmdBeginRenderPass",
             "ferritin_vkCmdBindDescriptorSets", "ferritin_vkCmdBindIndexBuffer", "ferritin_vkCmdBindPipeline",
@@ -58,6 +61,6 @@ Package {
         macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
         // Each processor's linker takes the one that is for it.
         linux: Link { libs: ["ferritin-vulkan", "dl"], lib_dirs: ["lib/linux-x64", "lib/linux-arm64"] }
-        windows: Link { libs: ["ferritin-vulkan", "user32"], lib_dirs: ["lib"] }
+        windows: Link { libs: ["ferritin-vulkan", "user32", "dxgi"], lib_dirs: ["lib"] }
     }
 }

@@ -16,18 +16,19 @@ priv const WIN_STYLE: u32 = 0xcf0000
 priv const WIN_CLASS: [u16; 9] = [102, 101, 114, 114, 105, 116, 105, 110, 0]
 /// Opens a window, `w` by `h` inside. That's in pixels of a display at 100%, and more on one that makes things bigger, as
 /// `size` says. The thread that opens a window has to be the one that uses it.
-pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, false)? }
+pub fn VkDevice.window(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { d.window_with(title, w, h, Showing {})? }
 
 /// The same with depth: what is further away stays hidden behind what is nearer, whichever is drawn first. It takes
 /// pipelines of `pipeline_with_depth`.
-pub fn VkDevice.window_with_depth(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { vk_open_window(d, title, w, h, true)? }
+pub fn VkDevice.window_with_depth(d: VkDevice, title: str, w: u32, h: u32) -> VkWindow needs { Vulkan } fails { Error } { d.window_with(title, w, h, Showing { depth: true })? }
 
-priv fn vk_open_window(d: VkDevice, title: str, w: u32, h: u32, depth: bool) -> VkWindow needs { Vulkan } fails { Error } {
+/// The same, with all that can be chosen, such as light that's brighter than white. `surface_with` says when that fails.
+pub fn VkDevice.window_with(d: VkDevice, title: str, w: u32, h: u32, showing: Showing) -> VkWindow needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ferritin only opens windows on macOS and Windows so far" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a window can't be $w by $h" } }
     let raw: u64 = vk_new_window(d.base.room, title, w.to_i32(), h.to_i32())?
     errdefer vk_end_window(raw)
-    let surface = vk_open_surface(d, raw, depth)?
+    let surface = d.surface_with(raw, showing)?
     if std.os.target() is .Windows { let _ = Vulkan.show_window(raw, 1) }
     VkWindow { raw, surface, input: new_input(), heard: VkHeard {}, pointer: Pointer {} }
 }

@@ -16,7 +16,7 @@ priv linear struct MacWindow { surface: Surface, window: Window }
 priv fn no_rooms() -> Rooms { Rooms { device: 0, line: Line {}, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
 priv fn no_vk_rooms() -> VkRooms { VkRooms { base: VkBase {}, chip: 0, all: [] } }
 priv fn no_device() -> Device { Device { raw: 0, line: Line {} } }
-priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 8], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
+priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 10], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
 priv fn no_shaders() -> Shaders { Shaders { raw: 0 } }
 priv fn no_pipeline() -> Pipeline { Pipeline { raw: 0, depth: 0, format: 0 } }
 priv fn no_vk_pipeline() -> VkPipeline { VkPipeline { raw: 0, base: VkBase {}, format: 0, deep: false } }
@@ -27,7 +27,7 @@ priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {
 priv fn no_target() -> Target { Target { texture: 0, line: Line {}, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
 priv fn no_surface() -> Surface { Surface { layer: 0, line: Line {}, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
-priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
+priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, bright: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
 priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
     MacWindow { surface: no_surface(), window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }
@@ -38,8 +38,12 @@ priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {},
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
 priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
 
-priv fn open_mac_window(d: Device, title: str, w: u32, h: u32, depth: bool) -> MacWindow needs { Mac } fails { Error } {
-    let surface = if depth { d.surface_with_depth(.Bgra8)? } else { d.surface(.Bgra8)? }
+priv fn open_mac_surface(d: Device, showing: Showing) -> Surface needs { Mac } fails { Error } {
+    let format: Format = if showing.bright { .Rgba16Float } else { .Bgra8 }
+    if showing.depth { d.surface_with_depth(format)? } else { d.surface(format)? }
+}
+priv fn open_mac_window(d: Device, title: str, w: u32, h: u32, showing: Showing) -> MacWindow needs { Mac } fails { Error } {
+    let surface = open_mac_surface(d, showing)?
     errdefer surface.close()
     let window = open_window(surface, title, w, h)?
     MacWindow { surface, window }
@@ -329,14 +333,22 @@ pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } { if ferritin.with_vulka
 /// - macOS doesn't look at `window`. There, the program puts `layer()` in a view of its own, and says with `resize` how big
 ///   the pictures are.
 pub fn Device.surface(d: Device, window: u64) -> Surface needs { Chip } fails { ferritin.Error } {
-    if ferritin.with_vulkan() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface(window)? } }
-    Surface { mac: d.mac.surface(.Bgra8)?, vk: ferritin.no_vk_surface() }
+    d.surface_with(window, ferritin.Showing {})?
 }
 
 /// The same with depth, as `window_with_depth` has it.
 pub fn Device.surface_with_depth(d: Device, window: u64) -> Surface needs { Chip } fails { ferritin.Error } {
-    if ferritin.with_vulkan() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface_with_depth(window)? } }
-    Surface { mac: d.mac.surface_with_depth(.Bgra8)?, vk: ferritin.no_vk_surface() }
+    d.surface_with(window, ferritin.Showing { depth: true })?
+}
+
+/// The same, with all that can be chosen, such as light that's brighter than white.
+///
+/// `bright` works on any Mac. On Windows it fails where Windows or the chip's driver has no such pictures for the window, which
+/// can also be because HDR is off, and on Linux it always does. A program that can do without draws in the usual way then, with
+/// pipelines for `Bgra8`.
+pub fn Device.surface_with(d: Device, window: u64, showing: ferritin.Showing) -> Surface needs { Chip } fails { ferritin.Error } {
+    if ferritin.with_vulkan() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface_with(window, showing)? } }
+    Surface { mac: ferritin.open_mac_surface(d.mac, showing)?, vk: ferritin.no_vk_surface() }
 }
 
 pub fn Surface.close(move s: Surface) needs { Chip } {
@@ -344,6 +356,9 @@ pub fn Surface.close(move s: Surface) needs { Chip } {
     mac.close()
     vk.close()
 }
+
+/// How much light white is, for one that's `bright`: `Window.white` says more.
+pub fn Surface.white(s: Surface) -> f32 needs { Chip } { if ferritin.with_vulkan() { s.vk.white() } else { 1.0f32 } }
 
 /// The `CAMetalLayer` on macOS. It lasts as long as the surface, or longer if something of macOS keeps it. 0 on other systems.
 pub fn Surface.layer(s: Surface) -> u64 { s.mac.layer() }
@@ -370,15 +385,19 @@ pub fn Surface.begin(mut s: Surface, clear: ferritin.Color) -> Option<Frame> nee
 /// Opens a window, `w` by `h` inside. That's in points of the display, and `size` says how many pixels it has. This and all
 /// that's done with it is for the program's first thread. It fails on Linux, where Ferritin opens none so far.
 pub fn Device.window(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ferritin.Error } {
-    if ferritin.with_vulkan() { return Window { mac: ferritin.no_mac_window(), vk: d.vk.window(title, w, h)? } }
-    Window { mac: ferritin.open_mac_window(d.mac, title, w, h, false)?, vk: ferritin.no_vk_window() }
+    d.window_with(title, w, h, ferritin.Showing {})?
 }
 
 /// The same with depth: what is further away stays hidden behind what is nearer, whichever is drawn first. It takes
 /// pipelines of `pipeline_with_depth`.
 pub fn Device.window_with_depth(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ferritin.Error } {
-    if ferritin.with_vulkan() { return Window { mac: ferritin.no_mac_window(), vk: d.vk.window_with_depth(title, w, h)? } }
-    Window { mac: ferritin.open_mac_window(d.mac, title, w, h, true)?, vk: ferritin.no_vk_window() }
+    d.window_with(title, w, h, ferritin.Showing { depth: true })?
+}
+
+/// The same, with all that can be chosen, such as light that's brighter than white. `surface_with` says when that fails.
+pub fn Device.window_with(d: Device, title: str, w: u32, h: u32, showing: ferritin.Showing) -> Window needs { Chip } fails { ferritin.Error } {
+    if ferritin.with_vulkan() { return Window { mac: ferritin.no_mac_window(), vk: d.vk.window_with(title, w, h, showing)? } }
+    Window { mac: ferritin.open_mac_window(d.mac, title, w, h, showing)?, vk: ferritin.no_vk_window() }
 }
 
 pub fn Window.close(move w: Window) needs { Chip } {
@@ -392,6 +411,23 @@ pub fn Window.poll(mut w: Window) -> bool needs { Chip } { if ferritin.with_vulk
 
 /// How many pixels the window has inside.
 pub fn Window.size(w: Window) -> (u32, u32) needs { Chip } { if ferritin.with_vulkan() { w.vk.size() } else { w.mac.window.size() } }
+
+/// How much light white is, for a window that's `bright`: as white as other windows are. Multiply light by it in the last shader,
+/// where 1 was white until then.
+///
+/// It's always 1 on macOS, and for windows that aren't `bright`. On Windows with HDR it goes by the brightness that someone
+/// chose for what isn't HDR, and by the screen that the window is on. That takes a few calls to Windows, so ask now and then,
+/// such as twice a second, and not for each picture.
+pub fn Window.white(w: Window) -> f32 needs { Chip } { if ferritin.with_vulkan() { w.vk.white() } else { 1.0f32 } }
+
+/// How many times brighter than white the screen that it's on can show something: now, and at most. Both are 1 on a screen that
+/// can't. What's brighter than that can't be told apart, so make light fit in the last shader. The most that a `bright` window can
+/// show now is the first of these times `white`.
+///
+/// macOS raises it once there is such a window, and changes it with the light in the room, so ask for each picture there. On
+/// Windows both are the same, and change if someone changes the settings or takes the window to another screen. It takes longer
+/// there, so ask when the window opens, and seldom after that.
+pub fn Window.brightness(w: Window) -> (f32, f32) needs { Chip } { if ferritin.with_vulkan() { w.vk.brightness() } else { w.mac.window.brightness() } }
 
 /// The system's own number for it.
 pub fn Window.number(w: Window) -> u64 needs { Chip } { if ferritin.with_vulkan() { w.vk.number() } else { w.mac.window.number() } }

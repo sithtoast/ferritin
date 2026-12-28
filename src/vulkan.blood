@@ -74,6 +74,10 @@ priv struct XcbScreens { first: u64 = 0, more: i32 = 0, index: i32 = 0 }
 @repr(C)
 priv struct WinClass { size: u32 = 80, style: u32 = 0, handler: u64, more: i32 = 0, more_2: i32 = 0, program: u64, icon: u64 = 0, cursor: u64, back: u64 = 0, menu: u64 = 0, name: u64, small_icon: u64 = 0 }
 // What they answer.
+/// What DXGI says about a screen, its `DXGI_OUTPUT_DESC1`: which one it is, how its colours are meant, and how much light it
+/// makes at least, at most, and at most everywhere at once, in candelas for each square metre.
+@repr(C)
+priv struct WinScreen { name: u64 = 0, name_2: u64 = 0, name_3: u64 = 0, name_4: u64 = 0, name_5: u64 = 0, name_6: u64 = 0, name_7: u64 = 0, name_8: u64 = 0, left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0, used: i32 = 0, turn: u32 = 0, screen: u64 = 0, bits: u32 = 0, colours: u32 = 0, red_x: f32 = 0.0f32, red_y: f32 = 0.0f32, green_x: f32 = 0.0f32, green_y: f32 = 0.0f32, blue_x: f32 = 0.0f32, blue_y: f32 = 0.0f32, white_x: f32 = 0.0f32, white_y: f32 = 0.0f32, least: f32 = 0.0f32, most: f32 = 0.0f32, most_everywhere: f32 = 0.0f32 }
 @repr(C) @derive(Copy)
 priv struct VkNeeds { size: u64 = 0, align: u64 = 0, kinds: u32 = 0 }
 
@@ -83,6 +87,9 @@ priv const VK_BGRA8: u32 = 44
 priv const VK_BGRA8_SRGB: u32 = 50
 /// Red, green, blue and alpha as numbers of 16 bits with a fraction.
 priv const VK_RGBA16_FLOAT: u32 = 97
+/// What the numbers of a window's pictures mean: light, where 1 is 80 candelas for each square metre on a screen for HDR, and
+/// more than 1 is brighter.
+priv const VK_LIGHT_SPACE: u32 = 1000104002
 /// Depth, as a float of 32 bits.
 priv const VK_DEPTH: u32 = 126
 /// Version 1.1, where pictures can be drawn from the bottom up.
@@ -419,6 +426,31 @@ pub shareable extern service Vulkan {
     priv fn from_screen(window: u64, @ptr mut at: [i32]) -> i32 = "ScreenToClient"
     @target(os: "windows")
     priv fn to_screen(window: u64, @ptr mut at: [i32]) -> i32 = "ClientToScreen"
+    /// The screen that most of a window is on. `how` is 2, for the nearest if it's on none.
+    @target(os: "windows")
+    priv fn screen_of(window: u64, how: u32) -> u64 = "MonitorFromWindow"
+    @target(os: "windows")
+    priv fn screen_about(screen: u64, @ptr mut all: [u32]) -> i32 = "GetMonitorInfoW"
+    /// Which outputs of the graphics chips show something, 18 numbers for each. `which` is 2, for those in use.
+    @target(os: "windows")
+    priv fn outputs(which: u32, mut count: u32, @ptr mut all: [u32], mut mode_count: u32, @ptr mut modes: [u64], none: u64) -> i32 = "QueryDisplayConfig"
+    /// Answers what the start of `about` asks, after that. 0 if it could.
+    @target(os: "windows")
+    priv fn output_about(@ptr mut about: [u32]) -> i32 = "DisplayConfigGetDeviceInfo"
+    // DXGI's. What these hand out has to go back with `let_go`, and below 0 there is nothing.
+    @target(os: "windows")
+    priv fn chips_and_screens(@ptr kind: [u32], mut all: u64) -> i32 = "CreateDXGIFactory1"
+    /// Number `index` of what belongs to `of`: the chips, and then the screens of one.
+    @target(os: "windows")
+    priv fn one_of(of: u64, index: u32, mut one: u64) -> i32 = "ferritin_com_next"
+    /// The same thing, with the functions that `kind` has.
+    @target(os: "windows")
+    priv fn as_kind(one: u64, @ptr kind: [u32], mut same: u64) -> i32 = "ferritin_com_ask"
+    /// `screen` has to be of `WIN_OUTPUT_6`.
+    @target(os: "windows")
+    priv fn about_light(screen: u64, mut about: WinScreen) -> i32 = "ferritin_com_about"
+    @target(os: "windows")
+    priv fn let_go(one: u64) -> u32 = "ferritin_com_release"
     /// What Windows does with a message if a program doesn't.
     @target(os: "windows") @c_symbol("DefWindowProcW")
     priv fn default_handler() -> std.ffi.CFn<Callback>
@@ -447,7 +479,7 @@ priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64
 /// `most` is what `most_pixels` says. `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what
 /// the first four sets and the other four hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing`
 /// are what frames have where they weren't given one: drivers crash on what isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 8], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 10], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
 /// How to draw: a vertex and a fragment shader, for one format, which is Vulkan's number, and for
 /// frames with depth or without. Release it with `close`, but not while a frame that uses it is unfinished.
 pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool }
@@ -510,7 +542,7 @@ pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     let room: u64 = Vulkan.room(VK_ROOM + VK_LINE + 8)
     if room == 0 { fail Error { what: "there was no memory" } }
     let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 197], VK_LINE + 8)
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 8], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 10], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -521,8 +553,11 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     let room: u64 = d.base.room
     // The program's struct says nothing but the version, in the high half of its last word.
     let app: u64 = Vulkan.put_words(room, [0u64, 0, 0, 0, 0, VK_1_1 << 32], 48)
-    let extensions: u64 = Vulkan.put_words(room + 64, [vk_name(room + 2048, "VK_KHR_surface"), vk_name(room + 2304, if std.os.target() is .Linux { "VK_KHR_xcb_surface" } else { "VK_KHR_win32_surface" })], 16)
-    vk_check(Vulkan.create_instance(VkInstanceInfo { app, extensions }, 0, mut d.instance), "start")?
+    let extensions: u64 = Vulkan.put_words(room + 64, [vk_name(room + 2048, "VK_KHR_surface"), vk_name(room + 2304, if std.os.target() is .Linux { "VK_KHR_xcb_surface" } else { "VK_KHR_win32_surface" }), vk_name(room + 2560, "VK_EXT_swapchain_colorspace")], 24)
+    // The third is for windows that are brighter than white. Without it (-7) there are just none of those.
+    let started: i32 = Vulkan.create_instance(VkInstanceInfo { app, extensions, extension_count: 3 }, 0, mut d.instance)
+    if started == -7 { started = Vulkan.create_instance(VkInstanceInfo { app, extensions }, 0, mut d.instance) }
+    vk_check(started, "start")?
     let count: u32 = 1
     // It answers 5 if there are more, which is fine.
     vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
@@ -564,7 +599,7 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     vk_check(Vulkan.create_layout(device, VkLayoutInfo { set_count: 8, sets, pushes }, 0, mut d.base.layout), "say what shaders are handed")?
 
     for depth in [false, true] {
-        for (kind, format, end) in [(VK_MEMORY, VK_BGRA8, 6u32), (VK_WINDOW, VK_BGRA8, 1000001002), (VK_LIGHT, VK_BGRA8_SRGB, 6), (VK_BRIGHT, VK_RGBA16_FLOAT, 6)] {
+        for (kind, format, end) in [(VK_MEMORY, VK_BGRA8, 6u32), (VK_WINDOW, VK_BGRA8, 1000001002), (VK_LIGHT, VK_BGRA8_SRGB, 6), (VK_BRIGHT, VK_RGBA16_FLOAT, 6), (VK_BRIGHT_WINDOW, VK_RGBA16_FLOAT, 1000001002)] {
             let one: u64 = 0
             vk_say_pass(d.base, format, end, depth, mut one)?
             d.passes[vk_pass(kind, depth)] = one
@@ -580,14 +615,15 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
 }
 
 // The kinds of passes: for pictures in memory and textures of `Bgra8`, for a window, and for textures of `Bgra8Srgb` and of
-// `Rgba16Float`.
+// `Rgba16Float`, and for a window that is brighter than white.
 priv const VK_MEMORY: u64 = 0
 priv const VK_WINDOW: u64 = 1
 priv const VK_LIGHT: u64 = 2
 priv const VK_BRIGHT: u64 = 3
+priv const VK_BRIGHT_WINDOW: u64 = 4
 
-/// Where a pass is in `VkDevice.passes`. The first two take the same pipelines.
-priv fn vk_pass(kind: u64, depth: bool) -> u64 { if depth { kind + 4 } else { kind } }
+/// Where a pass is in `VkDevice.passes`. The first two take the same pipelines, and so do the last two.
+priv fn vk_pass(kind: u64, depth: bool) -> u64 { if depth { kind + 5 } else { kind } }
 
 /// Vulkan's number for what a pipeline draws on, and the kind of pass that takes it.
 priv fn vk_drawn_on(format: Format) -> (u32, u64) {
@@ -780,8 +816,9 @@ priv fn vk_has(spirv: [u32], kind: u32, name: str) -> bool {
 }
 
 /// Puts the shaders called `vertex` and `fragment` together, to draw on what has the format `format`. That is `Bgra8` for
-/// windows and pictures in memory, and a texture's own for textures. `spirv` is a module of SPIR-V with both in it, which a
-/// shader compiler makes. It has to be valid: Vulkan doesn't check it, and a driver can crash on one that isn't.
+/// windows and pictures in memory, `Rgba16Float` for windows that are `bright`, and a texture's own for textures. `spirv` is a
+/// module of SPIR-V with both in it, which a shader compiler makes. It has to be valid: Vulkan doesn't check it, and a driver
+/// can crash on one that isn't.
 ///
 /// As with Metal, -1, -1 is the bottom left of the picture.
 pub fn VkDevice.pipeline(d: VkDevice, spirv: [u32], vertex: str, fragment: str, format: Format) -> VkPipeline needs { Vulkan } fails { Error } {

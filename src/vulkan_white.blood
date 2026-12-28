@@ -1,0 +1,121 @@
+/// How much light white is on Windows, and how much more a screen can show, as part of the experiment with Vulkan.
+///
+/// In a window that is brighter than white, 1 is always the same light on a screen for HDR. What other windows call white is
+/// brighter than that, by as much as someone chose in Windows' settings.
+namespace ferritin
+
+/// How much light white is in it: as white as other windows are. It's 1 if it isn't `bright`, and on a screen without HDR. It
+/// goes by the screen that most of the window is on, and by what someone chose there.
+///
+/// It takes a few calls to Windows, so ask now and then, such as twice a second, and not for each picture.
+pub fn VkSurface.white(s: VkSurface) -> f32 needs { Vulkan } { if s.bright { vk_white(s.window) } else { 1.0f32 } }
+
+/// The same for what the window shows.
+pub fn VkWindow.white(win: VkWindow) -> f32 needs { Vulkan } { win.surface.white() }
+
+/// How many times brighter than white the screen that most of the window is on can show something: now, and at most. Windows
+/// makes no difference between the two. Both are 1 on a screen without HDR. The most light that it can show is this many times
+/// `white`.
+///
+/// It takes Windows longer than `white`, so ask when the window opens, and seldom after that.
+pub fn VkSurface.brightness(s: VkSurface) -> (f32, f32) needs { Vulkan } { let n: f32 = vk_brightness(s.window); (n, n) }
+
+/// The same for the window.
+pub fn VkWindow.brightness(win: VkWindow) -> (f32, f32) needs { Vulkan } { win.surface.brightness() }
+
+/// How many outputs in use Windows is asked about, at most.
+priv const WIN_OUTPUTS: u64 = 64
+
+/// How much light Windows makes of white on the screen that `window` is on. It's 1 if Windows doesn't say.
+priv fn vk_white(window: u64) -> f32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 1.0f32 }
+    // How many bytes this has, two rectangles, and a number. From 10 on, that's what the screen is called.
+    let screen: [u32; 26] = [0; 26]
+    screen[0] = 104
+    if Vulkan.screen_about(Vulkan.screen_of(window, 2), mut screen) == 0 { return 1.0f32 }
+    let all: Vec<u32> = Vec.filled(WIN_OUTPUTS * 18, 0u32)
+    let modes: Vec<u64> = Vec.filled(WIN_OUTPUTS * 2 * 8, 0u64)
+    let count: u32 = WIN_OUTPUTS.to_u32()
+    let mode_count: u32 = count * 2
+    if Vulkan.outputs(2, mut count, mut all, mut mode_count, mut modes, 0) != 0 { return 1.0f32 }
+    for i in 0..count.to_u64() {
+        // Each has a chip, in two numbers, and what that calls the picture. From 5 on, it's the same for what shows it.
+        let at: u64 = i * 18
+        let name: [u32; 21] = [0; 21]
+        vk_ask_about(mut name, 1, all[at..at + 3])
+        if Vulkan.output_about(mut name) != 0 || !vk_same_name(screen[10..26], name[5..21]) { continue }
+        // Whether it shows HDR now is bit 1. If not, 1 is white.
+        let colours: [u32; 8] = [0; 8]
+        vk_ask_about(mut colours, 9, all[at + 5..at + 8])
+        if Vulkan.output_about(mut colours) != 0 || colours[5] & 2 == 0 { return 1.0f32 }
+        let white: [u32; 6] = [0; 6]
+        vk_ask_about(mut white, 11, all[at + 5..at + 8])
+        if Vulkan.output_about(mut white) != 0 { return 1.0f32 }
+        return vk_white_of(white[5])
+    }
+    1.0f32
+}
+
+/// What Windows says about white is a thousand times what it is.
+priv fn vk_white_of(said: u32) -> f32 { if said == 0 { 1.0f32 } else { said.to_f32() / 1000.0f32 } }
+
+/// Starts a question to Windows with what it is, how many bytes there are with the answer, and what it's about.
+priv fn vk_ask_about(mut question: [u32], what: u32, whose: [u32]) {
+    question[0] = what
+    question[1] = (question.len() * 4).to_u32()
+    for i in 0..3u64 { question[2 + i] = whose[i] }
+}
+
+/// Whether two names, with two letters of 16 bits in each number, are the same up to the 0 after them.
+priv fn vk_same_name(a: [u32], b: [u32]) -> bool {
+    for i in 0..a.len() * 2 {
+        let half: u32 = (i % 2 * 16).to_u32()
+        let (x, y) = ((a[i / 2] >> half) & 0xffff, (b[i / 2] >> half) & 0xffff)
+        if x != y { return false }
+        if x == 0 { return true }
+    }
+    true
+}
+
+/// `IDXGIFactory1` and `IDXGIOutput6`, as DXGI knows them.
+priv const WIN_FACTORY: [u32; 4] = [0x770aae78, 0x4dbaf26f, 0x3c2529a8, 0x87b3d183]
+priv const WIN_OUTPUT_6: [u32; 4] = [0x068346e8, 0x4b84aaec, 0x7f13d7ad, 0xa1773f51]
+/// How a screen that shows HDR says that its colours are meant.
+priv const WIN_HDR: u32 = 12
+
+/// How many times brighter than white the screen that `window` is on can be.
+priv fn vk_brightness(window: u64) -> f32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 1.0f32 }
+    vk_times_white(vk_most_light(Vulkan.screen_of(window, 2)), vk_white(window))
+}
+
+/// The most light that a screen makes, in candelas for each square metre. 0 if it doesn't show HDR, or if Windows doesn't say.
+priv fn vk_most_light(screen: u64) -> f32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) || screen == 0 { return 0.0f32 }
+    // One that is kept wouldn't hear when HDR is turned on.
+    let all: u64 = 0
+    if Vulkan.chips_and_screens(WIN_FACTORY, mut all) < 0 || all == 0 { return 0.0f32 }
+    defer { let _ = Vulkan.let_go(all) }
+    // It says when there are no more. No PC has this many.
+    for i in 0u32..32 {
+        let chip: u64 = 0
+        if Vulkan.one_of(all, i, mut chip) < 0 || chip == 0 { break }
+        defer { let _ = Vulkan.let_go(chip) }
+        for j in 0u32..32 {
+            let output: u64 = 0
+            if Vulkan.one_of(chip, j, mut output) < 0 || output == 0 { break }
+            defer { let _ = Vulkan.let_go(output) }
+            // An older Windows doesn't know this kind.
+            let better: u64 = 0
+            if Vulkan.as_kind(output, WIN_OUTPUT_6, mut better) < 0 || better == 0 { continue }
+            defer { let _ = Vulkan.let_go(better) }
+            let about: WinScreen = WinScreen {}
+            if Vulkan.about_light(better, mut about) < 0 || about.screen != screen { continue }
+            return if about.colours == WIN_HDR { about.most } else { 0.0f32 }
+        }
+    }
+    0.0f32
+}
+
+/// `most` candelas for each square metre, as so many times white, which is `white` times 80 of them. It's never less than 1.
+priv fn vk_times_white(most: f32, white: f32) -> f32 { std.num.max(most / 80.0f32 / white, 1.0f32) }

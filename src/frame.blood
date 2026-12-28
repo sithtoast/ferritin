@@ -33,6 +33,17 @@ pub fn Device.surface(d: Device, format: Format) -> Surface needs { Mac } fails 
     Surface { layer, line: keep_line(d.line), device: 0, depth: 0, format: format_number(format), w: 0, h: 0 }
 }
 
+/// What a window of `ferritin.any` or Vulkan has besides its pictures.
+@derive(Copy, Eq, Show)
+pub struct Showing {
+    /// How near each pixel is, so that what's behind something else stays hidden, whichever is drawn first. It takes pipelines
+    /// with depth.
+    pub depth: bool = false
+    /// Light that's brighter than white, on a screen that can show it. It takes pipelines for `Rgba16Float`, and what they draw
+    /// is light: a half is half of it, and `white` says how much white is.
+    pub bright: bool = false
+}
+
 /// Tells macOS that a layer has light on it, and to show what's brighter than white.
 priv fn ask_for_light(layer: u64) needs { Mac } {
     if !(std.os.target() is .MacOs) { return }

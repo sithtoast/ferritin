@@ -6,6 +6,9 @@
 # Each function is one jump to an address in a table, as in a library for a DLL. But Windows fills that kind of table before
 # a program starts, and doesn't start it if the DLL isn't there. This one is filled by `vk_find_all` in src/vulkan.blood.
 # Until then each function only answers -3, Vulkan's "couldn't start".
+#
+# After those are four jumps for DXGI, which says how bright a screen can be. Its functions have no names: what it hands out
+# starts with the address of a table of them, and each is known by its place there.
 
     .macro vk name
     .text
@@ -121,3 +124,18 @@ table:
 
     .data
     .quad 0
+
+    .macro com name place
+    .text
+    .globl ferritin_com_\name
+ferritin_com_\name:
+    movq (%rcx), %rax
+    jmpq *8*\place(%rax)
+    .endm
+
+# IUnknown's QueryInterface and Release, what IDXGIFactory's EnumAdapters and IDXGIAdapter's EnumOutputs both are, and
+# IDXGIOutput6's GetDesc1.
+    com ask 0
+    com release 2
+    com next 7
+    com about 27

@@ -13,8 +13,8 @@ priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
 ///
 /// All pictures have the same `deep`, if there is depth, as one is drawn at a time. `w` and `h` are the size of the pictures,
 /// `inside_w` and `inside_h` what the window said when they were made, and `stale` says that they no longer fit. Windows can
-/// say another size than the pictures have, to a program that doesn't count in real pixels.
-pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv pools: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
+/// say another size than the pictures have, to a program that doesn't count in real pixels. `bright` ones are of `Rgba16Float`.
+pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv bright: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv pools: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
 
 /// The window is no longer the size of its pictures.
 priv const VK_OUT_OF_DATE: i32 = -1000001004
@@ -40,13 +40,16 @@ priv fn vk_is_lost(result: i32) -> bool { std.os.target() is .Linux && result ==
 ///
 /// What Windows draws itself, as `SetDIBitsToDevice` does, may never show again in a window that this has drawn in, also after
 /// `close`. A program that wants to go back to that gives this a child window, and hides it then.
-pub fn VkDevice.surface(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } fails { Error } { vk_open_surface(d, window, false)? }
+pub fn VkDevice.surface(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } fails { Error } { d.surface_with(window, Showing {})? }
 
 /// The same with depth, as `window_with_depth` has it.
-pub fn VkDevice.surface_with_depth(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } fails { Error } { vk_open_surface(d, window, true)? }
+pub fn VkDevice.surface_with_depth(d: VkDevice, window: u64) -> VkSurface needs { Vulkan } fails { Error } { d.surface_with(window, Showing { depth: true })? }
 
-priv fn vk_open_surface(d: VkDevice, window: u64, depth: bool) -> VkSurface needs { Vulkan } fails { Error } {
-    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(VK_WINDOW, depth)], depth, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
+/// The same, with all that can be chosen, such as light that's brighter than white. That fails where Windows or the chip's driver
+/// has no such pictures for the window, which can also be because HDR is off, and always on Linux. Draw in the usual way then.
+pub fn VkDevice.surface_with(d: VkDevice, window: u64, showing: Showing) -> VkSurface needs { Vulkan } fails { Error } {
+    let Showing { depth, bright } = showing
+    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(if bright { VK_BRIGHT_WINDOW } else { VK_WINDOW }, depth)], depth, bright, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
     let why: str = try { vk_ready_surface(mut s, d.family)?; "" } catch { Error { what } => what }
     if !why.is_empty() { s.close(); fail Error { what: why } }
     move s
@@ -68,9 +71,11 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
     let formats: [u32; 128] = [0; 128]
     let count: u32 = 64
     vk_check(Vulkan.surface_formats(s.chip, s.surface, mut count, mut formats), "ask about a window's colours")?
+    let (format, space) = vk_colours(s)
     let found: bool = for i in 0..count.to_u64() {
-        if formats[i * 2] == VK_BGRA8 && formats[i * 2 + 1] == 0 { break true }
+        if formats[i * 2] == format && formats[i * 2 + 1] == space { break true }
     } else { false }
+    if !found && s.bright { fail Error { what: "the window can't show light that's brighter than white" } }
     if !found { fail Error { what: "the window has none of the colours that ferritin draws" } }
 
     let device: u64 = s.base.device
@@ -78,6 +83,9 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
     vk_check(Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut s.there), "make a semaphore")?
     s.pools = vk_new_pools()?
 }
+
+/// The format of its pictures, and what their numbers mean.
+priv fn vk_colours(s: VkSurface) -> (u32, u32) { if s.bright { (VK_RGBA16_FLOAT, VK_LIGHT_SPACE) } else { (VK_BGRA8, 0) } }
 
 pub fn VkSurface.close(move s: VkSurface) needs { Vulkan } {
     if std.os.target() is .Linux | .Windows {
@@ -145,7 +153,8 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
     let count: u32 = if about[1] == 0 { about[0] + 1 } else { std.num.min(about[0] + 1, about[1]) }
     let old: u64 = s.chain
     let chain: u64 = 0
-    let made: i32 = Vulkan.create_chain(device, VkChainInfo { surface: s.surface, count, w: s.w, h: s.h, turn: about[10], old }, 0, mut chain)
+    let (format, space) = vk_colours(s)
+    let made: i32 = Vulkan.create_chain(device, VkChainInfo { surface: s.surface, count, format, space, w: s.w, h: s.h, turn: about[10], old }, 0, mut chain)
     s.chain = chain
     Vulkan.destroy_chain(device, old, 0)
     if vk_is_lost(made) { return }
@@ -161,7 +170,7 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
         // It's in the list before it's whole, so that what there is of it is let go of if something fails.
         s.shots.push(VkShot {})
         let shot: VkShot = VkShot {}
-        let result: i32 = Vulkan.create_view(device, VkViewInfo { image: images[i] }, 0, mut shot.view)
+        let result: i32 = Vulkan.create_view(device, VkViewInfo { image: images[i], format }, 0, mut shot.view)
         if result >= 0 {
             let views: u64 = Vulkan.put_words(s.base.room, [shot.view, s.deep.view], 16)
             result = Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: s.pass, count: if s.depth { 2 } else { 1 }, views, w: s.w, h: s.h }, 0, mut shot.framebuffer)
@@ -196,7 +205,7 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs 
     let shot: VkShot = s.shots[index.to_u64()]
     vk_check(vk_start(base, s.commands, s.pass, shot.framebuffer, s.w, s.h, clear), "begin a picture")?
     let shown: VkShown = VkShown { chain: s.chain, index, there: s.there, drawn: shot.drawn }
-    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: VK_BGRA8, deep: s.depth, w: s.w, h: s.h, ready: false, shared: VkShared { pools: s.pools } })
+    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: vk_colours(s).0, deep: s.depth, w: s.w, h: s.h, ready: false, shared: VkShared { pools: s.pools } })
 }
 
 /// Has the chip draw the picture, and then the display show it. `pools` are those of the frame.

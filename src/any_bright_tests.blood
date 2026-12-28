@@ -1,0 +1,99 @@
+/// Windows with light that's brighter than white. macOS always has those, Linux never, and Windows if the screen and the driver do,
+/// so that these only see there whether it works or says why not. None can see what's on the display.
+namespace ferritin
+
+/// Draws a few bright pictures in a window, and says what went wrong.
+priv fn any_bright(d: any.Device, window: u64, inside: (u32, u32), depth: bool) -> str needs { any.Chip } {
+    try {
+        let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
+        defer s.close()
+        let how: How = How { depth: if depth { .Some(Depth {}) } else { .None } }
+        let p = d.pipeline_with(s, "all", "paint", .Rgba16Float, how)?
+        defer p.close()
+        let on = d.surface_with(window, Showing { depth, bright: true })?
+        defer on.close()
+        let white: f32 = on.white()
+        // As far as Windows lets someone choose it, and a bit more.
+        if white < 1.0 || white > 20.0 || (std.os.target() is .MacOs && white != 1.0) { return "white is $white" }
+        let drawn: u64 = 0
+        for _ in 0u64..8 {
+            if drawn == 3 { break }
+            on.resize(inside.0, inside.1)
+            if on.begin(Color { g: 4.0 })? is .Some(f) {
+                f.use_pipeline(p)
+                f.set_floats([4.0f32 * white, white, 0.0, 1.0, 0.5])
+                f.draw(0, 3)
+                f.finish()?
+                drawn += 1
+            }
+        }
+        if drawn == 3 { "" } else { "only $drawn pictures" }
+    } catch { Error { what } => what }
+}
+
+test "with either chip, a window is brighter than white, or it says that it can't be" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let its = vk_a_window(200, 150)?
+        defer vk_test_close(its)
+        let inside: (u32, u32) = if std.os.target() is .MacOs { (200, 150) } else { vk_test_inside(its) }
+        for depth in [false, true] {
+            let why: str = any_bright(d, its.raw, inside, depth)
+            let cannot: bool = why == "the window can't show light that's brighter than white"
+            match std.os.target() {
+                .MacOs => assert why == ""
+                .Linux => assert cannot
+                _ => assert why == "" || cannot
+            }
+            // The window can still be drawn in as usual, where white is always 1.
+            let s = d.surface_with(its.raw, Showing { depth })?
+            defer s.close()
+            assert s.white() == 1.0
+            s.resize(inside.0, inside.1)
+            for _ in 0u64..3 { if s.begin(Color { b: 1.0 })? is .Some(f) { assert f.size() == inside; f.finish()? } }
+        }
+    }
+}
+
+test "a screen that Vulkan draws on can be as bright as white, or brighter" {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let its = vk_a_window(200, 150)?
+        defer vk_test_close(its)
+        let s = d.surface(its.raw)?
+        defer s.close()
+        // What Windows hands out goes back each time, so it can be asked often.
+        for _ in 0u64..20 {
+            let (now, most) = s.brightness()
+            assert now == most && now >= 1.0 && now < 200.0
+            if std.os.target() is .Linux { assert now == 1.0 }
+        }
+        assert vk_most_light(0) == 0.0
+    }
+}
+
+test "how bright a screen can be goes by what white is there" {
+    // 1000 candelas for each square metre, where white is 80 or 200, and then a screen that has less than white, or doesn't say.
+    assert vk_times_white(1000.0, 1.0) == 12.5 && vk_times_white(1000.0, 2.5) == 5.0
+    assert vk_times_white(150.0, 2.5) == 1.0 && vk_times_white(0.0, 1.0) == 1.0
+}
+
+test "Windows is asked about a screen in the way that it wants, and its answer is read" {
+    let question: [u32; 21] = [7; 21]
+    vk_ask_about(mut question, 1, [0x1234, 0xffff_fff0, 5])
+    assert question[0..6] == [1, 84, 0x1234, 0xffff_fff0, 5, 7]
+    // 80 candelas for each square metre are 1000, and 200 are 2500.
+    assert vk_white_of(1000) == 1.0 && vk_white_of(2500) == 2.5 && vk_white_of(0) == 1.0
+    // `\\.\DISPLAY1`, which can have anything after its end, and `\\.\DISPLAY12`.
+    let one: [u32; 16] = [0x5c005c, 0x5c002e, 0x490044, 0x500053, 0x41004c, 0x310059, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0]
+    let same: [u32; 16] = one
+    same[6] = 0x70000
+    same[7] = 0
+    let other: [u32; 16] = one
+    other[6] = 0x32
+    assert vk_same_name(one, same) && !vk_same_name(one, other) && !vk_same_name(other, one)
+}
