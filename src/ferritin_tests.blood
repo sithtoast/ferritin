@@ -95,6 +95,28 @@ test "says why shaders don't work" {
     }
 }
 
+test "says why shaders don't work, also if Metal says a lot" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        // Metal lists all that `*` can multiply, which is more than 8 KB.
+        let source: str = "#include <metal_stdlib>
+using namespace metal;
+fragment float4 broken(constant float4x4 &h [[buffer(4)]]) {
+    float4x4 m = h;
+    m = m * 2;
+    return m[0];
+}
+"
+        let why: str = try { d.compile(source)?.close(); "" } catch { e => e.what }
+        assert why.len() > 8192
+        assert why.starts_with("the shaders didn't compile: ")
+        // The first error, and the line it's in.
+        assert why.contains(":5:11: error: invalid operands")
+        assert why.contains("m = m * 2;")
+    }
+}
+
 test "refuses pictures of no size, or too big" {
     provide { Mac } {
         let d = open()?

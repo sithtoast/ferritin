@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On macOS, when Metal has a lot to say about shaders that don't compile, the error of `Device.compile` has all of it. Until now, if that was more than 8 KB, the error only said that Metal gave no reason. A `*` between a matrix and a whole number was enough for that.
+
 ## 0.3.2 - 2026-12-28
 
 - The experiment with Vulkan also draws on Linux, on x86-64 and ARM64, and so does `ferritin.any`: in a picture in memory, and with `surface` in a window of X11 that the program opened by itself, also with Wayland if Xwayland shows it. Ferritin opens no windows there yet, so `window` fails, and there are no keys and no mouse. A program also starts on a PC without Vulkan, where `open` fails. So far it was only tried with Vulkan that draws with the processor, and on x86-64 only by the tests.
