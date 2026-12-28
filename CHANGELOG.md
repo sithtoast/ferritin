@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 - 2026-12-28
 
 - The experiment with Vulkan also draws on Linux, on x86-64 and ARM64, and so does `ferritin.any`: in a picture in memory, and with `surface` in a window of X11 that the program opened by itself, also with Wayland if Xwayland shows it. Ferritin opens no windows there yet, so `window` fails, and there are no keys and no mouse. A program also starts on a PC without Vulkan, where `open` fails. So far it was only tried with Vulkan that draws with the processor, and on x86-64 only by the tests.
 - The example `guest` draws in a window of another program, on Linux and Windows.
