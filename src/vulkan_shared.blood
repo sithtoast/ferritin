@@ -25,12 +25,16 @@ priv const VK_SHARING: str = "hand a texture and a buffer to shaders"
 /// `pool` is the last, with room for `left` more. `result` is what Vulkan answered if that went wrong.
 priv struct VkShared { views: [u64; 4] = [0; 4], buffers: [u64; 4] = [0; 4], sizes: [u64; 4] = [0; 4], wants: u32 = 0, pools: u64 = 0, used: u64 = 0, pool: u64 = 0, left: u64 = 0, result: i32 = 0 }
 
-/// Makes the list of pools, with none in it.
+/// Where the number is of the trip that these pools were last used for: after them. `VK_LATER` is that a frame uses them that
+/// isn't finished.
+priv fn vk_trip_at(pools: u64) -> u64 { pools + VK_POOLS * 8 }
+
+/// Makes the list of pools, with none in it, and none used.
 priv fn vk_new_pools() -> u64 needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { return 0 }
-    let at: u64 = Vulkan.room(VK_POOLS * 8)
+    let at: u64 = Vulkan.room(VK_POOLS * 8 + 8)
     if at == 0 { fail Error { what: "there was no memory" } }
-    Vulkan.put_words(at, [0u64; 20], VK_POOLS * 8)
+    Vulkan.put_words(at, [0u64; 21], VK_POOLS * 8 + 8)
 }
 
 /// Lets go of the pools, and of the list. The chip has to be done with them.

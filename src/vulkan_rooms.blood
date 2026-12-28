@@ -5,23 +5,23 @@ namespace ferritin
 /// How many can be in use at a time. The next one waits until one of them is done.
 priv const VK_ROOMS: u64 = 8
 
-/// Memory at `at` that what a program writes waits in, until the chip has done `commands`, which `fence` says.
-/// A frame that is drawn on a texture takes one too, for its commands and its `pools`.
+/// Memory at `at` that what a program writes waits in, until the chip is done with `trip`, which `vulkan_line.blood` is about.
+/// A frame that is drawn on a texture takes one too, for its `commands` and its `pools`, which know the trip it goes with.
 @derive(Copy)
-priv struct VkRoom { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 0, commands: u64 = 0, fence: u64 = 0, pools: u64 = 0 }
+priv struct VkRoom { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 0, trip: u64 = 0, commands: u64 = 0, pools: u64 = 0 }
 
 priv struct VkRooms { base: VkBase, chip: u64, all: Vec<VkRoom> }
 
 priv fn vk_new_rooms(d: VkDevice) -> VkRooms { VkRooms { base: d.base, chip: d.chip, all: [] } }
 
-/// Waits until the chip is done, and lets go of all of them.
+/// Sends what waits, waits until the chip is done, and lets go of all of them.
 priv fn vk_close_rooms(rooms: VkRooms) needs { Vulkan } {
     if !(std.os.target() is .Windows) { return }
     let base: VkBase = rooms.base
-    let _ = Vulkan.wait(base.queue)
+    // What waits can use the memory, or what these rooms were for. If it can't be sent, it doesn't, but what went before does.
+    let _ = try { vk_send_line(base)?; vk_wait_all(base) } catch { Error { .. } => vk_wait_all(base) }
     for room in rooms.all {
         vk_drop_buffer(base.device, room.buffer, room.memory)
-        Vulkan.destroy_fence(base.device, room.fence, 0)
         vk_drop_pools(base.device, room.pools)
         if room.commands != 0 { Vulkan.free_commands(base.device, base.pool, 1, [room.commands]) }
     }
@@ -33,38 +33,34 @@ priv fn vk_drop_buffer(device: u64, buffer: u64, memory: u64) needs { Vulkan } {
     Vulkan.free_memory(device, memory, 0)
 }
 
+/// The trip that has to be done before a room is free again.
+priv fn vk_room_trip(room: VkRoom) -> u64 needs { Vulkan } { if room.pools == 0 { room.trip } else { std.num.max(room.trip, vk_word(vk_trip_at(room.pools))) } }
+
 /// Finds memory for `size` bytes that the chip isn't still copying from.
 priv fn vk_find_room(mut rooms: VkRooms, size: u64) -> u64 needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { return 0 }
-    let device: u64 = rooms.base.device
+    let base: VkBase = rooms.base
     let n: u64 = rooms.all.len()
-    if n == VK_ROOMS {
-        // Any of them will do (0), and not just the first: that can be for a frame that the program hasn't finished yet.
-        // Windows resets a chip that is busy for longer than 2 seconds.
-        let fences: Vec<u64> = []
-        for room in rooms.all { fences.push(room.fence) }
-        let done: i32 = Vulkan.wait_fence(device, n.to_u32(), fences, 0, VK_PATIENCE * 5)
-        vk_check(done, "wait for what was written")?
-        if done != 0 { fail Error { what: "the graphics chip took too long with what was written" } }
-    }
-    let best: u64 = n
+    let (best, first, oldest): (u64, u64, u64) = (n, 0, VK_LATER)
     for i in 0..n {
-        // 0 is done, and 1 is not yet.
-        if Vulkan.fence_status(device, rooms.all[i].fence) == 0 {
+        let trip: u64 = vk_room_trip(rooms.all[i])
+        if vk_is_done(base, trip) {
             if rooms.all[i].size >= size { return i }
             best = i
         }
+        if trip < oldest { oldest = trip; first = i }
     }
-    if best == n {
-        // It's in the list before it's whole, so that what there is of it is let go of if something fails.
-        rooms.all.push(VkRoom {})
-        let room: VkRoom = VkRoom {}
-        let result: i32 = Vulkan.create_commands(device, VkCommandsInfo { pool: rooms.base.pool }, mut room.commands)
-        // As if it had been used before (1).
-        if result >= 0 { result = Vulkan.create_fence(device, VkSignalInfo { s: 8, flags: 1 }, 0, mut room.fence) }
-        rooms.all[best] = room
-        vk_check(result, "make room to write")?
+    if best == n && n == VK_ROOMS {
+        // The one that went first is free first. If that hasn't been sent, it goes now, or this would wait for nothing. Those of
+        // frames that the program hasn't finished come last.
+        if oldest > vk_line(base, VK_SENT) { vk_send_line(base)? }
+        // Windows resets a chip that is busy for longer than 2 seconds.
+        let done: i32 = vk_wait_trip(base, oldest, VK_PATIENCE * 5)
+        vk_check(done, "wait for what was written")?
+        if done != 0 { fail Error { what: "the graphics chip took too long with what was written" } }
+        best = first
     }
+    if best == n { rooms.all.push(VkRoom {}) }
     if rooms.all[best].size < size { vk_grow_room(mut rooms, best, size)? }
     best
 }
@@ -91,20 +87,4 @@ priv fn vk_grow_room(mut rooms: VkRooms, index: u64, size: u64) needs { Vulkan }
     } catch { Error { what } => what }
     rooms.all[index] = room
     if !why.is_empty() { fail Error { what: why } }
-}
-
-/// Begins to tell the chip what to do with what waits in a room.
-priv fn vk_begin_room(rooms: VkRooms, index: u64) -> u64 needs { Vulkan } fails { Error } {
-    let commands: u64 = rooms.all[index].commands
-    if std.os.target() is .Windows { vk_check(Vulkan.begin(commands, VkBeginInfo {}), "begin a copy")? }
-    commands
-}
-
-/// Has the chip do that, in turn with what it draws.
-priv fn vk_send_room(rooms: VkRooms, index: u64) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
-    let (base, room) = (rooms.base, rooms.all[index])
-    vk_check(Vulkan.end(room.commands), "end a copy")?
-    vk_check(Vulkan.reset_fence(base.device, 1, [room.fence]), "begin to wait")?
-    vk_check(Vulkan.submit(base.queue, 1, VkSubmitInfo { commands: Vulkan.put_words(base.room, [room.commands], 8) }, room.fence), "copy what was written")?
 }

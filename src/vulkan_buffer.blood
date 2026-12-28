@@ -43,8 +43,7 @@ priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error }
 
     vk_check(vk_new_shared_pool(d.base, 1, mut b.numbers.sets), "make room for a buffer")?
     vk_check(vk_new_shared(d.base, b.numbers.sets, b.numbers.buffer, b.size, d.blank.view, mut b.numbers.set), "hand a buffer to shaders")?
-    let first: u64 = vk_find_room(mut b.rooms, 0)?
-    vk_put(b, first, 0, .None)?
+    let _ = vk_put(b, 0, 0, .None)?
 }
 
 /// Says what the set of a buffer has in it: one (7), and a picture (2), for both shaders.
@@ -85,7 +84,7 @@ pub fn VkBuffer.write(mut b: VkBuffer, at: u64, bytes: [u8]) needs { Vulkan } fa
     if !(std.os.target() is .Windows) || bytes.len() == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, bytes.len())?
     let _ = Vulkan.put_bytes(b.rooms.all[room].at, bytes, bytes.len())
-    vk_put(b, room, at, .Some(bytes.len()))?
+    b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(bytes.len()))?
 }
 
 /// The same with numbers. `at` is still in bytes, and a number takes 4.
@@ -95,7 +94,7 @@ pub fn VkBuffer.write_floats(mut b: VkBuffer, at: u64, floats: [f32]) needs { Vu
     if !(std.os.target() is .Windows) || size == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, size)?
     let _ = Vulkan.put_floats(b.rooms.all[room].at, floats, size)
-    vk_put(b, room, at, .Some(size))?
+    b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(size))?
 }
 
 /// The same with whole numbers, such as those that `VkFrame.draw_indexed` takes.
@@ -105,7 +104,7 @@ pub fn VkBuffer.write_indices(mut b: VkBuffer, at: u64, indices: [u32]) needs { 
     if !(std.os.target() is .Windows) || size == 0 { return }
     let room: u64 = vk_find_room(mut b.rooms, size)?
     let _ = Vulkan.put_ints(b.rooms.all[room].at, indices, size)
-    vk_put(b, room, at, .Some(size))?
+    b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(size))?
 }
 
 priv fn vk_fits(b: VkBuffer, at: u64, size: u64) fails { Error } {
@@ -113,20 +112,21 @@ priv fn vk_fits(b: VkBuffer, at: u64, size: u64) fails { Error } {
     if at > b.size || size > b.size - at { fail Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
 }
 
-/// Has the chip copy `size` bytes that wait in a room to the byte `at`. Without a `size` it makes the whole new buffer 0.
-priv fn vk_put(b: VkBuffer, index: u64, at: u64, size: Option<u64>) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
-    let commands: u64 = vk_begin_room(b.rooms, index)?
+/// Has the chip copy `size` bytes from the buffer `from` to the byte `at`. Without a `size` it makes the whole new buffer 0. Gives
+/// the trip that it goes with.
+priv fn vk_put(b: VkBuffer, from: u64, at: u64, size: Option<u64>) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let commands: u64 = vk_begin_write(b.rooms.base)?
     // Copying (0x1000, writing 0x1000) waits for what still reads the old bytes: what looks up corners (4), both shaders
     // (0x88), and copies before it.
     Vulkan.barrier(commands, 0x108c, 0x1000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x1000 }, 0, 0, 0, 0)
     match size {
-        .Some(n) => Vulkan.copy_numbers(commands, b.rooms.all[index].buffer, b.numbers.buffer, 1, VkBufferCopy { to: at, size: n }),
+        .Some(n) => Vulkan.copy_numbers(commands, from, b.numbers.buffer, 1, VkBufferCopy { to: at, size: n }),
         .None => Vulkan.fill_numbers(commands, b.numbers.buffer, 0, b.size, 0),
     }
     // Those that come after it see them: as corners (4, reading 2) and in shaders (0x88, reading 0x20).
     Vulkan.barrier(commands, 0x1000, 0x8c, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x22 }, 0, 0, 0, 0)
-    vk_send_room(b.rooms, index)?
+    vk_end_write(b.rooms.base, size ?? 0)?
 }
 
 /// Hands a buffer to both shaders, as set 4 + `index`. Those that a frame wasn't given are all 0, and so is what's past the

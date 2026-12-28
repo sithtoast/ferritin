@@ -1,0 +1,166 @@
+/// How what a program writes gets to the chip on Windows. This is what `line.blood` is for Metal: small writes wait, and go
+/// together with the next frame that's finished, as a trip to the chip takes far longer than telling it one more thing to do.
+///
+/// Trips have numbers, in the order that they go. What has to know when the chip is done with something keeps the number that
+/// it went with. As they're done in that order too, one that's done says so for all before it.
+///
+/// All that's made from a device shares this. It's memory after what `VkBase.room` has for calls, as numbers of 64 bits:
+///
+/// - the number of the last trip that went, and of the last one that's known to be done
+/// - the place in the list, from 1 on, of the trip that writes wait in, or 0 if none do
+/// - how many there are in the list, and then the list: for each a number, a fence and commands
+namespace ferritin
+
+priv const VK_SENT: u64 = 0
+priv const VK_DONE: u64 = 1
+priv const VK_WAITING: u64 = 2
+priv const VK_MADE: u64 = 3
+priv const VK_LIST: u64 = 4
+/// How many trips can be on their way at a time. The next one waits until the first of them is done. Each is only made once
+/// it's needed, and most programs need three.
+priv const VK_TRIPS: u64 = 64
+/// How much memory that takes, in bytes.
+priv const VK_LINE: u64 = 1568
+/// The number of what hasn't been sent, and doesn't know yet when it will be.
+priv const VK_LATER: u64 = 0xffff_ffff_ffff_ffff
+
+/// One of those numbers, at an address.
+priv fn vk_word(at: u64) -> u64 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let one: [u64; 1] = [0]
+    let _ = Vulkan.get_words(mut one, at, 8)
+    one[0]
+}
+priv fn vk_set_word(at: u64, n: u64) needs { Vulkan } { if std.os.target() is .Windows { let _ = Vulkan.put_words(at, [n], 8) } }
+
+/// The same for this line.
+priv fn vk_line(base: VkBase, which: u64) -> u64 needs { Vulkan } { vk_word(base.room + VK_ROOM + which * 8) }
+priv fn vk_set_line(base: VkBase, which: u64, n: u64) needs { Vulkan } { vk_set_word(base.room + VK_ROOM + which * 8, n) }
+
+/// Lets go of the fences. The commands go with their pool.
+priv fn vk_drop_line(base: VkBase) needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return }
+    for i in 0..vk_line(base, VK_MADE) { Vulkan.destroy_fence(base.device, vk_line(base, VK_LIST + i * 3 + 1), 0) }
+}
+
+/// The fence that says that `trip` is done, and the number that it's for: the first one from `trip` on that's in the list. If
+/// there is none, that trip is done, or it went wrong.
+priv fn vk_fence_of(base: VkBase, trip: u64) -> (u64, u64) needs { Vulkan } {
+    let (number, fence): (u64, u64) = (VK_LATER, 0)
+    for i in 0..vk_line(base, VK_MADE) {
+        let n: u64 = vk_line(base, VK_LIST + i * 3)
+        if n >= trip && n < number { number = n; fence = vk_line(base, VK_LIST + i * 3 + 1) }
+    }
+    (number, fence)
+}
+
+/// Whether the chip is done with a trip.
+priv fn vk_is_done(base: VkBase, trip: u64) -> bool needs { Vulkan } {
+    if trip <= vk_line(base, VK_DONE) { return true }
+    if !(std.os.target() is .Windows) || trip > vk_line(base, VK_SENT) { return false }
+    let (number, fence) = vk_fence_of(base, trip)
+    if fence == 0 { return true }
+    // 0 is done, and 1 is not yet.
+    if Vulkan.fence_status(base.device, fence) != 0 { return false }
+    vk_set_line(base, VK_DONE, number)
+    true
+}
+
+/// Waits for that, up to `nanoseconds`. 0 is that it's done, 2 that it took too long, and below 0 that something went wrong. It
+/// doesn't wait for one that hasn't been sent, which is 2 too.
+priv fn vk_wait_trip(base: VkBase, trip: u64, nanoseconds: u64) -> i32 needs { Vulkan } {
+    if vk_is_done(base, trip) { return 0 }
+    if !(std.os.target() is .Windows) || trip > vk_line(base, VK_SENT) { return 2 }
+    let (number, fence) = vk_fence_of(base, trip)
+    let result: i32 = Vulkan.wait_fence(base.device, 1, [fence], 1, nanoseconds)
+    if result == 0 { vk_set_line(base, VK_DONE, number) }
+    result
+}
+
+/// Waits until the chip has done all that was sent.
+priv fn vk_wait_all(base: VkBase) -> i32 needs { Vulkan } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let result: i32 = Vulkan.wait(base.queue)
+    if result >= 0 { vk_set_line(base, VK_DONE, vk_line(base, VK_SENT)) }
+    result
+}
+
+/// Finds a place in the list that the chip is done with, or makes one.
+priv fn vk_find_trip(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let made: u64 = vk_line(base, VK_MADE)
+    let (first, oldest): (u64, u64) = (0, VK_LATER)
+    for i in 0..made {
+        let n: u64 = vk_line(base, VK_LIST + i * 3)
+        if n < oldest { oldest = n; first = i }
+    }
+    if made > 0 && vk_is_done(base, oldest) { return first }
+    if made == VK_TRIPS {
+        // Windows resets a chip that is busy for longer than 2 seconds.
+        let done: i32 = vk_wait_trip(base, oldest, VK_PATIENCE * 5)
+        vk_check(done, "wait for the graphics chip")?
+        if done != 0 { fail Error { what: "the graphics chip took too long" } }
+        return first
+    }
+    let commands: u64 = 0
+    vk_check(Vulkan.create_commands(base.device, VkCommandsInfo { pool: base.pool }, mut commands), "make commands")?
+    let fence: u64 = 0
+    let result: i32 = Vulkan.create_fence(base.device, VkSignalInfo { s: 8 }, 0, mut fence)
+    if result < 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]) }
+    vk_check(result, "make a fence")?
+    let _ = Vulkan.put_words(base.room + VK_ROOM + (VK_LIST + made * 3) * 8, [0u64, fence, commands], 24)
+    vk_set_line(base, VK_MADE, made + 1)
+    made
+}
+
+/// The commands that wait, to put a write in. `vk_end_write` has to follow, and nothing else that uses the line may come
+/// between.
+priv fn vk_begin_write(base: VkBase) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let place: u64 = vk_line(base, VK_WAITING)
+    if place == 0 {
+        place = vk_find_trip(base)? + 1
+        vk_check(Vulkan.begin(vk_line(base, VK_LIST + place * 3 - 1), VkBeginInfo {}), "begin a copy")?
+        vk_set_line(base, VK_LIST + place * 3 - 3, VK_LATER)
+        vk_set_line(base, VK_WAITING, place)
+    }
+    vk_line(base, VK_LIST + place * 3 - 1)
+}
+
+/// Ends a write of so many bytes, and says which trip it goes with. A large one goes at once, with all that waits.
+priv fn vk_end_write(base: VkBase, bytes: u64) -> u64 needs { Vulkan } fails { Error } {
+    if bytes >= WORTH_A_TRIP { return vk_send(base, 0, VkShown {}, "copy what was written")? }
+    vk_line(base, VK_SENT) + 1
+}
+
+/// Sends the writes that wait, if there are any. What's sent after this comes after them.
+priv fn vk_send_line(base: VkBase) needs { Vulkan } fails { Error } {
+    if vk_line(base, VK_WAITING) != 0 { let _ = vk_send(base, 0, VkShown {}, "copy what was written")? }
+}
+
+/// Sends the writes that wait and then the commands of a `frame`, if that isn't 0, in one trip, and gives its number. If that
+/// goes wrong, all of it is lost. For a window, `shown` says what the frame waits for and what it tells the display.
+priv fn vk_send(base: VkBase, frame: u64, shown: VkShown, what: str) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let waiting: u64 = vk_line(base, VK_WAITING)
+    let at: u64 = VK_LIST + (if waiting != 0 { waiting - 1 } else { vk_find_trip(base)? }) * 3
+    let (fence, writes) = (vk_line(base, at + 1), vk_line(base, at + 2))
+    let result: i32 = if waiting != 0 { Vulkan.end(writes) } else { 0 }
+    if result >= 0 { result = Vulkan.reset_fence(base.device, 1, [fence]) }
+    if result >= 0 {
+        // The writes are first in the list, which starts after them if there are none.
+        let list: u64 = Vulkan.put_words(base.room, [writes, frame, shown.there, shown.drawn], 32)
+        let first: u64 = if waiting != 0 { list } else { list + 8 }
+        let count: u32 = if waiting != 0 && frame != 0 { 2 } else { 1 }
+        // Drawing (0x400) is what waits until a window's picture is there.
+        let stages: u64 = Vulkan.put_ints(base.room + 32, [0x400], 4)
+        let one: u32 = if shown.chain != 0 { 1 } else { 0 }
+        result = Vulkan.submit(base.queue, 1, VkSubmitInfo { wait_count: one, waits: list + 16, stages, count, commands: first, signal_count: one, signals: list + 24 }, fence)
+    }
+    let number: u64 = vk_line(base, VK_SENT) + 1
+    vk_set_line(base, VK_WAITING, 0)
+    vk_set_line(base, VK_SENT, number)
+    vk_set_line(base, at, if result >= 0 { number } else { 0 })
+    vk_check(result, what)?
+    number
+}

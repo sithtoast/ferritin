@@ -30,7 +30,7 @@ priv fn no_vk_texture() -> VkTexture { VkTexture { pass: 0, picture: VkPicture {
 priv fn no_target() -> Target { Target { texture: 0, line: Line {}, depth: 0, format: 0, w: 0, h: 0 } }
 priv fn no_vk_target() -> VkTarget { VkTarget { base: VkBase {}, pass: 0, deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w: 0, h: 0 } }
 priv fn no_surface() -> Surface { Surface { layer: 0, line: Line {}, device: 0, depth: 0, format: 0, w: 0, h: 0 } }
-priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, fence: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
+priv fn no_vk_surface() -> VkSurface { VkSurface { window: 0, instance: 0, chip: 0, pass: 0, depth: false, deep: VkPicture {}, base: VkBase {}, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true } }
 priv fn no_vk_window() -> VkWindow { VkWindow { raw: 0, surface: no_vk_surface(), input: new_input(), heard: VkHeard {}, pointer: Pointer {} } }
 priv fn no_mac_window() -> MacWindow {
     MacWindow { surface: no_surface(), window: Window { raw: 0, view: 0, delegate: 0, input: new_input(), pointer: Pointer {}, writing: no_writing() } }

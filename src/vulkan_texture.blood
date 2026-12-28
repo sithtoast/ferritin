@@ -118,8 +118,7 @@ priv fn vk_texture(d: VkDevice, mut t: VkTexture, depth: bool) needs { Vulkan } 
     if d.nothing.buffer != 0 {
         vk_check(vk_new_shared(d.base, t.picture.sets, d.nothing.buffer, VK_NOTHING, t.picture.view, mut t.picture.late), "hand a texture to shaders")?
     }
-    let first: u64 = vk_find_room(mut t.rooms, 0)?
-    vk_fill(t, first, .None)?
+    let _ = vk_fill(t, 0, .None, 0)?
 }
 
 pub fn VkTexture.close(move t: VkTexture) needs { Vulkan } {
@@ -154,22 +153,30 @@ pub fn VkTexture.size(t: VkTexture) -> (u32, u32) { (t.w, t.h) }
 /// finished after it the new one, also if they had begun.
 pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan } fails { Error } requires t.format.is_drawable() {
     if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
+    let base: VkBase = t.rooms.base
     let index: u64 = vk_find_room(mut t.rooms, 0)?
     if t.rooms.all[index].pools == 0 { t.rooms.all[index].pools = vk_new_pools()? }
-    let (base, room) = (t.rooms.base, t.rooms.all[index])
+    if t.rooms.all[index].commands == 0 {
+        let commands: u64 = 0
+        vk_check(Vulkan.create_commands(base.device, VkCommandsInfo { pool: base.pool }, mut commands), "make commands")?
+        t.rooms.all[index].commands = commands
+    }
+    let room: VkRoom = t.rooms.all[index]
     vk_check(vk_start(base, room.commands, t.pass, t.picture.framebuffer, t.w, t.h, clear), "begin a picture")?
     // From here on the room is taken, until the chip has drawn this.
-    vk_check(Vulkan.reset_fence(base.device, 1, [room.fence]), "begin to wait")?
-    VkFrame { base, shown: VkShown { fence: room.fence }, commands: room.commands, image: t.picture.image, buffer: 0, format: vk_format(t.format), deep: t.deep.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared { pools: room.pools } }
+    vk_set_word(vk_trip_at(room.pools), VK_LATER)
+    VkFrame { base, shown: VkShown {}, commands: room.commands, image: t.picture.image, buffer: 0, format: vk_format(t.format), deep: t.deep.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared { pools: room.pools } }
 }
 
-/// Has the chip draw on a texture, in turn with what reads it.
-priv fn vk_drew(base: VkBase, commands: u64, image: u64, fence: u64) needs { Vulkan } fails { Error } {
+/// Has the chip draw on a texture, in turn with what reads it. `pools` are those of the frame.
+priv fn vk_drew(base: VkBase, commands: u64, image: u64, pools: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { return }
     // The picture ends ready to be copied (6), once that can begin (0x1000). Shaders (0x88, reading 0x20) want it their way (5).
     Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image })
+    // Nothing uses them if this goes wrong.
+    vk_set_word(vk_trip_at(pools), 0)
     vk_check(Vulkan.end(commands), "end a picture")?
-    vk_check(Vulkan.submit(base.queue, 1, VkSubmitInfo { commands: Vulkan.put_words(base.room, [commands], 8) }, fence), "draw on a texture")?
+    vk_set_word(vk_trip_at(pools), vk_send(base, commands, VkShown {}, "draw on a texture")?)
 }
 
 /// Replaces the whole picture. The rows of `pixels` follow each other with nothing between them.
@@ -186,7 +193,7 @@ pub fn VkTexture.write_part(mut t: VkTexture, part: Part, pixels: [u8], row: u64
     if !(std.os.target() is .Windows) { return }
     let room: u64 = vk_find_room(mut t.rooms, size)?
     let _ = Vulkan.put_bytes(t.rooms.all[room].at, pixels, size)
-    vk_fill(t, room, .Some(vk_part(t, part, row)))?
+    t.rooms.all[room].trip = vk_fill(t, t.rooms.all[room].buffer, .Some(vk_part(t, part, row)), size)?
 }
 
 /// Replaces the whole picture, with a number for each pixel: alpha in its highest 8 bits, then red, green and blue.
@@ -202,7 +209,7 @@ pub fn VkTexture.write_colors_part(mut t: VkTexture, part: Part, pixels: [u32], 
     if !(std.os.target() is .Windows) { return }
     let room: u64 = vk_find_room(mut t.rooms, size)?
     let _ = Vulkan.put_ints(t.rooms.all[room].at, pixels, size)
-    vk_fill(t, room, .Some(vk_part(t, part, row * 4)))?
+    t.rooms.all[room].trip = vk_fill(t, t.rooms.all[room].buffer, .Some(vk_part(t, part, row * 4)), size)?
 }
 
 /// How many bytes of the `given` ones a write reads, if it can be done at all. This is `Texture.needed`, for a `VkTexture`.
@@ -223,21 +230,22 @@ priv fn vk_part(t: VkTexture, part: Part, row: u64) -> VkCopy {
     VkCopy { row: (row / t.format.pixel_bytes()).to_u32(), x: part.x.to_i32(), y: part.y.to_i32(), w: part.w, h: part.h }
 }
 
-/// Has the chip copy the pixels in a room, in turn with what it draws. Without a `part` it makes the whole new texture 0.
-priv fn vk_fill(t: VkTexture, index: u64, part: Option<VkCopy>) needs { Vulkan } fails { Error } {
-    if !(std.os.target() is .Windows) { return }
+/// Has the chip copy `size` bytes of pixels from a `buffer`, in turn with what it draws. Without a `part` it makes the whole new
+/// texture 0. Gives the trip that it goes with.
+priv fn vk_fill(t: VkTexture, buffer: u64, part: Option<VkCopy>, size: u64) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Windows) { return 0 }
     let image: u64 = t.picture.image
-    let commands: u64 = vk_begin_room(t.rooms, index)?
+    let commands: u64 = vk_begin_write(t.rooms.base)?
     // Copying (0x1000, writing 0x1000) waits for what still reads the old one: both shaders (0x88), and copies before it.
     // Then the picture is the best way to copy to (7), and what was in a new one (0) doesn't matter.
     Vulkan.turn_image(commands, 0x1088, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x1000, from: if part is .Some(_) { 5 } else { 0 }, to: 7, image })
     match part {
-        .Some(p) => Vulkan.copy_in(commands, t.rooms.all[index].buffer, image, 7, 1, p),
+        .Some(p) => Vulkan.copy_in(commands, buffer, image, 7, 1, p),
         .None => Vulkan.clear_image(commands, image, 7, [0.0f32, 0.0, 0.0, 0.0], 1, [1u32, 0, 1, 0, 1]),
     }
     // Shaders that come after it (0x88, reading 0x20) see it, the best way for them (5).
     Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x20, from: 7, to: 5, image })
-    vk_send_room(t.rooms, index)?
+    vk_end_write(t.rooms.base, size)?
 }
 
 /// Hands a texture to both shaders, as number `index` of 8, and the start of this file says where they find it. Those that a frame wasn't given are all 0. While a texture is drawn on,

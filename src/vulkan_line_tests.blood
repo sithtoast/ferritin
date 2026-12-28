@@ -1,0 +1,286 @@
+/// When writes go to the chip, on Windows only. These pass elsewhere without drawing anything.
+namespace ferritin
+
+/// Whether writes to what a device made wait for a frame.
+priv fn vk_waits(base: VkBase) -> bool needs { Vulkan } { vk_line(base, VK_WAITING) != 0 }
+
+/// The colour that corners from `b` have, as another frame shows it: `vk_block` says what is in it.
+priv fn vk_corners_of(d: VkDevice, b: VkBuffer) -> (u8, u8, u8, u8) needs { Vulkan } fails { Error } {
+    let p = d.pipeline(VK_BUFFER_SHADERS, "corner", "paint", .Bgra8)?
+    defer p.close()
+    let order = d.buffer(24)?
+    defer order.close()
+    order.write_indices(0, [0u32, 1, 2, 2, 1, 3])?
+    let out = d.target(1, 1)?
+    defer out.close()
+    let f = out.begin(Color {})?
+    f.use_pipeline(p)
+    f.set_buffer(1, b)
+    f.draw_indexed(order, 0, 6)
+    f.finish()?
+    vk_pixel(out.read(), 1, 0, 0)
+}
+
+/// The first pixel of `t`, as another frame shows it.
+priv fn vk_first_of(d: VkDevice, t: VkTexture) -> (u8, u8, u8, u8) needs { Vulkan } fails { Error } { vk_pixel(vk_shown(d, 1, 1, "show", [0.0f32], t)?, 1, 0, 0) }
+
+/// The next picture of a window, which may take a few tries.
+priv fn vk_next(mut s: VkSurface) -> VkFrame needs { Vulkan } fails { Error } {
+    for _ in 0..5u64 { if s.begin(Color {})? is .Some(f) { return move f } }
+    fail Error { what: "there was no picture" }
+}
+
+test "small writes wait for the next frame, and go with it, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let window: u64 = vk_a_window(200, 150)?
+        defer vk_end_window(window)
+        let s = d.surface(window)?
+        defer s.close()
+        let on = d.texture(2, 2, .Bgra8)?
+        defer on.close()
+        let out = d.target(2, 2)?
+        defer out.close()
+        // Whatever the frame is for: a picture in memory, a texture or a window.
+        for (way, red) in [(0u64, 255u8), (1, 40), (2, 90)] {
+            let t = d.texture(2, 2, .Bgra8)?
+            defer t.close()
+            let b = d.buffer(96)?
+            defer b.close()
+            let sent: u64 = vk_line(d.base, VK_SENT)
+            t.write_colors([0xff00_0000u32 | (red.to_u32() << 16); 4])?
+            b.write_floats(0, vk_block(-1.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32))?
+            // Both go in the same trip, which is still to come.
+            assert vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent
+            assert t.rooms.all[0].trip == sent + 1 && b.rooms.all[0].trip == sent + 1
+            assert !vk_is_done(d.base, sent + 1)
+            let f = match way {
+                0 => out.begin(Color {})?
+                1 => on.begin(Color {})?
+                _ => vk_next(mut s)?
+            }
+            let waited: bool = vk_waits(d.base)
+            f.finish()?
+            // The frame took them along: there was no trip but its own.
+            assert waited && !vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent + 1
+            if way == 0 { assert vk_is_done(d.base, sent + 1) }
+            assert vk_first_of(d, t)? == (0, 0, red, 255)
+            assert vk_corners_of(d, b)? == (0, 255, 0, 255)
+        }
+    }
+}
+
+test "a large write goes at once, and takes along what waits, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let small = d.texture(2, 2, .R8)?
+        defer small.close()
+        let large = d.texture(1024, 1024, .R8)?
+        defer large.close()
+        let numbers = d.buffer(0x10_0000)?
+        defer numbers.close()
+        small.write([4u8; 4])?
+        assert vk_waits(d.base)
+        let sent: u64 = vk_line(d.base, VK_SENT)
+        large.write(Vec.filled(1024 * 1024, 9u8))?
+        assert !vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent + 1
+        assert large.rooms.all[0].trip == sent + 1 && small.rooms.all[0].trip == sent + 1
+        // The same for a buffer, and a bit less waits.
+        numbers.write(0, Vec.filled(0x10_0000, 0u8))?
+        assert !vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent + 2
+        numbers.write(4, Vec.filled(0xf_fffc, 0u8))?
+        assert vk_waits(d.base) && vk_line(d.base, VK_SENT) == sent + 2
+        assert vk_first_of(d, small)?.2 == 4
+        assert vk_first_of(d, large)?.2 == 9
+    }
+}
+
+test "a program that writes and never draws doesn't pile up memory, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        // Those of 256 pixels wait, and those of 1024 don't.
+        for side in [256u32, 1024] {
+            let t = d.texture(side, side, .R8)?
+            defer t.close()
+            let first: u64 = vk_line(d.base, VK_SENT)
+            for i in 0u64..200 {
+                t.write(Vec.filled(side.to_u64() * side.to_u64(), i.to_u8()))?
+                assert t.rooms.all.len() <= VK_ROOMS && vk_line(d.base, VK_MADE) <= VK_ROOMS + 2
+            }
+            // The small ones went as soon as there was no more memory for them, together.
+            let trips: u64 = vk_line(d.base, VK_SENT) - first
+            assert trips == (if side == 256 { 199 / VK_ROOMS } else { 200 })
+            assert vk_first_of(d, t)?.2 == 199
+        }
+    }
+}
+
+test "all can be closed while writes wait, in any order, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        for order in 0u64..4 {
+            let d = open_vulkan()?
+            defer d.close()
+            let left = d.texture(2, 2, .Bgra8)?
+            defer left.close()
+            let t = d.texture(2, 2, .R8)?
+            let b = try { d.buffer(96)? } catch { Error { what } => { t.close(); fail Error { what } } }
+            let wrote = try {
+                left.write_colors([0xff00_0010u32 + order.to_u32(); 4])?
+                t.write([1u8, 2, 3, 4])?
+                b.write_floats(0, vk_block(-1.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32))?
+            }
+            let waited: bool = vk_waits(d.base)
+            // One goes while what the other wrote waits, and then more is written.
+            if order % 2 == 0 {
+                t.close()
+                if order == 2 { let _ = try b.write(0, [0u8, 0, 0x80, 0xbf]) }
+                b.close()
+            } else {
+                b.close()
+                if order == 3 { let _ = try t.write([5u8, 6, 7, 8]) }
+                t.close()
+            }
+            let waits: bool = vk_waits(d.base)
+            wrote?
+            assert waited && !waits
+            // What stays has what was written to it.
+            assert vk_first_of(d, left)? == (16 + order.to_u8(), 0, 0, 255)
+            // A new one is the first to go now, with nothing but what makes it 0.
+            let last = d.texture(2, 2, .Bgra8)?
+            assert vk_waits(d.base)
+            last.close()
+            assert !vk_waits(d.base)
+        }
+        // Nothing is left to be sent at the end of a device either.
+        let d = open_vulkan()?
+        let base: VkBase = d.base
+        let waits: bool = vk_waits(base)
+        d.close()
+        assert !waits
+    }
+}
+
+test "writes between frames that are open at once show in those that are finished later, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_TEXTURE_SHADERS, "cover", "show", .Bgra8)?
+        defer p.close()
+        let t = d.texture(1, 1, .Bgra8)?
+        defer t.close()
+        let first = d.texture(1, 1, .Bgra8)?
+        defer first.close()
+        let second = d.texture(1, 1, .Bgra8)?
+        defer second.close()
+        for i in 0u64..50 {
+            let one = first.begin(Color {})?
+            let two = try { second.begin(Color {})? } catch { Error { what } => { one.finish()?; fail Error { what } } }
+            one.use_pipeline(p); one.set_texture(0, t); one.draw(0, 6)
+            two.use_pipeline(p); two.set_texture(0, t); two.draw(0, 6)
+            let wrote = try { t.write_colors([7u32])?; t.write_colors([0xff00_0000u32 | i.to_u32()])? }
+            let done = try one.finish()
+            let again = try t.write_colors([0xff00_0000u32 | (i + 100).to_u32()])
+            two.finish()?
+            done?
+            wrote?
+            again?
+            // This one comes after both.
+            t.write_colors([0xff00_00ffu32])?
+            assert vk_first_of(d, first)?.0 == i.to_u8()
+            assert vk_first_of(d, second)?.0 == (i + 100).to_u8()
+            assert vk_first_of(d, t)?.0 == 255
+        }
+    }
+}
+
+test "two frames of one texture can be open at once, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let t = d.texture(1, 1, .Bgra8)?
+        defer t.close()
+        for red_last in [true, false] {
+            let red = t.begin(Color { r: 1.0 })?
+            let green = try { t.begin(Color { g: 1.0 })? } catch { Error { what } => { red.finish()?; fail Error { what } } }
+            // Neither gives its commands to the other, or to a write.
+            let wrote = try t.write_colors([7u32])
+            let (one, other) = if red_last { (try green.finish(), try red.finish()) } else { (try red.finish(), try green.finish()) }
+            one?
+            other?
+            wrote?
+            assert vk_first_of(d, t)? == (if red_last { (0, 0, 255, 255) } else { (0, 255, 0, 255) })
+        }
+    }
+}
+
+test "a window's next picture waits until the one before is drawn, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let window: u64 = vk_a_window(200, 150)?
+        defer vk_end_window(window)
+        let s = d.surface(window)?
+        defer s.close()
+        for _ in 0u64..5 {
+            vk_next(mut s)?.finish()?
+            let trip: u64 = vk_word(vk_trip_at(s.pools))
+            assert trip == vk_line(d.base, VK_SENT)
+            let f = vk_next(mut s)?
+            let done: bool = trip <= vk_line(d.base, VK_DONE)
+            f.finish()?
+            assert done
+        }
+    }
+}
+
+/// Draws `from` on all of `to`, so often that it takes the chip a while.
+priv fn vk_draw_slowly(mut to: VkTexture, from: VkTexture, p: VkPipeline) needs { Vulkan } fails { Error } {
+    let f = to.begin(Color {})?
+    f.use_pipeline(p)
+    f.set_texture(0, from)
+    f.draw_many(0, 6, 40)
+    f.finish()?
+}
+
+test "there can be more trips to the chip than it keeps up with, with Vulkan" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Vulkan } {
+        let d = open_vulkan()?
+        defer d.close()
+        let p = d.pipeline(VK_TEXTURE_SHADERS, "cover", "more", .Bgra8)?
+        defer p.close()
+        let busy = d.texture(2048, 2048, .Bgra8)?
+        defer busy.close()
+        let other = d.texture(2048, 2048, .Bgra8)?
+        defer other.close()
+        let small = d.texture(1, 1, .R8)?
+        defer small.close()
+        busy.write(Vec.filled(2048 * 2048 * 4, 0u8))?
+        // Each is drawn from the one before, so the chip can't do two at a time.
+        let last: u64 = 0
+        for _ in 0u64..7 { vk_draw_slowly(mut other, busy, p)?; vk_draw_slowly(mut busy, other, p)? }
+        // While it's at that, more trips follow than can be on their way. These have no memory that they would wait for.
+        for _ in 0..VK_TRIPS * 3 {
+            let _ = vk_fill(small, 0, .None, 0)?
+            vk_send_line(d.base)?
+            assert vk_line(d.base, VK_SENT) > last
+            last = vk_line(d.base, VK_SENT)
+        }
+        small.write([11u8])?
+        assert vk_line(d.base, VK_MADE) <= VK_TRIPS
+        assert vk_first_of(d, busy)? == (14, 14, 14, 14)
+        assert vk_first_of(d, small)?.2 == 11
+        // All that went is done, and the list says so.
+        assert vk_is_done(d.base, vk_line(d.base, VK_SENT)) && !vk_is_done(d.base, vk_line(d.base, VK_SENT) + 1)
+    }
+}

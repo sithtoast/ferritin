@@ -370,7 +370,7 @@ priv fn vk_check(result: i32, what: str) fails { Error } {
 ///
 /// `layout` is what a program can hand to shaders. `blank` is the set of a texture that is all 0, and `nothing`
 /// the one that has such a buffer and that texture. `numbers` is what sets like the second have in them. `room` is memory of `VK_ROOM` bytes for what Vulkan reads through an address, and only has something in it
-/// during a call from here.
+/// during a call from here. After that comes what `vulkan_line.blood` is about, which lasts.
 @derive(Copy)
 priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64 = 0, blank: u64 = 0, nothing: u64 = 0, numbers: u64 = 0, room: u64 = 0 }
 
@@ -390,9 +390,9 @@ pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u3
 /// `deep` is only there if it was made with depth.
 pub linear struct VkTarget { priv base: VkBase, priv pass: u64, priv deep: VkPicture, priv image: u64, priv image_memory: u64, priv view: u64, priv framebuffer: u64, priv buffer: u64, priv buffer_memory: u64, priv at: u64, priv w: u32, priv h: u32 }
 /// What a frame for a window needs to be shown: picture `index` of `chain`. The chip waits for `there` before it draws on it,
-/// and tells the display with `drawn`, and us with `fence`. One for a texture only has a `fence`.
+/// and tells the display with `drawn`. Other frames have none of this.
 @derive(Copy)
-priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64 = 0, fence: u64 = 0 }
+priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64 = 0 }
 /// One picture while it's being drawn. It has to end with `finish`.
 ///
 /// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`. `shared` is what
@@ -423,8 +423,9 @@ priv fn vk_find_all() needs { Vulkan } fails { Error } {
 pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows so far" } }
     vk_find_all()?
-    let room: u64 = Vulkan.room(VK_ROOM)
+    let room: u64 = Vulkan.room(VK_ROOM + VK_LINE)
     if room == 0 { fail Error { what: "there was no memory" } }
+    let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 196], VK_LINE)
     let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
@@ -534,6 +535,7 @@ pub fn VkDevice.close(move d: VkDevice) needs { Vulkan } {
         Vulkan.destroy_set_layout(base.device, sets, 0)
         Vulkan.destroy_set_layout(base.device, numbers, 0)
         for one in samplers { Vulkan.destroy_sampler(base.device, one, 0) }
+        vk_drop_line(base)
         Vulkan.destroy_pool(base.device, base.pool, 0)
         Vulkan.destroy_device(base.device, 0)
     }
@@ -839,17 +841,20 @@ pub fn VkFrame.finish(move f: VkFrame) needs { Vulkan } fails { Error } {
     let VkFrame { base, shown, commands, image, buffer, w, h, shared, .. } = move f
     if !(std.os.target() is .Windows) { return }
     Vulkan.end_pass(commands)
-    if shown.chain != 0 { vk_show(base, shown, commands)?; vk_check(shared.result, VK_SHARING)?; return }
-    if shown.fence != 0 { vk_drew(base, commands, image, shown.fence)?; vk_check(shared.result, VK_SHARING)?; return }
+    if shown.chain != 0 { vk_show(base, shown, commands, shared.pools)?; vk_check(shared.result, VK_SHARING)?; return }
+    if buffer == 0 { vk_drew(base, commands, image, shared.pools)?; vk_check(shared.result, VK_SHARING)?; return }
     Vulkan.copy(commands, image, 6, buffer, 1, VkCopy { w, h })
     // The processor (0x4000, reading 0x2000) sees what was copied (0x1000, writing 0x1000).
     Vulkan.barrier(commands, 0x1000, 0x4000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x2000 }, 0, 0, 0, 0)
-    let result: i32 = Vulkan.end(commands)
-    if result >= 0 { result = Vulkan.submit(base.queue, 1, VkSubmitInfo { commands: Vulkan.put_words(base.room, [commands], 8) }, 0) }
-    if result >= 0 { result = Vulkan.wait(base.queue) }
+    let why: str = try {
+        vk_check(Vulkan.end(commands), "end a picture")?
+        let _ = vk_send(base, commands, VkShown {}, "draw a picture")?
+        vk_check(vk_wait_all(base), "draw a picture")?
+        ""
+    } catch { Error { what } => what }
     Vulkan.free_commands(base.device, base.pool, 1, [commands])
     vk_drop_pools(base.device, shared.pools)
-    vk_check(result, "draw a picture")?
+    if !why.is_empty() { fail Error { what: why } }
     vk_check(shared.result, VK_SHARING)?
 }
 
