@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Shaders that are written once can do more, with `compile_once` and `ferritin.shading.spirv`:
+  - Buffers can be handed to functions, and read from any place and as another type, as in `(const device Thing *)(buffer + 8)`.
+  - A fragment function can give a struct with a `[[color(0)]]`, and say how far its pixel is with `[[depth(any)]]`, `greater` or `less`. `ferritin.any` refuses a pipeline without depth for that on every system, as Metal does.
+  - `ushort`, also in buffers, `typedef`, and textures with `access::read`.
+
 ## 0.3.3 - 2026-12-28
 
 - Shaders for `ferritin.any` can be written once: `compile_once` takes them in a part of Metal's language, matrices too, and makes the SPIR-V for Vulkan itself while the program runs. What doesn't work is refused on every system, with its line. `compile` still takes both.

@@ -295,7 +295,7 @@ while window.poll() {
 ```
 
 - A program also starts on a PC without Vulkan. `open` fails there, and the program can draw in another way.
-- Shaders are written once, in a part of Metal's language. `compile_once` makes what Vulkan needs of them while the program runs, with nothing to install. Its comment in [any.blood](src/any.blood) says what works: most of what small shaders need, matrices too, but no `half`, `switch`, `#define` or pointers. What doesn't work is refused on every system, with its line, so that you also see it on a Mac.
+- Shaders are written once, in a part of Metal's language. `compile_once` makes what Vulkan needs of them while the program runs, with nothing to install. Its comment in [any.blood](src/any.blood) says what works: most of what small shaders need, matrices and pointers into buffers too, but no `half`, `switch`, `#define` or other pointers. What doesn't work is refused on every system, with its line, so that you also see it on a Mac.
 - For anything else, `device.compile(METAL, SPIRV)` takes them twice, with the same names: in Metal's language, and in SPIR-V, as numbers. `ferritin.shading.spirv` makes such numbers without a graphics chip, also for `open_vulkan`.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. If you write SPIR-V yourself, `Device.compile` says where they are there: from the fifth on, textures share theirs with the buffers.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, and eight textures.

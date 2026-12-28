@@ -162,7 +162,8 @@ priv fn from_bits(low: u8, next: u8, third: u8, high: u8) -> f64 {
     if bits >> 31 == 1 { -v } else { v }
 }
 
-/// Draws a row of `wide` pixels with the shader `work`, and gives what each says as its bits.
+/// Draws a row of `wide` pixels with the shader `work`, and gives what each says as its bits. `numbers` are buffers 0 and 2, and
+/// buffer 1 has 100, 101 and so on.
 priv fn worked(d: ferritin.any.Device, source: str, wide: u64, numbers: [u32], floats: [f32]) -> Vec<f64> needs { ferritin.any.Chip } fails { ferritin.Error } {
     let s = d.compile_once(source)?
     defer s.close()
@@ -171,11 +172,18 @@ priv fn worked(d: ferritin.any.Device, source: str, wide: u64, numbers: [u32], f
     let b = d.buffer(numbers.len() * 4)?
     defer b.close()
     b.write_indices(0, numbers)?
+    let other = d.buffer(64)?
+    defer other.close()
+    let hundreds: Vec<u32> = []
+    for i in 100u32..116 { hundreds.push(i) }
+    other.write_indices(0, hundreds)?
     let to = d.target(wide.to_u32(), 1)?
     defer to.close()
     let .Some(f) = to.begin(ferritin.Color {})? else { fail ferritin.Error { what: "there was no frame" } }
     f.use_pipeline(p)
     f.set_buffer(0, b)
+    f.set_buffer(1, other)
+    f.set_buffer(2, b)
     f.set_floats(floats)
     f.draw(0, 3)
     f.finish()?
@@ -297,6 +305,159 @@ test "shaders that are written once find matrices where Metal has them" {
     }
 }
 
+/// What buffers give that are read in other ways than as they were declared. `n` is 7.
+///
+/// `h` has the halves 1 to 7 and 65534, then `int`s 10, -20, 30 and 40, `float`s 1.5, 2.5, 3.5 and 4.5, and `int`s 50 to 53. `s` is
+/// the same as halves, `small` as three of them in a struct, and `mix` as another struct from the fourth word on.
+priv fn halves() -> Vec<Sum> {
+    [
+        // Halves of words.
+        Sum { of: "s[3]", is: 4.0 }, Sum { of: "s[n]", is: 65534.0 }, Sum { of: "s[n - 4]", is: 4.0 }, Sum { of: "(s + n)[-1]", is: 7.0 }, Sum { of: "(s + 1)[n - 5]", is: 4.0 },
+        Sum { of: "(n + s - 2)[0]", is: 6.0 }, Sum { of: "(s + s[1])[s[0]]", is: 4.0 }, Sum { of: "small[1].b", is: 5.0 }, Sum { of: "small[n - 6].c", is: 6.0 }, Sum { of: "(small + n - 6)[0].a", is: 4.0 },
+        Sum { of: "whole_of(small[n - 6])", is: 15.0 }, Sum { of: "whole_of(small[0])", is: 6.0 }, Sum { of: "k.b", is: 16416.0 }, Sum { of: "k.a", is: 0.0 },
+        // Words where halves were, and the other way around.
+        Sum { of: "((const device int *)(s + 8))[n - 6]", is: -20.0 }, Sum { of: "((const device int *)(s + n + 1))[1]", is: -20.0 }, Sum { of: "((const device ushort *)(h + n))[0]", is: 40.0 },
+        Sum { of: "((const device int *)small)[4]", is: 10.0 }, Sum { of: "((constant float *)fixed_ones)[9]", is: 2.5 }, Sum { of: "((constant float *)(fixed_ones + n))[2]", is: 2.5 },
+        Sum { of: "mix[0].b", is: -20.0 }, Sum { of: "mix[0].c[2]", is: 40.0 }, Sum { of: "mix[0].d", is: 1.5 }, Sum { of: "mix[n - 6].c[n - 6]", is: 16528.0 }, Sum { of: "mix[n - 6].a", is: 0.0 },
+        Sum { of: "mix[1].c[2]", is: 50.0 }, Sum { of: "reals[n - 5]", is: 3.5 }, Sum { of: "((const device packed_float3 *)(h + 8))[0].y", is: 2.5 }, Sum { of: "((const device packed_float3 *)(h + n + 1))[0].yz.y", is: 3.5 },
+        Sum { of: "((const device float4 *)(h + 8))[0].w", is: 4.5 }, Sum { of: "((const device float4 *)h + n)[-5].x", is: 1.5 }, Sum { of: "(((const device float2x2 *)(h + 8))[0] * float2(1, 10)).x", is: 36.5 },
+        // Buffers for functions, which are made for each.
+        Sum { of: "sum_of(h + 4, 4)", is: 60.0 }, Sum { of: "sum_of(other, 3)", is: 303.0 }, Sum { of: "sum_of((const device int *)(s + n + 1), 2)", is: -10.0 }, Sum { of: "both_sums(h + 4, other)", is: -9799.0 },
+        Sum { of: "both_sums(other + 1, h + 4)", is: 202990.0 }, Sum { of: "both_sums(other, other + n)", is: 201215.0 }, Sum { of: "of_small(small, 1)", is: 5.0 }, Sum { of: "of_small(small + 1, n - 7)", is: 5.0 },
+        Sum { of: "third(s + 1)", is: 4.0 }, Sum { of: "third(s + n - 4)", is: 6.0 }, Sum { of: "b_of(small[1])", is: 5.0 }, Sum { of: "b_of(small[n - 7])", is: 2.0 }, Sum { of: "first_of(fixed_ones + 4)", is: 10.0 },
+        Sum { of: "middle(h + 4)", is: 2.5 }, Sum { of: "many_times(h, other, n)", is: 635.0 }, Sum { of: "later(h)", is: 3.0 },
+        // Numbers with 16 bits.
+        Sum { of: "s[0] - s[1]", is: -1.0 }, Sum { of: "~s[0]", is: -2.0 }, Sum { of: "-s[1]", is: -2.0 }, Sum { of: "!s[1] ? 1 : 2", is: 2.0 }, Sum { of: "s[1] << 16", is: 131072.0 }, Sum { of: "s[7] * 2", is: 131068.0 }, Sum { of: "s[6] / 2", is: 3.0 },
+        Sum { of: "ushort(70000)", is: 4464.0 }, Sum { of: "ushort(-n)", is: 65529.0 }, Sum { of: "(ushort)(n * 10000)", is: 4464.0 }, Sum { of: "(n > 3 ? s[0] : s[1])", is: 1.0 }, Sum { of: "twice_short(40000)", is: 14464.0 }, Sum { of: "twice_short(s[1])", is: 4.0 },
+        Sum { of: "wraps()", is: 65535.0 }, Sum { of: "changes()", is: 3.0 }, Sum { of: "SHORTS[n - 6]", is: 65535.0 }, Sum { of: "Small{ 1, s[1], ushort(n) }.c", is: 7.0 }, Sum { of: "float2(s[1], s[2]).y", is: 3.0 }, Sum { of: "(uint2(1, 2) + s[2]).y", is: 5.0 },
+        Sum { of: "(float3(1, 2, 3) * s[2]).z", is: 9.0 }, Sum { of: "float3(1, 2, 3)[s[0]]", is: 2.0 }, Sum { of: "max(int(s[7]), 3)", is: 65534.0 }, Sum { of: "uint{ s[7] }", is: 65534.0 },
+        // Other names for types.
+        Sum { of: "Place(3, 4).y", is: 4.0 }, Sum { of: "((const device Little *)h)[1].a", is: 4.0 },
+    ]
+}
+
+priv const HALVES: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Small { ushort a, b, c; };
+struct Mix { ushort a; int b; ushort c[3]; float d; };
+struct Few { ushort a, b; float n; };
+typedef float2 Place;
+typedef Small Little;
+constant ushort SHORTS[2] = { 1, 65535 };
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+
+static int sum_of(const device int *p, int count) { int sum = 0; for (int i = 0; i < count; i++) sum += p[i]; return sum; }
+static int both_sums(const device int *p, const device int *q) { return sum_of(p, 2) * 1000 + sum_of(q, 2); }
+static int of_small(const device Small *p, int i) { return p[i].b; }
+static int third(const device ushort *p) { return p[2]; }
+static int b_of(const device Small &x) { return x.b; }
+static int first_of(constant int *const p) { return p[0]; }
+static float middle(const device int *p) { const device float *q = (const device float *)(p + 4); return q[1]; }
+static int whole_of(Small x) { return x.a + x.b + x.c; }
+static int many_times(const device int *p, const device int *q, int n) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) { if (i % 2 == 0) continue; const device int *r = q + i; sum += i > 4 ? sum_of(r, 1) : r[0] + sum_of(r + 1, 1) + sum_of(p + 4, 1); }
+    return sum + sum_of(q, 1);
+}
+// Here, Late is only a number. The function is made later, when it's a type.
+static float later(const device int *p) { float Late = 2; Late += p[4] / 10; return Late; }
+struct Late { float a; };
+static ushort twice_short(ushort x) { return x * 2; }
+static int wraps() { ushort n = 65535; n++; ushort m = 3; m -= 4; return n + m; }
+static void change_short(thread ushort &x) { x += 65535; x = x + 1.5; }
+static int changes() { ushort all[2] = { 1, 2 }; change_short(all[1]); return all[0] + all[1]; }
+
+fragment float4 work(float4 at [[position]], const device int *h [[buffer(0)]], const device int *other [[buffer(1)]], constant int *fixed_ones [[buffer(2)]], constant Few &k [[buffer(4)]]) {
+    const device ushort *s = (const device ushort *)h;
+    const device Small *small = (const device Small *)h;
+    const device Mix *mix = (const device Mix *)(h + 4);
+    const device float *const reals = (const device float *)(h + 8);
+    int n = int(k.n), which = int(at.x);
+    float x = 0;
+"
+
+test "shaders that are written once read buffers in other ways than as they were declared" {
+    if no_chip_here() { return }
+    let all: Vec<Sum> = halves()
+    let source: str = HALVES.clone()
+    for i in 0..all.len() { source.push("    if (which == $i) x = ${all[i].of};\n") }
+    source.push(AS_BITS)
+    let numbers: Vec<u32> = [0x0002_0001, 0x0004_0003, 0x0006_0005, 0xfffe_0007, 10, 0xffff_ffec, 30, 40]
+    for x in [1.5f64, 2.5, 3.5, 4.5] { numbers.push(bits_of(x)) }
+    for n in 50u32..54 { numbers.push(n) }
+    provide { ferritin.any.Chip } {
+        let d = ferritin.any.open()?
+        defer d.close()
+        // 2.5 has nothing in its lower half.
+        let out: Vec<f64> = worked(d, source, all.len(), numbers, [2.5f32, 7.0f32])?
+        let wrong: str = ""
+        for i in 0..all.len() { if out[i] != all[i].is { wrong.push("${all[i].of} is ${out[i]} and not ${all[i].is}; ") } }
+        assert wrong == ""
+    }
+}
+
+priv const DEEP: str = "
+#include <metal_stdlib>
+using namespace metal;
+typedef texture2d<float, access::read> Sheet;
+struct Any { float4 color [[color(0)]]; float far [[depth(any)]]; };
+struct Farther { float far [[depth(greater)]]; float4 color [[color(0)]]; };
+struct Nearer { float4 color [[color(0)]]; float far [[depth(less)]]; };
+struct Plain { float4 color [[color(0)]]; };
+static float4 corner(uint i, float z) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, z, 1); }
+static float4 first_of(Sheet from) { return from.read(uint2(0, 0)); }
+static float far_at(float x, const device float *all) { return all[int(x)]; }
+vertex float4 near(uint i [[vertex_id]]) { return corner(i, 0); }
+vertex float4 halfway(uint i [[vertex_id]]) { return corner(i, 0.5); }
+vertex float4 far(uint i [[vertex_id]]) { return corner(i, 1); }
+fragment Any any_dot(float4 at [[position]], const device float *all [[buffer(0)]], Sheet sheet [[texture(0)]]) { return { first_of(sheet), far_at(at.x, all) }; }
+fragment Farther farther_dot(float4 at [[position]], const device float *all [[buffer(0)]]) { if (at.x > 3) discard_fragment(); return { far_at(at.x, all), float4(1, 0, 0, 1) }; }
+fragment Nearer nearer_dot(float4 at [[position]], const device float *all [[buffer(0)]]) { Nearer out; out.color = float4(1, 0, 0, 1); out.far = far_at(at.x, all); return out; }
+fragment Plain blue_dot() { return { float4(0, 0, 1, 1) }; }
+"
+
+test "shaders that are written once say how far their pixels are" {
+    if no_chip_here() { return }
+    provide { ferritin.any.Chip } {
+        let d = ferritin.any.open()?
+        defer d.close()
+        let s = d.compile_once(DEEP)?
+        defer s.close()
+        let b = d.buffer(16)?
+        defer b.close()
+        b.write_floats(0, [0.25f32, 0.75f32, 0.4f32, 0.0f32])?
+        let red = d.texture(1, 1, .Bgra8)?
+        defer red.close()
+        red.write_colors([0xffff_0000u32])?
+        let near: ferritin.Depth = ferritin.Depth {}
+        let blue = d.pipeline_with_depth(s, "halfway", "blue_dot", .Bgra8, near)?
+        defer blue.close()
+        // From where the triangle is, each can only say what it promised.
+        for (corner, dot) in [("halfway", "any_dot"), ("near", "farther_dot"), ("far", "nearer_dot")] {
+            let p = d.pipeline_with_depth(s, corner, dot, .Bgra8, near)?
+            defer p.close()
+            let to = d.target_with_depth(4, 1)?
+            defer to.close()
+            let .Some(f) = to.begin(ferritin.Color {})? else { fail ferritin.Error { what: "there was no frame" } }
+            f.set_buffer(0, b)
+            f.set_texture(0, red)
+            f.use_pipeline(p)
+            f.draw(0, 3)
+            // Halfway, so it hides what is farther than that.
+            f.use_pipeline(blue)
+            f.draw(0, 3)
+            f.finish()?
+            let all: Vec<u8> = to.read()
+            let is_red: Vec<bool> = []
+            for i in 0u64..4 { is_red.push(all[i * 4 + 2] == 255 && all[i * 4] == 0) }
+            assert is_red == [true, false, true, dot != "farther_dot"]
+        }
+        let why: str = try { d.pipeline(s, "near", "any_dot", .Bgra8)?.close(); "nothing" } catch { e => e.what }
+        assert why == "any_dot says how far its pixels are, which takes a pipeline with depth"
+    }
+}
+
 /// Shaders that are refused, and why.
 priv fn refused() -> Vec<(str, str)> {
     [
@@ -361,8 +522,8 @@ priv fn refused() -> Vec<(str, str)> {
         ("fragment float4 f() { const float a; return 1; }", "line 1 of the shaders: a needs a value, as it's const"),
         ("fragment float4 f() { bool a = true; a++; return 1; }", "line 1 of the shaders: ++ doesn't work with a bool"),
         ("fragment float4 f(float4 at [[position]]) { return select(at.x, 1, at.x > 1); }", "line 1 of the shaders: select needs the same kind of numbers, not float and int"),
-        ("static float g(float &x) { return x; }", "line 1 of the shaders: a reference is either thread or constant, and has to say which"),
-        ("static float g(constant float x) { return x; }", "line 1 of the shaders: constant only works with a & here, and not for textures"),
+        ("static float g(float &x) { return x; }", "line 1 of the shaders: a reference is thread, device or constant, and has to say which"),
+        ("static float g(constant float x) { return x; }", "line 1 of the shaders: constant only works with a & or * here, and not for textures"),
         ("static float g(constant float &x) { return x; } fragment float4 f() { float x = 1; return g(x); }", "line 1 of the shaders: a constant reference needs something constant, from a buffer or shared"),
         ("static float g(constant float &x) { return x; } fragment float4 f(const device float *x [[buffer(0)]]) { return g(x[0]); }", "line 1 of the shaders: a constant reference needs something constant, from a buffer or shared"),
         ("static float g(const thread float &x) { return x; } fragment float4 f(constant float &x [[buffer(4)]]) { return g(x); }", "line 1 of the shaders: a thread reference can't be to what's in a buffer or shared. Put it into a variable first"),
@@ -375,18 +536,69 @@ priv fn refused() -> Vec<(str, str)> {
         ("constexpr sampler s();", "line 1 of the shaders: leave out the ( ) if nothing is in it, or Metal takes this for a function"),
         ("constexpr sampler s; fragment float4 f(texture2d<float> t [[texture(0)]]) { float s = 1; return t.sample(s, float2(0)); }", "line 1 of the shaders: s should be a constexpr sampler"),
         ("static float g() { constexpr sampler s; return 1; } fragment float4 f(texture2d<float> t [[texture(0)]]) { return t.sample(s, float2(0)); }", "line 1 of the shaders: s should be a constexpr sampler"),
-        ("fragment float4 f(texture2d<float, access::read> t [[texture(0)]]) { return 1; }", "line 1 of the shaders: only access::sample works with Vulkan. It can be left out, and is for read too"),
+        ("fragment float4 f(texture2d<float, access::write> t [[texture(0)]]) { return 1; }", "line 1 of the shaders: only access::sample and access::read work with Vulkan"),
         ("struct S { float4 at [[position]]; packed_float3 a; }; vertex S f() { S s; return s; }", "line 1 of the shaders: a can't go from the corners to the pixels, as it's packed_float3"),
+        // ushort.
+        ("struct U { ushort a; }; fragment float4 f(const device U *u [[buffer(0)]]) { return max(u[0].a, 3); }", "line 1 of the shaders: max doesn't take a ushort here. Convert it first, as with int(...)"),
+        ("fragment float4 f() { ushort x = 1; return as_type<uint>(x); }", "line 1 of the shaders: as_type doesn't take a ushort here. Convert it first, as with int(...)"),
+        ("struct U { ushort a; }; fragment float4 f() { U u = { 70000 }; return u.a; }", "line 1 of the shaders: in { }, this should fit in a ushort. Convert it first"),
+        ("struct U { ushort a; }; fragment float4 f() { int i = 1; U u = { i }; return u.a; }", "line 1 of the shaders: in { }, this should be ushort and not int. Convert it first"),
+        ("fragment float4 f() { ushort x = 1; float2 y = { x, 1 }; return y.x; }", "line 1 of the shaders: in { }, this should be float and not int. Convert it first"),
+        ("static void g(thread int &x) { x = 1; } fragment float4 f() { ushort x = 1; g(x); return x; }", "line 1 of the shaders: this reference needs a variable that was declared as int"),
+        ("struct S { float4 at [[position]]; ushort a; }; vertex S f() { S s; return s; }", "line 1 of the shaders: a can't go from the corners to the pixels, as it's ushort"),
+        ("fragment float4 f() { ushort2 x = 1; return x.x; }", "line 1 of the shaders: nothing is called ushort2 here"),
+        // typedef and access::read.
+        ("typedef float2 P; typedef float3 P;", "line 1 of the shaders: nothing can be called P, as that means something already"),
+        ("typedef float P[3];", "line 1 of the shaders: there should be a ; before ["),
+        ("typedef void P;", "line 1 of the shaders: a typedef can't be void"),
+        ("constexpr sampler s; fragment float4 f(texture2d<float, access::read> t [[texture(0)]]) { return t.sample(s, float2(0)); }", "line 1 of the shaders: a texture with access::read can only be read"),
+        ("static float4 g(texture2d<float> t) { return t.read(uint2(0)); } fragment float4 f(texture2d<float, access::read> t [[texture(0)]]) { return g(t); }", "line 1 of the shaders: a texture with access::read and one without it are two types in Metal's language"),
+        // Buffers in other ways than with a [number].
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return ((device int *)h)[0]; }", "line 1 of the shaders: with Vulkan, a buffer has to be const"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return ((constant int *)h)[0]; }", "line 1 of the shaders: what's device can't be made constant, nor the other way around"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return ((const device bool *)h)[0]; }", "line 1 of the shaders: bool can't be in a buffer: a bool has no place there"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return ((const device float *)h[0])[0]; }", "line 1 of the shaders: only a buffer can be made const device float *"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return (h + 1.0)[0]; }", "line 1 of the shaders: only a whole number can be added to a buffer, or taken away from it"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return (h * 2)[0]; }", "line 1 of the shaders: only a whole number can be added to a buffer, or taken away from it"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return h + 1; }", "line 1 of the shaders: a buffer needs a [number] behind it"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { return *h; }", "line 1 of the shaders: pointers don't work with Vulkan, apart from a buffer with a [number] behind it"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { const device float *x = h; return x[0]; }", "line 1 of the shaders: there should be a buffer that is const device float *"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { const device int *x; return x[0]; }", "line 1 of the shaders: x needs a value, as it can't get one later with Vulkan"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { const device int *x = h; x = h + 1; return x[0]; }", "line 1 of the shaders: only a variable or a part of one can be written"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { h++; return h[0]; }", "line 1 of the shaders: a buffer needs a [number] behind it"),
+        ("fragment float4 f(const device int *h [[buffer(0)]]) { int x = 1; x += h; return x; }", "line 1 of the shaders: a buffer needs a [number] behind it"),
+        ("static int g(const device float *x) { return 1; } fragment float4 f(const device int *h [[buffer(0)]]) { return g(h); }", "line 1 of the shaders: there should be a buffer that is const device float *"),
+        ("static int g(constant int *x) { return x[0]; } fragment float4 f(const device int *h [[buffer(0)]]) { return g(h); }", "line 1 of the shaders: there should be a buffer that is constant int *"),
+        ("static int g(const device int &x) { return x; } fragment float4 f(constant int *h [[buffer(0)]]) { return g(h[0]); }", "line 1 of the shaders: a device reference needs something from a buffer that is const device"),
+        ("static int g(device int *x) { return x[0]; }", "line 1 of the shaders: with Vulkan, a buffer has to be const"),
+        ("static int g(thread int *x) { return x[0]; }", "line 1 of the shaders: only pointers to buffers can be handed to a function with Vulkan"),
+        ("static int g(const device int *x) { return nope; } fragment float4 f() { return 1; }", "line 1 of the shaders: nothing is called nope here"),
+        ("static float g(const device float *x) { return dfdx(x[0]); } vertex float4 f(const device float *h [[buffer(0)]]) { return g(h); }", "line 1 of the shaders: g only works in fragment shaders"),
+        // What a fragment function gives.
+        ("struct D { float4 c [[color(1)]]; };", "line 1 of the shaders: there is only [[color(0)]] with Vulkan"),
+        ("struct D { float4 c [[color]]; };", "line 1 of the shaders: [[color]] needs something in ( )"),
+        ("struct D { float3 c [[color(0)]]; };", "line 1 of the shaders: the colour should be a float4"),
+        ("struct D { float d [[depth(some)]]; };", "line 1 of the shaders: there are depth(any), depth(greater) and depth(less), and not some"),
+        ("struct D { int d [[depth(any)]]; };", "line 1 of the shaders: the depth should be a float"),
+        ("struct D { float4 c [[position(1)]]; };", "line 1 of the shaders: [[position]] takes nothing in ( )"),
+        ("struct D { float d [[depth(any)]]; }; fragment D f() { return { 1 }; }", "line 1 of the shaders: D needs a float4 with [[color(0)]]"),
+        ("struct D { float4 c [[color(0)]]; float d; }; fragment D f() { return { 1, 1 }; }", "line 1 of the shaders: d needs [[color(0)]] or [[depth(any)]] if a fragment function gives D"),
+        ("struct D { float4 c [[color(0)]]; float d [[depth(any)]]; float e [[depth(less)]]; }; fragment D f() { return { 1, 1, 1 }; }", "line 1 of the shaders: D has two with [[depth]]"),
+        ("struct D { float4 c [[color(0)]]; }; vertex D f() { return { 1 }; }", "line 1 of the shaders: only a fragment function can give [[color]]"),
+        ("struct D { float4 c [[color(0)]]; }; fragment float4 f(D d [[stage_in]]) { return d.c; }", "line 1 of the shaders: [[color]] is only for what a fragment function gives"),
+        ("fragment int f() { return 1; }", "line 1 of the shaders: with Vulkan, a fragment function has to give a float4, or a struct with a [[color(0)]]"),
         ("fragment float4 f() { return 1; /* }", "line 1 of the shaders: this comment has no end"),
         ("fragment float4 f() { return 1;", "line 1 of the shaders: a } is missing"),
     ]
 }
 
 test "what shaders that are written once can't have is refused on every system, with its line" {
+    let wrong: str = ""
     for (source, why) in refused() {
         let said: str = try { let _ = spirv(source)?; "nothing" } catch { e => e.what }
-        assert said == why
+        if said != why { wrong.push("$said, and not $why; ") }
     }
+    assert wrong == ""
 }
 
 test "numbers in shaders have the bits that they should" {
