@@ -307,7 +307,7 @@ while window.poll() {
 
 ### Linux
 
-This is the newest part of the experiment. It was tried on Ubuntu 26.04 on ARM64 with Blood 0.0.23, in windows of an X server and of Xwayland, but only with Mesa's Vulkan that draws with the processor. No PC with a real graphics chip has tried it, nor one with x86-64.
+This is the newest part of the experiment. It was tried on Ubuntu 26.04 on ARM64 with Blood 0.0.23, in windows of an X server and of Xwayland, but only with Mesa's Vulkan that draws with the processor. On x86-64 only the tests have run, on Ubuntu 24.04, and no real graphics chip has tried it yet.
 
 - `ferritin.any.open` and `open_vulkan` need a driver for Vulkan, and `libvulkan.so.1`. Without those they fail, and the program can draw in another way.
 - `surface(window)` draws in a window of X11 that your program opened, however it did that: all it needs is the window's number. Ferritin has a connection of its own to the X server, through `libxcb.so.1`, so the server has to have heard of the window first. It has once it answered your program something else, as `XSync` makes sure.
