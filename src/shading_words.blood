@@ -13,11 +13,13 @@ priv const SIGNS: [str; 21] = [
 ]
 
 /// Words that mean something in Metal's language, also those that don't work here. Nothing can be called that.
-priv const TAKEN: str = " alignas alignof and asm auto break case catch char class const constant constexpr continue decltype default delete device discard do double dynamic_cast else enum explicit export extern false for fragment friend goto half if inline kernel long metal mutable namespace new not nullptr operator or private protected public ptrdiff_t register reinterpret_cast return sampler short signed size_t sizeof static static_assert static_cast struct switch template texture2d this thread threadgroup throw true try typedef typeid typename uchar union unsigned ushort using vertex virtual volatile wchar_t while xor "
+priv const TAKEN: str = " alignas alignof and asm auto break case catch char class const constant constexpr continue decltype default delete device discard do double dynamic_cast else enum explicit export extern false for fragment friend goto half if inline kernel long metal mutable namespace new not nullptr operator or private protected public ptrdiff_t register reinterpret_cast return sampler short signed size_t sizeof static static_assert static_cast struct switch template texture2d this thread threadgroup throw true try typedef typeid typename uchar union unsigned ushort using vertex virtual volatile wchar_t while xor CHAR_BIT CHAR_MAX CHAR_MIN FP_ILOGB0 FP_ILOGBNAN HUGE_VALBF HUGE_VALF HUGE_VALH INFINITY INT_MAX INT_MIN LONG_MAX LONG_MIN MAXBFLOAT MAXFLOAT MAXHALF NAN SCHAR_MAX SCHAR_MIN SHRT_MAX SHRT_MIN UCHAR_MAX UINT_MAX ULONG_MAX USHRT_MAX and_eq as_type bfloat bitand bitor coherent compl not_eq object_data or_eq ray_data threadgroup_imageblock xor_eq "
 
 /// Is this a word that nothing can be called? The types that work here are not among them.
 priv fn is_taken(name: str) -> bool {
     if TAKEN.contains(" $name ") { return true }
+    // Metal's own numbers, such as `M_E_F` and `FLT_MAX`, and what C keeps for itself.
+    for start in ["M_", "FLT_", "HALF_", "BFLT_", "METAL_", "__"] { if name.starts_with(start) { return true } }
     // Such as `half3` and `half4x4`.
     for kind in ["half", "float", "short", "ushort", "char", "uchar", "long", "ulong", "packed_half", "packed_int", "packed_uint", "packed_short", "packed_ushort", "packed_char", "packed_uchar"] {
         if !name.starts_with(kind) { continue }
@@ -25,6 +27,34 @@ priv fn is_taken(name: str) -> bool {
         if rest == "2" || rest == "3" || rest == "4" { return true }
         if rest.len() == 3 && rest.byte(0) >= 50 && rest.byte(0) <= 52 && rest.byte(1) == 120 && rest.byte(2) >= 50 && rest.byte(2) <= 52 { return true }
     }
+    false
+}
+
+/// What Metal's language calls its own functions and types. A variable can have such a name, but nothing outside of functions, as
+/// Metal couldn't tell which is meant.
+priv const TAKEN_OUTSIDE: [str; 16] = [
+    " abs absdiff access acos acosh address addsat all any array array_ref asin asinh assert atan atan2 atanh atomic bfloat2 bias ",
+    " bool8 border_color ceil clamp clz command_buffer compare_func complex component compute_command compute_pipeline_state ",
+    " conditional coord copysign cos cosh cospi cross ctz cull_mode declval depth2d depth_clip_mode depth_stencil_state depthcube ",
+    " determinant dextents dfdx dfdy discard_fragment distance distance_squared divide dot double2 enable_if enable_if_t exp exp10 ",
+    " exp2 extents extract_bits fabs faceforward false_type fast fdim filter float8 floor fma fmax fmax3 fmedian3 fmin fmin3 fmod ",
+    " fract frexp function_handle fwidth gradient2d gradient3d gradientcube hadd half8 ilogb imageblock insert_bits int16_t ",
+    " int32_t int64_t int8_t integral_constant interpolant interpolation intptr_t is_function_constant_defined is_null_texture ",
+    " is_same is_same_v isfinite isinf isnan isnormal isordered isunordered ldexp length length_squared level lod_clamp log log10 ",
+    " log2 mad24 madhi madsat mag_filter main matrix max max3 max_anisotropy median3 mem_flags memory_order mesh ",
+    " mesh_grid_properties min min3 min_filter min_lod_clamp mip_filter mix modf move mul24 mulhi nextafter normalize nullptr_t ",
+    " numeric_limits os_log packed_bool2 packed_vec patch_control_point popcount pow powr precise primitive_type quad r_address ",
+    " raytracing reflect refract remove_reference render_command render_pipeline_state reverse_bits rhadd rint rotate round rsqrt ",
+    " s_address saturate select sign signbit simd simdgroup_barrier simdgroup_matrix sin sincos sinh sinpi smoothstep sqrt step ",
+    " subsat t_address tan tanh tanpi tensor texture1d texture2d_array texture2d_ms texture3d texture_buffer texturecube ",
+    " thread_scope threadgroup_barrier topology transpose triangle_fill_mode true_type trunc uint16_t uint32_t uint64_t uint8 ",
+    " uint8_t uintptr_t uniform vec visible_function_table winding ",
+]
+
+/// Is this a word that nothing outside of functions can be called?
+priv fn is_taken_outside(name: str) -> bool {
+    for some in TAKEN_OUTSIDE { if some.contains(" $name ") { return true } }
+    for start in ["simd_", "quad_", "atomic_", "pack_", "unpack_"] { if name.starts_with(start) { return true } }
     false
 }
 

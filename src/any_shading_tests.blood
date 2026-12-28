@@ -34,7 +34,7 @@ priv fn sums() -> Vec<Sum> {
         Sum { of: "float4(v, p.yz).w", is: 3.0 }, Sum { of: "float3(a).y", is: 2.5 }, Sum { of: "p[u % 3]", is: 3.0 }, Sum { of: "p.zx[1]", is: 1.0 }, Sum { of: "(-p).y", is: -2.0 },
         Sum { of: "int3(p * 1.5).z", is: 4.0 }, Sum { of: "float2(int2(3, i) % 4).y", is: 3.0 }, Sum { of: "float(uint2(v).x)", is: 3.0 },
         // Functions.
-        Sum { of: "sin(a)", is: 0.5984721 }, Sum { of: "cos(a)", is: -0.8011436 }, Sum { of: "tan(c)", is: 0.3093362 }, Sum { of: "asin(c)", is: 0.3046927 },
+        Sum { of: "sin(a)", is: 0.5984721 }, Sum { of: "cos(a)", is: -0.8011436 }, Sum { of: "tan(0.5)", is: 0.5463025 }, Sum { of: "asin(0.9)", is: 1.1197695 },
         Sum { of: "acos(c)", is: 1.2661037 }, Sum { of: "atan(a)", is: 1.1902899 }, Sum { of: "atan2(b, a)", is: -0.4636476 }, Sum { of: "exp(b)", is: 0.2865048 },
         Sum { of: "exp2(a)", is: 5.6568542 }, Sum { of: "log(a)", is: 0.9162907 }, Sum { of: "log2(a)", is: 1.3219281 }, Sum { of: "pow(a, 2)", is: 6.25 },
         Sum { of: "sqrt(a)", is: 1.5811388 }, Sum { of: "rsqrt(a)", is: 0.6324555 }, Sum { of: "abs(b)", is: 1.25 }, Sum { of: "abs(j)", is: 3.0 }, Sum { of: "sign(b)", is: -1.0 },
@@ -46,6 +46,8 @@ priv fn sums() -> Vec<Sum> {
         Sum { of: "distance(v, float2(0, 0))", is: 5.0 }, Sum { of: "distance_squared(v, float2(1, 1))", is: 13.0 }, Sum { of: "normalize(v).y", is: 0.8 }, Sum { of: "dot(p, p)", is: 14.0 },
         Sum { of: "cross(p, float3(1, 0, 0)).y", is: 3.0 }, Sum { of: "reflect(p, float3(0, 1, 0)).y", is: -2.0 }, Sum { of: "refract(normalize(p), float3(0, -1, 0), 1.0).x", is: 0.2672612 },
         Sum { of: "metal::max(a, b)", is: 2.5 }, Sum { of: "M_PI_F", is: 3.14159274 },
+        Sum { of: "fabs(b)", is: 1.25 }, Sum { of: "sinh(b)", is: -1.6019191 }, Sum { of: "cosh(b)", is: 1.8884239 }, Sum { of: "tanh(b)", is: -0.8482836 }, Sum { of: "powr(a, 2.0)", is: 6.25 },
+        Sum { of: "fmin(a, 2)", is: 2.0 }, Sum { of: "fmax(b, 2)", is: 2.0 }, Sum { of: "dfdx(at.x * 3)", is: 3.0 }, Sum { of: "dfdy(at.y * 3)", is: 3.0 }, Sum { of: "fwidth(at.x * -3)", is: 3.0 },
         // What is written with statements.
         Sum { of: "add_up(10)", is: 45.0 }, Sum { of: "first_over(20)", is: 5.0 }, Sum { of: "odd_ones(9)", is: 25.0 }, Sum { of: "halves(20)", is: 5.0 }, Sum { of: "nested(4)", is: 6.0 },
         Sum { of: "early(a) + early(b)", is: 9.0 }, Sum { of: "both_ways(3)", is: 8.0 }, Sum { of: "parts()", is: 1234.0 }, Sum { of: "twice()", is: 13.0 }, Sum { of: "only_if_needed()", is: 1.0 },
@@ -63,6 +65,8 @@ priv fn sums() -> Vec<Sum> {
         Sum { of: "float2x2(1, 2, 3, 4)[0][1]", is: 2.0 }, Sum { of: "float2x3(1, 2, 3, 4, 5, 6)[1][0]", is: 4.0 }, Sum { of: "(n * float3x3(1.0))[2][0]", is: -1.25 },
         Sum { of: "(i > 3 ? n : transpose(n))[0][1]", is: 2.0 }, Sum { of: "changed(n)", is: 1234.0 }, Sum { of: "listed()", is: 2468.0 }, Sum { of: "turned(p, n)", is: 20.375 },
         Sum { of: "many_of_them()", is: 12.0 }, Sum { of: "GRID[1][0]", is: 3.0 }, Sum { of: "filled()", is: 9.0 },
+        // Packed ones, and references to what can only be read.
+        Sum { of: "packed()", is: 1234.0 }, Sum { of: "only_read(a, TEN)", is: 14.0 }, Sum { of: "of_all(TABLE[1])", is: 21.0 },
     ]
 }
 
@@ -105,7 +109,7 @@ static float grid() {
 static int steps() { int n = 1; int a = n++; int b = n--; int c = --n; return 1000 * a + 100 * b + 10 * c + n; }
 static float shadow(float a) { float sum = 0; { float a = 1; sum += a; } for (int a = 0; a < 2; a++) sum += a; return sum + a + 1.5; }
 static void change_it(thread float3x3 &m, thread float3 &column) { m[1][2] = 4; column = float3(0, 30, 0); }
-static float changed(float3x3 m) { m[0] = float3(1000, 0, 0); m[1].xy = 200; m[1].y -= 200; change_it(m, m[2]); return m[0][0] + m[1][0] + m[1][1] + m[1][2] + m[2][1]; }
+static float changed(float3x3 m) { m[0] = float3(1000, 0, 0); m[1].xy = 200; m[1].y -= 200; float3 last; change_it(m, last); m[2] = last; return m[0][0] + m[1][0] + m[1][1] + m[1][2] + m[2][1]; }
 static float listed() {
     float2x2 a = float2x2(1000, 200, 30, 4), b = { { 1000, 200 }, { 30, 4 } }, c = { float2(1000, 200), float2(30, 4) };
     a += b; b = a - c;
@@ -118,6 +122,9 @@ static float in_braces() { float3 v = { 1 }; return v.x * 100 + v.y * 10 + v.z; 
 static float empty_braces() { float3 v = {}; return v.x + v.y + v.z; }
 static float two_in_braces(float a) { float3 v = float3{ a, 1 }; int2 w = { -2 }; float x = { 4 }; return v.x * 100 + v.y * 10 + v.z + w.x + w.y + x; }
 static float in_a_struct() { Pair v = { { 5 }, 7 }; return v.low.x * 10 + v.low.y + v.high.y; }
+static float packed() { packed_float3 v[2]; v[1] = float3(1, 2, 3); v[1].zy = float2(4, 30); v[1].x *= 1000; v[0] = v[1] + 100; return v[1].x + v[0].x - 1000 + v[1].y + v[1].z + 100; }
+static float of_all(constant float &x) { return x + 1; }
+static float only_read(const thread float &x, constant float &y) { return x + 0.5 + of_all(y); }
 static Pair made() { Block all = { { 1, 2 }, { { 5, 6 }, 7 }, 9 }; all.pair.low.y += 2; return all.pair; }
 
 fragment float4 work(float4 at [[position]], const device In &in [[buffer(0)]]) {
@@ -336,6 +343,37 @@ priv fn refused() -> Vec<(str, str)> {
         ("struct S { float a; }; vertex S f() { return { 1 }; }", "line 1 of the shaders: S needs a float4 with [[position]]"),
         ("constexpr sampler s(address::mirrored_repeat);", "line 1 of the shaders: samplers can't have address::mirrored_repeat with Vulkan. There are filter, mip_filter, and address with clamp_to_edge and repeat"),
         ("vertex float4 v() { return dfdx(1.0); }", "line 1 of the shaders: dfdx only works in fragment shaders"),
+        ("static float f(float x) { return x; } constant float f = 1;", "line 1 of the shaders: there is already something called f, and with Vulkan, two functions can't share a name either"),
+        ("constant float A = 1; constant float A = 2;", "line 1 of the shaders: there is already something called A, and with Vulkan, two functions can't share a name either"),
+        ("static float sin(float x) { return x; }", "line 1 of the shaders: only a variable can be called sin, as Metal has something with that name"),
+        ("struct filter { float a; };", "line 1 of the shaders: only a variable can be called filter, as Metal has something with that name"),
+        ("fragment float4 main() { return 1; }", "line 1 of the shaders: only a variable can be called main, as Metal has something with that name"),
+        ("fragment float4 f() { float M_E_F = 1; return M_E_F; }", "line 1 of the shaders: nothing can be called M_E_F, as that means something already"),
+        ("fragment float4 f() { for (int k = 0; k < 2; k++) { int k = 1; } return 1; }", "line 1 of the shaders: there is already something called k"),
+        ("constant float A = nope;", "line 1 of the shaders: nothing is called nope here"),
+        ("constant float A = float3(1);", "line 1 of the shaders: this is float3, and should be float"),
+        ("constant float A = 1 2;", "line 1 of the shaders: there should be a ; before 2"),
+        ("constant float A = sin(1.0);", "line 1 of the shaders: what all shaders share can't call a function, as Metal wants to know it beforehand"),
+        ("constexpr float A = 1;", "line 1 of the shaders: constexpr only works for samplers. Write const in a function, and constant outside of them"),
+        ("fragment float4 f() { const float a; return 1; }", "line 1 of the shaders: a needs a value, as it's const"),
+        ("fragment float4 f() { bool a = true; a++; return 1; }", "line 1 of the shaders: ++ doesn't work with a bool"),
+        ("fragment float4 f(float4 at [[position]]) { return select(at.x, 1, at.x > 1); }", "line 1 of the shaders: select needs the same kind of numbers, not float and int"),
+        ("static float g(float &x) { return x; }", "line 1 of the shaders: a reference is either thread or constant, and has to say which"),
+        ("static float g(constant float x) { return x; }", "line 1 of the shaders: constant only works with a & here, and not for textures"),
+        ("static float g(constant float &x) { return x; } fragment float4 f() { float x = 1; return g(x); }", "line 1 of the shaders: a constant reference needs something constant, from a buffer or shared"),
+        ("static float g(constant float &x) { return x; } fragment float4 f(const device float *x [[buffer(0)]]) { return g(x[0]); }", "line 1 of the shaders: a constant reference needs something constant, from a buffer or shared"),
+        ("static float g(const thread float &x) { return x; } fragment float4 f(constant float &x [[buffer(4)]]) { return g(x); }", "line 1 of the shaders: a thread reference can't be to what's in a buffer or shared. Put it into a variable first"),
+        ("static float g(thread float3 &x) { return 1; } fragment float4 f() { packed_float3 x = float3(1); return g(x); }", "line 1 of the shaders: this reference needs a variable that was declared as float3"),
+        ("static float g(thread float &x, thread float &y) { x = 1; return y; } fragment float4 f() { float x = 0; return g(x, x); }", "line 1 of the shaders: with Vulkan, a function can't be handed two references to the same variable if it can write to one"),
+        ("fragment float4 f() { float a[2] = { 1, 2 }; float b[2] = a; return b[0]; }", "line 1 of the shaders: several in a row need their values in { }"),
+        ("fragment float4 f() { float a[2] = { 1, 2 }, b[2]; b = a; return b[0]; }", "line 1 of the shaders: several in a row can only be written one by one"),
+        ("fragment float4 f() { packed_float3 a = float3(1); return as_type<uint3>(a).x; }", "line 1 of the shaders: as_type doesn't take packed numbers here. Convert them first, as with float3(...)"),
+        ("constexpr sampler s; fragment float4 f(texture2d<float> t [[texture(0)]]) { float level = 1; return t.sample(s, float2(0), level(level)); }", "line 1 of the shaders: level is a variable here, which hides Metal's own. Give it another name"),
+        ("constexpr sampler s();", "line 1 of the shaders: leave out the ( ) if nothing is in it, or Metal takes this for a function"),
+        ("constexpr sampler s; fragment float4 f(texture2d<float> t [[texture(0)]]) { float s = 1; return t.sample(s, float2(0)); }", "line 1 of the shaders: s should be a constexpr sampler"),
+        ("static float g() { constexpr sampler s; return 1; } fragment float4 f(texture2d<float> t [[texture(0)]]) { return t.sample(s, float2(0)); }", "line 1 of the shaders: s should be a constexpr sampler"),
+        ("fragment float4 f(texture2d<float, access::read> t [[texture(0)]]) { return 1; }", "line 1 of the shaders: only access::sample works with Vulkan. It can be left out, and is for read too"),
+        ("struct S { float4 at [[position]]; packed_float3 a; }; vertex S f() { S s; return s; }", "line 1 of the shaders: a can't go from the corners to the pixels, as it's packed_float3"),
         ("fragment float4 f() { return 1; /* }", "line 1 of the shaders: this comment has no end"),
         ("fragment float4 f() { return 1;", "line 1 of the shaders: a } is missing"),
     ]

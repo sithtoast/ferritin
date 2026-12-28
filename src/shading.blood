@@ -12,14 +12,23 @@ priv const AROUND_BUFFER: u32 = 96
 /// Nothing but zeros, of a type.
 priv const ZEROS: u32 = 95
 
+/// The kinds of memory that references in Metal's language are to.
+priv const THREAD: u32 = 0
+priv const CONSTANT: u32 = 1
+priv const DEVICE: u32 = 2
+
+priv const ONLY_SAMPLERS: str = "constexpr only works for samplers. Write const in a function, and constant outside of them"
+
 /// The [[buffer]] with what `set_floats` hands over, as in `any.blood`.
 priv const FLOATS_AT: u64 = 4
 
 /// What an expression gives: `id` itself, or where it is. `pick` says which parts of the numbers there are meant, if it isn't 0:
-/// one more than the place of each, in four bits. `locked` can't be written, `row` is a buffer that still needs a [number], and
-/// `piece` is one of several numbers, which Metal takes no references to.
+/// one more than the place of each, in four bits. `locked` can't be written, and `row` is a buffer that still needs a [number].
+///
+/// The rest is for references, which Metal only takes to some things: `piece` is one of several numbers, `packed` was declared as
+/// such, `space` says which kind of memory Metal has it in, and `root` is the number of the variable that it's in.
 @derive(Copy)
-priv struct Value { t: u64, id: u32, place: u32 = ITSELF, pick: u32 = 0, locked: bool = false, row: bool = false, piece: bool = false }
+priv struct Value { t: u64, id: u32, place: u32 = ITSELF, pick: u32 = 0, locked: bool = false, row: bool = false, piece: bool = false, packed: bool = false, space: u32 = THREAD, root: u32 = 0 }
 
 @derive(Copy, Eq)
 priv enum Stage { Helper, Vertex, Fragment }
@@ -28,13 +37,15 @@ priv struct Field { name: str, t: u64, position: bool, flat: bool }
 priv struct Shape { name: str, fields: Vec<Field> }
 priv struct Named { name: str, v: Value }
 /// How a texture is read: `at` is the binding of Vulkan's sampler, and `copies` 0 for the whole picture alone, 1 for one of its
-/// smaller copies, and 2 for a mix of two.
-priv struct Reader { name: str, at: u32, copies: u64 }
+/// smaller copies, and 2 for a mix of two. One that isn't `outside` belongs to a function.
+priv struct Reader { name: str, at: u32, copies: u64, outside: bool }
 /// A number that all shaders share, or several, and at which word its value starts.
 priv struct Shared { name: str, t: u64, starts: u64 }
-/// `back` is for a `thread` reference, which is written back.
+/// What a function takes. `by` says if it's a value or a reference, and to what.
+@derive(Copy, Eq)
+priv enum By { Value, Thread, ConstThread, Constant }
 @derive(Copy)
-priv struct Takes { t: u64, back: bool }
+priv struct Takes { t: u64, by: By }
 priv struct Helper { name: str, id: u32, gives: u64, takes: Vec<Takes>, only_fragment: bool }
 @derive(Copy)
 priv struct Around { after: u32, next: u32, left: bool }
@@ -72,6 +83,8 @@ priv struct Maker {
     around: Vec<Around> = []
     live: bool = true
     only_fragment: bool = false
+    /// Is this the value of something that all shaders share?
+    fixed: bool = false
 }
 
 /// The SPIR-V of shaders in the part of Metal's language that `ferritin.any.Device.compile_once` describes. It needs no graphics
@@ -116,6 +129,17 @@ priv fn Maker.new_name(mut m: Maker) -> str fails { ferritin.Error } {
     if is_taken(name) || m.type_called(name).is_some() { fail m.wrong("nothing can be called $name, as that means something already") }
     name
 }
+/// The same for something outside of functions.
+priv fn Maker.outer_name(mut m: Maker) -> str fails { ferritin.Error } {
+    let name: str = m.new_name()?
+    if is_taken_outside(name) { fail m.wrong("only a variable can be called $name, as Metal has something with that name") }
+    let there: bool = m.shaders.contains(name)
+    for one in m.shared { there = there || one.name == name }
+    for one in m.helpers { there = there || one.name == name }
+    for one in m.readers { there = there || (one.outside && one.name == name) }
+    if there { fail m.wrong("there is already something called $name, and with Vulkan, two functions can't share a name either") }
+    name
+}
 priv fn Maker.whole(mut m: Maker) -> u64 fails { ferritin.Error } {
     if !(m.words[m.at].kind is .Whole | .Unsigned) { fail m.wrong("there should be a whole number instead of ${m.text()}") }
     let n: u64 = m.words[m.at].value
@@ -156,7 +180,7 @@ priv fn Maker.type_here(mut m: Maker) -> u64 fails { ferritin.Error } {
         if m.take(",") {
             m.need("access")?
             m.need("::")?
-            if !m.take("sample") && !m.take("read") { fail m.wrong("textures can only be read") }
+            if !m.take("sample") { fail m.wrong("only access::sample works with Vulkan. It can be left out, and is for read too") }
         }
         m.need(">")?
         return TEXTURE
@@ -181,8 +205,9 @@ priv fn Maker.type_name(m: Maker, t: u64) -> str {
     if count_of(t) == 1 { kinds[t - 1].clone() } else { "${kinds[base_of(t) - 1]}${count_of(t)}" }
 }
 
+priv fn is_packed(t: u64) -> bool { t >= PACKED2 && t <= PACKED4 }
 /// As numbers to work with: what is packed isn't any more.
-priv fn plain(t: u64) -> u64 { if t >= PACKED2 && t <= PACKED4 { many(FLOAT, t - PACKED2 + 2) } else { t } }
+priv fn plain(t: u64) -> u64 { if is_packed(t) { many(FLOAT, t - PACKED2 + 2) } else { t } }
 
 priv fn Maker.array_of(mut m: Maker, of: u64, n: u64) -> u64 {
     let want: Made = Made { is_struct: false, of, n }
@@ -204,6 +229,8 @@ priv fn Maker.part_type(m: Maker, t: u64, i: u64) -> u64 {
     let made: Made = m.made[t - MADE]
     if made.is_struct { m.shapes[made.n].fields[i].t } else { made.of }
 }
+
+priv fn Maker.is_row(m: Maker, t: u64) -> bool { t >= MADE && !m.made[t - MADE].is_struct }
 
 priv fn round_up(n: u64, to: u64) -> u64 { (n + to - 1) / to * to }
 
@@ -310,7 +337,7 @@ priv fn Maker.make(mut m: Maker, which: u32, t: u64, about: [u32]) -> Value {
     let all: Vec<u32> = [shape, id]
     for one in about { all.push(one) }
     put(mut m.code, which, all)
-    Value { t: plain(t), id }
+    Value { t: plain(t), id, packed: is_packed(t) }
 }
 
 /// One of the functions that Vulkan's shaders have without saying what they do.
@@ -352,7 +379,7 @@ priv fn Maker.local(mut m: Maker, t: u64) -> Value {
     let shape: u32 = m.pointer(LOCAL, t)
     let id: u32 = m.s.id()
     put(mut m.locals, 59, [shape, id, LOCAL])
-    Value { t: plain(t), id, place: LOCAL }
+    Value { t: plain(t), id, place: LOCAL, packed: is_packed(t), root: id }
 }
 
 /// Part `index` of what is somewhere, where `index` is the number of a number.
@@ -360,7 +387,7 @@ priv fn Maker.part(mut m: Maker, v: Value, index: u32, t: u64) -> Value {
     let shape: u32 = m.pointer(v.place, t)
     let id: u32 = m.s.id()
     put(mut m.code, 65, [shape, id, v.id, index])
-    Value { t, id, place: v.place, locked: v.locked, piece: v.t < MADE && !is_matrix(v.t) }
+    Value { t, id, place: v.place, locked: v.locked, piece: v.t < MADE && !is_matrix(v.t), packed: is_packed(t), space: v.space, root: v.root }
 }
 
 /// Which parts `pick` means, counted from 0.
@@ -389,7 +416,7 @@ priv fn Maker.load(mut m: Maker, v: Value) -> Value fails { ferritin.Error } {
         }
         return m.make(80, v.t, ids)
     }
-    m.make(61, v.t, [v.id])
+    Value { packed: v.packed, ..m.make(61, v.t, [v.id]) }
 }
 
 priv fn Maker.swizzle(mut m: Maker, v: Value, pick: u32) -> Value {
@@ -403,11 +430,12 @@ priv fn Maker.swizzle(mut m: Maker, v: Value, pick: u32) -> Value {
 priv fn Maker.store(mut m: Maker, to: Value, v: Value) fails { ferritin.Error } {
     if to.place == ITSELF || to.row { fail m.wrong("only a variable or a part of one can be written") }
     if to.locked || to.place != LOCAL { fail m.wrong("this can't be written, only read") }
-    let given: Value = m.as_type(v, plain(if to.pick == 0 { to.t } else { many(base_of(to.t), picked(to.pick).len()) }))?
+    let own: u64 = plain(to.t)
+    let given: Value = m.as_type(v, if to.pick == 0 { own } else { many(base_of(own), picked(to.pick).len()) })?
     if to.pick == 0 { put(mut m.code, 62, [to.id, given.id]); return }
     let before: Value = m.load(Value { pick: 0, ..to })?
     // Which of the old and the new parts follow each other: the new ones are counted after the old.
-    let n: u32 = count_of(to.t).to_u32()
+    let n: u32 = count_of(own).to_u32()
     let about: Vec<u32> = [before.id, given.id]
     for i in 0..n { about.push(i) }
     let which: Vec<u32> = picked(to.pick)
@@ -415,7 +443,7 @@ priv fn Maker.store(mut m: Maker, to: Value, v: Value) fails { ferritin.Error } 
         if about[which[i].to_u64() + 2] >= n { fail m.wrong("the same part would be written twice") }
         about[which[i].to_u64() + 2] = n + i.to_u32()
     }
-    let after: Value = m.make(79, to.t, about)
+    let after: Value = m.make(79, own, about)
     put(mut m.code, 62, [to.id, after.id])
 }
 
@@ -560,7 +588,7 @@ priv fn Maker.arithmetic(mut m: Maker, sign: str, first: Value, second: Value) -
         _ => if kind == FLOAT { 0 } else { 198 }
     }
     if which == 0 { fail m.wrong("$sign only works with whole numbers") }
-    m.make(which, to, [x.id, y.id])
+    Value { packed: a.packed || b.packed, ..m.make(which, to, [x.id, y.id]) }
 }
 
 /// How tightly a sign binds what's on both sides of it, or 0.
@@ -587,6 +615,7 @@ priv fn Maker.expression(mut m: Maker) -> Value fails { ferritin.Error } {
     if sign == "=" {
         m.at += 1
         let v: Value = m.expression()?
+        if m.is_row(left.t) { fail m.wrong("several in a row can only be written one by one") }
         m.store(left, v)?
         return left
     }
@@ -613,6 +642,13 @@ priv fn Maker.change(mut m: Maker, to: Value, sign: str, v: Value) fails { ferri
     m.store(to, m.to_kind(after, base_of(before.t)))?
 }
 
+/// `++` and `--`.
+priv fn Maker.step(mut m: Maker, v: Value, sign: str) fails { ferritin.Error } {
+    if m.load(v)?.t == BOOL { fail m.wrong("$sign$sign doesn't work with a bool") }
+    let one: Value = Value { t: INT, id: m.s.number(INT, 1) }
+    m.change(v, sign, one)?
+}
+
 /// `a ? b : c`, where only one of the two happens.
 priv fn Maker.choice(mut m: Maker) -> Value fails { ferritin.Error } {
     let first: Value = m.sides(1)?
@@ -627,13 +663,14 @@ priv fn Maker.choice(mut m: Maker) -> Value fails { ferritin.Error } {
     b = m.load(b)?
     let code_b: Vec<u32> = std.mem.take(mut m.code)
     let t: u64 = m.common(a.t, b.t)?
-    if t == VOID { fail m.wrong("? needs a value on both sides of the :") }
+    if t == VOID || m.is_row(t) { fail m.wrong("? needs a value on both sides of the :") }
+    let packed: bool = a.packed || b.packed
     if code_a.is_empty() && code_b.is_empty() && is_numbers(t) {
         m.code = move before
         let x: Value = m.as_type(a, t)?
         let y: Value = m.as_type(b, t)?
         let each: Value = m.spread(which, count_of(t))
-        return m.make(169, t, [each.id, x.id, y.id])
+        return Value { packed, ..m.make(169, t, [each.id, x.id, y.id]) }
     }
     let to: Value = m.local(t)
     let (yes, no, after): (u32, u32, u32) = (m.s.id(), m.s.id(), m.s.id())
@@ -649,7 +686,7 @@ priv fn Maker.choice(mut m: Maker) -> Value fails { ferritin.Error } {
     m.store(to, b)?
     m.go(after)
     m.begin(after)
-    m.load(to)?
+    Value { packed, ..m.load(to)? }
 }
 
 /// Everything with signs between that bind at least as tightly as `least`.
@@ -695,7 +732,7 @@ priv fn Maker.one(mut m: Maker) -> Value fails { ferritin.Error } {
             let other: u32 = if kind == FLOAT { bits ^ 0x8000_0000 } else if bits == 0 { 0 } else { 0xffff_ffff - bits + 1 }
             return Value { t: kind, id: m.s.number(kind, other) }
         }
-        return m.make(if kind == FLOAT { 127 } else { 126 }, v.t, [v.id])
+        return Value { packed: v.packed, ..m.make(if kind == FLOAT { 127 } else { 126 }, v.t, [v.id]) }
     }
     if m.take("!") {
         let v: Value = m.load(m.one()?)?
@@ -713,8 +750,7 @@ priv fn Maker.one(mut m: Maker) -> Value fails { ferritin.Error } {
         let sign: str = if m.is("++") { "+" } else { "-" }
         m.at += 1
         let v: Value = m.one()?
-        let one: Value = Value { t: INT, id: m.s.number(INT, 1) }
-        m.change(v, sign, one)?
+        m.step(v, sign)?
         return v
     }
     if m.is("*") || m.is("&") { fail m.wrong("pointers don't work with Vulkan, apart from a buffer with a [number] behind it") }
@@ -724,7 +760,7 @@ priv fn Maker.one(mut m: Maker) -> Value fails { ferritin.Error } {
         let t: u64 = m.type_here()?
         m.at += 1
         let v: Value = m.load(m.one()?)?
-        return m.build(t, [v])?
+        return Value { packed: is_packed(t), ..m.build(t, [v])? }
     }
     m.after(m.first()?)?
 }
@@ -742,7 +778,7 @@ priv fn Maker.after(mut m: Maker, start: Value) -> Value fails { ferritin.Error 
                 let zero: u32 = m.s.whole(0)
                 let id: u32 = m.s.id()
                 put(mut m.code, 65, [shape, id, v.id, zero, index.id])
-                v = Value { t: v.t, id, place: IN_BUFFER, locked: true }
+                v = Value { t: v.t, id, place: IN_BUFFER, locked: true, space: v.space }
                 continue
             }
             if v.pick != 0 { v = m.load(v)? }
@@ -787,8 +823,7 @@ priv fn Maker.after(mut m: Maker, start: Value) -> Value fails { ferritin.Error 
             let sign: str = if m.is("++") { "+" } else { "-" }
             m.at += 1
             let before: Value = m.load(v)?
-            let one: Value = Value { t: INT, id: m.s.number(INT, 1) }
-            m.change(v, sign, one)?
+            m.step(v, sign)?
             v = before
             continue
         }
@@ -881,7 +916,10 @@ priv fn Maker.list(mut m: Maker, end: str) -> Vec<Value> fails { ferritin.Error 
 
 /// A value for something of the type `t`: an expression, or what's in `{ }`.
 priv fn Maker.value_for(mut m: Maker, t: u64) -> Value fails { ferritin.Error } {
-    if !m.is("{") { return m.as_type(m.expression()?, t)? }
+    if !m.is("{") {
+        if m.is_row(t) { fail m.wrong("several in a row need their values in { }") }
+        return m.as_type(m.expression()?, t)?
+    }
     if is_matrix(t) { return m.columns_in_braces(t)? }
     if t < MADE { return m.numbers_in_braces(plain(t), false)? }
     m.at += 1
@@ -891,7 +929,7 @@ priv fn Maker.value_for(mut m: Maker, t: u64) -> Value fails { ferritin.Error } 
         if !ids.is_empty() { m.need(",")?; if m.take("}") { break } }
         if ids.len() == n { fail m.wrong("${m.type_name(t)} has only $n parts") }
         let part: u64 = m.part_type(t, ids.len())
-        if m.is("{") { ids.push(m.value_for(part)?.id); continue }
+        if m.is("{") || m.is_row(part) { ids.push(m.value_for(part)?.id); continue }
         let v: Value = m.load(m.expression()?)?
         if is_numbers(plain(part)) && count_of(plain(part)) == 1 { m.keeps_kind(v, part)? }
         ids.push(m.as_type(v, part)?.id)
@@ -977,14 +1015,18 @@ priv fn Maker.first(mut m: Maker) -> Value fails { ferritin.Error } {
         if m.is("{") { return m.value_for(t)? }
         m.need("(")?
         let all: Vec<Value> = m.list(")")?
-        return m.build(t, all)?
+        return Value { packed: is_packed(t), ..m.build(t, all)? }
     }
     let name: str = m.name()?
     if name == "true" || name == "false" { return Value { t: BOOL, id: m.s.number(BOOL, if name == "true" { 1 } else { 0 }) } }
     let i: u64 = m.names.len()
-    while i > 0 { i -= 1; if m.names[i].name == name { return m.names[i].v } }
+    while i > 0 { i -= 1; if m.names[i].name == name {
+        if m.names[i].v.t == SAMPLER { fail wrong(line, "$name is a sampler, which is only for sample") }
+        return m.names[i].v
+    } }
     for i in 0..m.shared.len() { if m.shared[i].name == name { return m.shared_here(i)? } }
     if m.is("(") || m.is("<") && name == "as_type" {
+        if m.fixed { fail wrong(line, "what all shaders share can't call a function, as Metal wants to know it beforehand") }
         for i in 0..m.helpers.len() { if m.helpers[i].name == name { return m.call(i)? } }
         return m.known_function(name, line)?
     }
@@ -995,7 +1037,7 @@ priv fn Maker.first(mut m: Maker) -> Value fails { ferritin.Error } {
 /// One of the numbers that all shaders share. A function that uses it makes it first of all.
 priv fn Maker.shared_here(mut m: Maker, i: u64) -> Value fails { ferritin.Error } {
     let t: u64 = m.shared[i].t
-    for one in m.copied { if one.of == i { return Value { t: plain(t), id: one.id, place: LOCAL, locked: true } } }
+    for one in m.copied { if one.of == i { return Value { t: plain(t), id: one.id, place: LOCAL, locked: true, packed: is_packed(t), space: CONSTANT } } }
     let code: Vec<u32> = std.mem.take(mut m.code)
     let names: Vec<Named> = std.mem.take(mut m.names)
     let at: u64 = m.at
@@ -1009,7 +1051,7 @@ priv fn Maker.shared_here(mut m: Maker, i: u64) -> Value fails { ferritin.Error 
     m.early.append_copy(made)
     m.code = move code
     m.copied.push(Known { place: LOCAL, of: i, id: to.id })
-    Value { locked: true, ..to }
+    Value { locked: true, space: CONSTANT, ..to }
 }
 
 /// Calls a function of these shaders.
@@ -1017,33 +1059,59 @@ priv fn Maker.call(mut m: Maker, i: u64) -> Value fails { ferritin.Error } {
     let (id, gives, n): (u32, u64, u64) = (m.helpers[i].id, m.helpers[i].gives, m.helpers[i].takes.len())
     if m.helpers[i].only_fragment { m.needs_fragment(m.helpers[i].name.clone())? }
     m.need("(")?
-    let ids: Vec<u32> = [id]
-    // What's written back afterwards, and from where.
-    let back: Vec<(Value, Value)> = []
+    let given: Vec<Value> = []
     for k in 0..n {
         if k > 0 { m.need(",")? }
         let takes: Takes = m.helpers[i].takes[k]
         let v: Value = m.expression()?
-        if takes.t == TEXTURE {
-            if v.t != TEXTURE { fail m.wrong("there should be a texture") }
-            ids.push(v.id)
-        } else if takes.back {
-            if v.place != LOCAL || v.locked { fail m.wrong("a reference needs a variable that can be written") }
-            if v.piece || v.pick != 0 { fail m.wrong("there are no references to a part of ${m.type_name(FLOAT4)} and the like") }
-            let now: Value = m.load(v)?
-            if now.t != plain(takes.t) { fail m.wrong("this is ${m.type_name(now.t)}, and should be ${m.type_name(takes.t)}") }
-            let copy: Value = m.local(takes.t)
-            m.store(copy, now)?
-            ids.push(copy.id)
-            back.push((v, copy))
-        } else {
-            ids.push(m.as_type(v, takes.t)?.id)
-        }
+        given.push(match takes.by {
+            .Value if takes.t == TEXTURE => { if v.t != TEXTURE { fail m.wrong("there should be a texture") }; v }
+            .Value => m.as_type(v, takes.t)?
+            _ => { m.refers(v, takes)?; v }
+        })
     }
     m.need(")")?
+    // References are looked at last, as all of the above can still change what they're to. Vulkan is handed copies, and what's
+    // written to those is written back afterwards.
+    let ids: Vec<u32> = [id]
+    let back: Vec<(Value, Value)> = []
+    for k in 0..n {
+        let takes: Takes = m.helpers[i].takes[k]
+        let v: Value = given[k]
+        if takes.by is .Value { ids.push(v.id); continue }
+        let now: Value = m.as_type(v, takes.t)?
+        if !(takes.by is .Thread) { ids.push(now.id); continue }
+        // Two copies wouldn't notice what's written to the other.
+        for l in 0..n {
+            if l != k && !(m.helpers[i].takes[l].by is .Value) && given[l].root == v.root { fail m.wrong("with Vulkan, a function can't be handed two references to the same variable if it can write to one") }
+        }
+        let copy: Value = m.local(takes.t)
+        m.store(copy, now)?
+        ids.push(copy.id)
+        back.push((v, copy))
+    }
     let out: Value = m.make(57, gives, ids)
     for (to, from) in back { m.store(to, m.load(from)?)? }
     out
+}
+
+/// Would Metal take a reference to `v` here?
+priv fn Maker.refers(mut m: Maker, v: Value, takes: Takes) fails { ferritin.Error } {
+    let t: u64 = m.load(v)?.t
+    let alike: bool = t == plain(takes.t) && (v.packed || is_packed(v.t)) == is_packed(takes.t)
+    match takes.by {
+        .Thread => {
+            if v.place != LOCAL || v.locked { fail m.wrong("a reference needs a variable that can be written") }
+            if v.piece || v.pick != 0 { fail m.wrong("there are no references to a part of ${m.type_name(FLOAT4)} and the like") }
+            if !alike { fail m.wrong("this reference needs a variable that was declared as ${m.type_name(takes.t)}") }
+        }
+        .ConstThread => { if v.place != ITSELF && v.space != THREAD { fail m.wrong("a thread reference can't be to what's in a buffer or shared. Put it into a variable first") } }
+        _ => {
+            if v.place == ITSELF || v.space != CONSTANT { fail m.wrong("a constant reference needs something constant, from a buffer or shared") }
+            if v.piece || v.pick != 0 { fail m.wrong("there are no references to a part of ${m.type_name(FLOAT4)} and the like") }
+            if !alike { fail m.wrong("this reference needs something that was declared as ${m.type_name(takes.t)}") }
+        }
+    }
 }
 
 /// What only works for pixels.
@@ -1061,6 +1129,13 @@ priv fn Maker.block(mut m: Maker) fails { ferritin.Error } {
     if m.is("{") { m.body()? } else { m.statement()? }
     m.names.truncate(before)
     m.scope = scope
+}
+
+/// The same for what a `for` repeats, where what's declared can't have the name of what the `for` counts with.
+priv fn Maker.repeated(mut m: Maker) fails { ferritin.Error } {
+    let before: u64 = m.names.len()
+    if m.is("{") { m.body()? } else { m.statement()? }
+    m.names.truncate(before)
 }
 
 /// What's in `{ }`, where a name can't be one that is there already.
@@ -1118,8 +1193,9 @@ priv fn Maker.statement(mut m: Maker) fails { ferritin.Error } {
         return
     }
     if m.is("switch") || m.is("goto") { fail m.wrong("${m.text()} doesn't work with Vulkan") }
-    if m.is("constexpr") && m.sees(1, "sampler") { m.at += 2; m.sampler()?; return }
-    if m.is("const") || m.is("constexpr") || m.is("thread") || (m.sees_type(0) && m.words[m.at + 1].kind is .Name) { m.declare()?; return }
+    if m.is("constexpr") && m.sees(1, "sampler") { m.at += 2; m.sampler(false)?; return }
+    if m.is("constexpr") { fail m.wrong(ONLY_SAMPLERS) }
+    if m.is("const") || m.is("thread") || (m.sees_type(0) && m.words[m.at + 1].kind is .Name) { m.declare()?; return }
     let _ = m.expression()?
     m.need(";")?
 }
@@ -1127,7 +1203,7 @@ priv fn Maker.statement(mut m: Maker) fails { ferritin.Error } {
 /// Variables, up to the `;`.
 priv fn Maker.declare(mut m: Maker) fails { ferritin.Error } {
     let locked: bool = false
-    while m.is("const") || m.is("constexpr") || m.is("thread") { if !m.is("thread") { locked = true }; m.at += 1 }
+    while m.is("const") || m.is("thread") { if m.is("const") { locked = true }; m.at += 1 }
     let one: u64 = m.type_here()?
     if one == VOID || one == TEXTURE { fail m.wrong("a variable can't be ${m.type_name(one)}") }
     // As in Metal, `const` can also follow the type.
@@ -1137,6 +1213,7 @@ priv fn Maker.declare(mut m: Maker) fails { ferritin.Error } {
         let name: str = m.new_name()?
         let t: u64 = m.counted(one)?
         let v: Value = if m.take("=") || m.is("{") { m.value_for(t)? } else { Value { t: VOID, id: 0 } }
+        if locked && v.t == VOID { fail m.wrong("$name needs a value, as it's const") }
         let to: Value = m.local(t)
         if v.t != VOID { m.store(to, v)? }
         m.know(move name, Value { locked, ..to })?
@@ -1213,7 +1290,7 @@ priv fn Maker.while_so(mut m: Maker, end: str) fails { ferritin.Error } {
     let before: bool = m.live
     m.begin(body)
     m.around.push(Around { after, next, left: false })
-    m.block()?
+    if end.is_empty() { m.block()? } else { m.repeated()? }
     let last: Around = m.around.pop() ?? Around { after, next, left: true }
     m.go(next)
     m.begin(next)
@@ -1264,33 +1341,39 @@ priv fn Maker.outside(mut m: Maker) fails { ferritin.Error } {
         return
     }
     if m.is("kernel") { fail m.wrong("kernel functions don't work with Vulkan") }
-    let constant: bool = false
+    let (constant, expression): (bool, bool) = (false, false)
     while m.is("static") || m.is("inline") || m.is("constexpr") || m.is("constant") || m.is("const") {
         if m.is("constant") { constant = true }
+        if m.is("constexpr") { expression = true }
         m.at += 1
     }
-    if m.take("sampler") { m.sampler()?; return }
+    if m.is("sampler") {
+        if constant { fail m.wrong("a sampler is constexpr, and not constant") }
+        m.at += 1
+        m.sampler(true)?
+        return
+    }
+    if expression { fail m.wrong(ONLY_SAMPLERS) }
     let t: u64 = m.type_here()?
     if !constant {
-        let name: str = m.new_name()?
+        let name: str = m.outer_name()?
         if !m.is("(") { fail m.wrong("what all shaders share has to be constant") }
         m.stage = .Helper
         m.helper(move name, t)?
         return
     }
     loop {
-        let name: str = m.new_name()?
+        let name: str = m.outer_name()?
         let of: u64 = m.counted(t)?
         m.need("=")?
-        m.shared.push(Shared { name, t: of, starts: m.at })
-        // Its value is read where it's used.
-        let deep: u64 = 0
-        while deep > 0 || !(m.is(",") || m.is(";")) {
-            if m.words[m.at].kind is .End { fail m.wrong("a ; is missing") }
-            if m.is("(") || m.is("{") || m.is("[") { deep += 1 }
-            if m.is(")") || m.is("}") || m.is("]") { if deep == 0 { fail m.wrong("this has nothing to close") }; deep -= 1 }
-            m.at += 1
-        }
+        // Its value is read again where it's used. Here, it only has to be right.
+        let starts: u64 = m.at
+        m.fresh()
+        m.stage = .Helper
+        m.fixed = true
+        let _ = m.value_for(of)?
+        m.fixed = false
+        m.shared.push(Shared { name, t: of, starts })
         if !m.take(",") { break }
     }
     m.need(";")?
@@ -1310,7 +1393,7 @@ priv fn Maker.said(mut m: Maker) -> Said fails { ferritin.Error } {
 }
 
 priv fn Maker.structure(mut m: Maker) fails { ferritin.Error } {
-    let name: str = m.new_name()?
+    let name: str = m.outer_name()?
     m.need("{")?
     let fields: Vec<Field> = []
     while !m.take("}") {
@@ -1378,7 +1461,6 @@ priv fn Maker.function_type(mut m: Maker, about: [u32]) -> u32 {
 priv fn Maker.helper(mut m: Maker, move name: str, gives: u64) fails { ferritin.Error } {
     m.fresh()
     m.gives = plain(gives)
-    for h in m.helpers { if h.name == name { fail m.wrong("there are two functions called $name, which doesn't work with Vulkan") } }
     if gives == TEXTURE { fail m.wrong("a function can't give a texture") }
     let id: u32 = m.s.id()
     let takes: Vec<Takes> = []
@@ -1388,29 +1470,34 @@ priv fn Maker.helper(mut m: Maker, move name: str, gives: u64) fails { ferritin.
     if m.is("void") && m.sees(1, ")") { m.at += 1 }
     while !m.take(")") {
         if !takes.is_empty() { m.need(",")? }
-        let (own, locked): (bool, bool) = (false, false)
+        let (own, locked, constant): (bool, bool, bool) = (false, false, false)
         while m.is("const") || m.is("constant") || m.is("thread") || m.is("device") {
             if m.is("device") { fail m.wrong("a buffer can't be handed to a function with Vulkan, only what's read from it") }
             if m.is("thread") { own = true } else { locked = true }
+            if m.is("constant") { constant = true }
             m.at += 1
         }
         let t: u64 = m.type_here()?
         if t == VOID { fail m.wrong("this should have a type") }
         if m.is("*") { fail m.wrong("pointers can't be handed to a function with Vulkan") }
-        let back: bool = m.take("&") && own && !locked
+        let refers: bool = m.take("&")
+        if refers && own == constant { fail m.wrong("a reference is either thread or constant, and has to say which") }
+        if constant && (!refers || t == TEXTURE) { fail m.wrong("constant only works with a & here, and not for textures") }
+        let by: By = if !refers || t == TEXTURE { .Value } else if constant { .Constant } else if locked { .ConstThread } else { .Thread }
+        let back: bool = by is .Thread
         let called: str = m.new_name()?
         if m.is("[") { fail m.wrong("several in a row can't be handed to a function with Vulkan, but a struct with them can") }
-        takes.push(Takes { t, back })
+        takes.push(Takes { t, by })
         let given: u32 = m.s.id()
         let shape: u32 = if t == TEXTURE { m.pointer(HANDED, t) } else if back { m.pointer(LOCAL, t) } else { m.shape(plain(t)) }
         about.push(shape)
         put(mut declared, 55, [shape, given])
         if t == TEXTURE || back {
-            m.know(move called, Value { t: plain(t), id: given, place: if back { LOCAL } else { HANDED } })?
+            m.know(move called, Value { t: plain(t), id: given, place: if back { LOCAL } else { HANDED }, packed: is_packed(t), root: given })?
         } else {
             let to: Value = m.local(t)
             m.store(to, Value { t: plain(t), id: given })?
-            m.know(move called, Value { locked, ..to })?
+            m.know(move called, Value { locked, space: if constant { CONSTANT } else { THREAD }, ..to })?
         }
     }
     if m.is(";") { fail m.wrong("$name should be written out before what uses it") }
@@ -1418,7 +1505,7 @@ priv fn Maker.helper(mut m: Maker, move name: str, gives: u64) fails { ferritin.
     if m.live && m.gives != VOID { fail m.wrong("$name can end without a return") }
     let kind: u32 = m.function_type(about)
     m.end_function(id, m.gives, kind, declared)
-    m.helpers.push(Helper { name, id, gives: m.gives, takes, only_fragment: m.only_fragment })
+    m.helpers.push(Helper { name, id, gives, takes, only_fragment: m.only_fragment })
 }
 
 /// What a shader is handed from outside: its number, after noting where it's found.
@@ -1474,7 +1561,7 @@ priv fn Maker.block_of(mut m: Maker, t: u64, buffer: bool) -> u32 {
 
 /// Where what's called that goes from the corners to the pixels: in both by its name, as in Metal.
 priv fn Maker.passed_as(mut m: Maker, name: str, t: u64) -> u32 fails { ferritin.Error } {
-    if !is_numbers(plain(t)) || base_of(plain(t)) == BOOL { fail m.wrong("$name can't go from the corners to the pixels, as it's ${m.type_name(t)}") }
+    if !is_numbers(t) || base_of(t) == BOOL { fail m.wrong("$name can't go from the corners to the pixels, as it's ${m.type_name(t)}") }
     for i in 0..m.passed.len() { if m.passed[i] == name { return i.to_u32() } }
     if m.passed.len() == 15 { fail m.wrong("only 15 different things can go from the corners to the pixels") }
     m.passed.push(name.clone())
@@ -1486,8 +1573,7 @@ priv fn Maker.shader(mut m: Maker) fails { ferritin.Error } {
     m.fresh()
     let vertex: bool = m.stage is .Vertex
     let gives: u64 = m.type_here()?
-    let name: str = m.new_name()?
-    if m.shaders.contains(name) { fail m.wrong("there are two shaders called $name") }
+    let name: str = m.outer_name()?
     // What of the outside goes in and out, which Vulkan wants to know at once.
     let outside: Vec<u32> = []
     m.gives = gives
@@ -1535,9 +1621,9 @@ priv fn Maker.shader(mut m: Maker) fails { ferritin.Error } {
 
 /// One of the things that a shader is handed. `used` has the places that others before it are at.
 priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used: Vec<str>) fails { ferritin.Error } {
-    let (memory, writes): (bool, bool) = (false, false)
+    let (memory, writes, space): (bool, bool, u32) = (false, false, CONSTANT)
     while m.is("const") || m.is("constant") || m.is("device") {
-        if m.is("device") { memory = true; writes = !m.sees(1, "const") && !(m.at > 0 && m.words[m.at - 1].text == "const") }
+        if m.is("device") { memory = true; space = DEVICE; writes = !m.sees(1, "const") && !(m.at > 0 && m.words[m.at - 1].text == "const") }
         if m.is("constant") { memory = true }
         m.at += 1
     }
@@ -1563,19 +1649,19 @@ priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used
                 let shape: u32 = m.block_of(t, false)
                 let id: u32 = m.outer(PUSHED, shape, [])
                 let zero: u32 = m.s.whole(0)
-                let v: Value = m.part(Value { t, id, place: PUSHED, locked: true }, zero, t)
+                let v: Value = m.part(Value { t, id, place: PUSHED, locked: true, space }, zero, t)
                 m.know(move name, v)?
                 return
             }
             if said.n >= ferritin.any.MOST_BUFFERS { fail m.wrong("there are the buffers 0 to ${ferritin.any.MOST_BUFFERS - 1}, and ${FLOATS_AT} for set_floats") }
             let shape: u32 = m.block_of(t, true)
             let id: u32 = m.outer(IN_BUFFER, shape, [(34, 4 + said.n.to_u32()), (33, 0)])
-            let v: Value = Value { t, id, place: IN_BUFFER, locked: true, row: true }
+            let v: Value = Value { t, id, place: IN_BUFFER, locked: true, row: true, space }
             if one {
                 let (shape, zero): (u32, u32) = (m.pointer(IN_BUFFER, t), m.s.whole(0))
                 let id: u32 = m.s.id()
                 put(mut m.code, 65, [shape, id, v.id, zero, zero])
-                v = Value { t, id, place: IN_BUFFER, locked: true }
+                v = Value { t, id, place: IN_BUFFER, locked: true, space }
             }
             m.know(move name, v)?
         }
@@ -1661,13 +1747,14 @@ priv fn ways() -> Vec<Way> {
 priv fn Maker.known_function(mut m: Maker, name: str, line: u64) -> Value fails { ferritin.Error } {
     if name == "as_type" {
         m.need("<")?
-        let t: u64 = plain(m.type_here()?)
+        let t: u64 = m.type_here()?
         m.need(">")?
         m.need("(")?
         let all: Vec<Value> = m.list(")")?
         if all.len() != 1 || !is_numbers(t) || !is_numbers(all[0].t) || count_of(all[0].t) != count_of(t) || base_of(t) == BOOL || base_of(all[0].t) == BOOL {
             fail wrong(line, "as_type needs as many numbers as it gives, and no bools")
         }
+        if all[0].packed { fail wrong(line, "as_type doesn't take packed numbers here. Convert them first, as with float3(...)") }
         if all[0].t == t { return all[0] }
         return m.make(124, t, [all[0].id])
     }
@@ -1713,6 +1800,7 @@ priv fn Maker.known_function(mut m: Maker, name: str, line: u64) -> Value fails 
     }
     if name == "select" {
         if n != 3 { fail wrong(line, "select takes 3, and here are $n") }
+        if base_of(all[0].t) != base_of(all[1].t) { fail wrong(line, "select needs the same kind of numbers, not ${m.type_name(all[0].t)} and ${m.type_name(all[1].t)}") }
         let t: u64 = m.common(all[0].t, all[1].t)?
         if base_of(all[2].t) != BOOL || count_of(all[2].t) != count_of(t) { fail wrong(line, "select needs as many bools as numbers") }
         let a: Value = m.as_type(all[0], t)?
@@ -1787,11 +1875,12 @@ priv fn Maker.known_function(mut m: Maker, name: str, line: u64) -> Value fails 
 }
 
 /// `constexpr sampler name(...)`, from the name on.
-priv fn Maker.sampler(mut m: Maker) fails { ferritin.Error } {
+priv fn Maker.sampler(mut m: Maker, outside: bool) fails { ferritin.Error } {
     let line: u64 = m.line()
-    let name: str = m.new_name()?
+    let name: str = if outside { m.outer_name()? } else { m.new_name()? }
     let (smooth, repeat, copies): (bool, bool, u64) = (false, false, 0)
     if m.take("(") {
+        if m.is(")") { fail m.wrong("leave out the ( ) if nothing is in it, or Metal takes this for a function") }
         let first: bool = true
         while !m.take(")") {
             if !first { m.need(",")? }
@@ -1814,7 +1903,8 @@ priv fn Maker.sampler(mut m: Maker) fails { ferritin.Error } {
     }
     m.need(";")?
     if !smooth && copies != 0 { fail wrong(line, "with Vulkan, a sampler with filter::nearest can't have a mip_filter") }
-    m.readers.push(Reader { name, at: 1 + (if smooth { 1 } else { 0 }) + (if repeat { 2 } else { 0 }), copies })
+    if !outside { m.know(name.clone(), Value { t: SAMPLER, id: m.readers.len().to_u32(), place: HANDED, locked: true })? }
+    m.readers.push(Reader { name, outside, at: 1 + (if smooth { 1 } else { 0 }) + (if repeat { 2 } else { 0 }), copies })
 }
 
 /// What a texture is asked for: `name` is what follows its dot.
@@ -1841,7 +1931,9 @@ priv fn Maker.ask_texture(mut m: Maker, t: Value, name: str) -> Value fails { fe
     if name != "sample" { fail wrong(line, "with Vulkan, a texture has no $name") }
     let reader: str = m.name()?
     let found: u64 = m.readers.len()
-    for i in 0..m.readers.len() { if m.readers[i].name == reader { found = i } }
+    for i in 0..m.readers.len() { if m.readers[i].outside && m.readers[i].name == reader { found = i } }
+    // The last one with that name hides the others.
+    for one in m.names { if one.name == reader { found = if one.v.t == SAMPLER { one.v.id.to_u64() } else { m.readers.len() } } }
     if found == m.readers.len() { fail wrong(line, "$reader should be a constexpr sampler") }
     let (at, copies): (u32, u64) = (m.readers[found].at, m.readers[found].copies)
     m.need(",")?
@@ -1851,6 +1943,7 @@ priv fn Maker.ask_texture(mut m: Maker, t: Value, name: str) -> Value fails { fe
     if m.take(",") {
         let what: str = m.name()?
         if what != "level" && what != "bias" { fail m.wrong("with Vulkan, only level(...) or bias(...) can follow the place") }
+        for one in m.names { if one.name == what { fail m.wrong("$what is a variable here, which hides Metal's own. Give it another name") } }
         m.need("(")?
         let v: Value = m.as_type(m.expression()?, FLOAT)?
         m.need(")")?
