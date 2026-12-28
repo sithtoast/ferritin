@@ -156,8 +156,11 @@ test "shaders that are written once compute the same with either chip" {
         let wrong: str = ""
         for i in 0..all.len() {
             let far: f64 = if out[i] > all[i].is { out[i] - all[i].is } else { all[i].is - out[i] }
-            // Chips may round a little, more so for large numbers.
-            let most: f64 = 0.00001 * std.num.max(1.0, if all[i].is < 0.0 { -all[i].is } else { all[i].is })
+            // Chips may round a little, more so for large numbers. With angles, Vulkan lets them be off by 2^-11, or 4096 of the
+            // smallest steps, and by what adds up of that in tan.
+            let angles: bool = false
+            for name in ["sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2("] { angles = angles || all[i].of.starts_with(name) }
+            let most: f64 = (if angles { 0.001 } else { 0.00001 }) * std.num.max(1.0, if all[i].is < 0.0 { -all[i].is } else { all[i].is })
             if !(far <= most) { wrong.push("${all[i].of} is ${out[i]} and not ${all[i].is}; ") }
         }
         assert wrong == ""
