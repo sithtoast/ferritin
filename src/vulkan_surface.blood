@@ -47,6 +47,7 @@ pub fn VkDevice.surface_with_depth(d: VkDevice, window: u64) -> VkSurface needs 
 
 /// The same, with all that can be chosen, such as light that's brighter than white. That fails where Windows or the chip's driver
 /// has no such pictures for the window, which can also be because HDR is off, and always on Linux. Draw in the usual way then.
+/// If someone turns HDR off later, `begin` fails in the same way, until it's on again.
 pub fn VkDevice.surface_with(d: VkDevice, window: u64, showing: Showing) -> VkSurface needs { Vulkan } fails { Error } {
     let Showing { depth, bright } = showing
     let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(if bright { VK_BRIGHT_WINDOW } else { VK_WINDOW }, depth)], depth, bright, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
@@ -68,6 +69,17 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
     let yes: u32 = 0
     vk_check(Vulkan.shows(s.chip, family, s.surface, mut yes), "ask about a window")?
     if yes == 0 { fail Error { what: "the graphics chip can't show anything in a window" } }
+    vk_check_colours(s)?
+
+    let device: u64 = s.base.device
+    vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool: s.base.pool }, mut s.commands), "make commands")?
+    vk_check(Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut s.there), "make a semaphore")?
+    s.pools = vk_new_pools()?
+}
+
+/// Fails if the window can't have pictures in its colours now.
+priv fn vk_check_colours(s: VkSurface) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return }
     let formats: [u32; 128] = [0; 128]
     let count: u32 = 64
     vk_check(Vulkan.surface_formats(s.chip, s.surface, mut count, mut formats), "ask about a window's colours")?
@@ -77,11 +89,6 @@ priv fn vk_ready_surface(mut s: VkSurface, family: u32) needs { Vulkan } fails {
     } else { false }
     if !found && s.bright { fail Error { what: "the window can't show light that's brighter than white" } }
     if !found { fail Error { what: "the window has none of the colours that ferritin draws" } }
-
-    let device: u64 = s.base.device
-    vk_check(Vulkan.create_commands(device, VkCommandsInfo { pool: s.base.pool }, mut s.commands), "make commands")?
-    vk_check(Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut s.there), "make a semaphore")?
-    s.pools = vk_new_pools()?
 }
 
 /// The format of its pictures, and what their numbers mean.
@@ -149,6 +156,8 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
     s.w = about[2]
     s.h = about[3]
     if s.w == 0 || s.h == 0 { return }
+    // Someone can turn HDR off while the window is open.
+    if s.bright { vk_check_colours(s)? }
     // One more than it needs, so that there is one to draw on while another is shown. A most of 0 is no limit.
     let count: u32 = if about[1] == 0 { about[0] + 1 } else { std.num.min(about[0] + 1, about[1]) }
     let old: u64 = s.chain
