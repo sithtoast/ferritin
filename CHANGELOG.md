@@ -4,6 +4,7 @@
 
 - Shaders for `ferritin.any` can be written once: `compile_once` takes them in a part of Metal's language, matrices too, and makes the SPIR-V for Vulkan itself while the program runs. What doesn't work is refused on every system, with its line. `compile` still takes both.
 - `ferritin.shading.spirv` makes SPIR-V of such shaders without a graphics chip, for programs that use Vulkan by itself.
+- On macOS, when Metal has a lot to say about shaders that don't compile, the error of `Device.compile` has all of it. Until now, if that was more than 8 KB, the error only said that Metal gave no reason. A `*` between a matrix and a whole number was enough for that.
 
 ## 0.3.2 - 2026-12-28
 

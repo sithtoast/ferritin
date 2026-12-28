@@ -157,10 +157,23 @@ priv fn mac_text(s: str) -> u64 needs { Mac } {
     Mac.send_bytes(ask(class(c"NSString"), c"alloc"), Mac.selector(c"initWithBytes:length:encoding:"), std.bytes.of_str(s), 4)
 }
 
-/// macOS's text as ours. Text that is longer than 8 KB is left out.
+/// macOS's text as ours. Text that is longer than 8 KB is left out: `all_our_text` takes that too.
 priv fn our_text(o: u64) -> str needs { Mac } {
-    if !(std.os.target() is .MacOs) { return "" }
     let out: [u8; 8192] = [0; 8192]
+    read_our_text(o, mut out)
+}
+
+/// The same for text that can be of any length, such as what Metal says about shaders.
+priv fn all_our_text(o: u64) -> str needs { Mac } {
+    if o == 0 { return "" }
+    // 4 is UTF-8. There's a zero after the text.
+    let out: Vec<u8> = Vec.filled(tell(o, c"lengthOfBytesUsingEncoding:", 4) + 1, 0u8)
+    read_our_text(o, mut out)
+}
+
+/// macOS's text as ours, or nothing if it and a zero don't fit in `out`.
+priv fn read_our_text(o: u64, mut out: [u8]) -> str needs { Mac } {
+    if !(std.os.target() is .MacOs) { return "" }
     if o == 0 || Mac.get_text(o, Mac.selector(c"getCString:maxLength:encoding:"), mut out, 4) == 0 { return "" }
     let n: u64 = 0
     while n < out.len() && out[n] != 0 { n += 1 }
