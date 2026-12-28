@@ -174,6 +174,7 @@ constexpr sampler far(filter::linear, mip_filter::linear, address::repeat);
 - It doesn't wait for the chip, and goes in turn with writing and drawing. On an M5 Pro, calling it takes about 0.02 ms.
 - They take a third more memory. Textures without them are as they were, and cost the same.
 - Each pixel of a copy is an average, as light with `Bgra8Srgb`. That has no meaning for places in a palette: look the colours up first, by drawing on a texture that has copies.
+- Use sides that are powers of two if every pixel matters. With others, some count for more than the rest or not at all, as a side of 5 can't be halved, and one of 6 becomes 3. Of 3 pixels in a row, only the middle one is left.
 - `Extra { depth: true, smaller: true }` has both, for one that's drawn on.
 
 ### More than 8 bits
@@ -297,7 +298,7 @@ while window.poll() {
 - Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
 - A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. `Device.compile` says where they are in SPIR-V: from the fifth on, textures share theirs with the buffers.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, eight textures, and none of them with 16 bits.
-- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` on Windows. With sides that aren't powers of two, the copies can differ a little between the two.
+- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` on Windows. The copies can differ a little between the two, as they don't round the same.
 - Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip on Windows, and at least 4096.
 - If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
@@ -307,7 +308,7 @@ while window.poll() {
 ## What it can't do yet
 
 - Read a buffer or the depth back.
-- Fill smaller copies with pictures of your own. They are always averages.
+- Fill smaller copies with pictures of your own. `fill_smaller` always makes them from the whole picture, as averages, and real ones only with sides that are powers of two.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.

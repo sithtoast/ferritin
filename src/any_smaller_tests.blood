@@ -1,5 +1,6 @@
 /// Draws textures with smaller copies of themselves with `ferritin.any`, on macOS and Windows alike, and looks at the pixels.
-/// The sides are powers of two, as both systems halve those in the same way. Elsewhere these pass without drawing anything.
+/// The sides are powers of two, as only then every pixel counts in the copies. The last test also has others, in a single
+/// colour. On other systems these pass without drawing anything.
 namespace ferritin
 
 /// What `ANY_SMALLER_SHADERS` has, in Metal's language.

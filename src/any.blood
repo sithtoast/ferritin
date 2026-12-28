@@ -265,8 +265,10 @@ pub fn Texture.write_colors_part(mut t: Texture, part: ferritin.Part, pixels: [u
 /// Makes the smaller copies again, all of them from the whole picture, for a texture made with `Extra { smaller: true }`.
 ///
 /// Nothing else changes them, so call this once after the last write to the texture, or frame drawn on it, and before the frame
-/// that shows it is finished. A pixel of a copy is the average of the four that it stands for in the one before, as light with
-/// `Bgra8Srgb`. With sides that aren't powers of two, it's near that, and the two systems can differ a little.
+/// that shows it is finished. A pixel of a copy is the average of those it stands for, as light with `Bgra8Srgb`.
+/// Only with sides that are powers of two do all of them count the same. With others, some count for more than the rest or not
+/// at all, as a side of 5 can't be halved, and one of 6 becomes 3. The two systems leave out the same ones, but can round a
+/// little differently.
 pub fn Texture.fill_smaller(mut t: Texture) needs { Chip } fails { ferritin.Error } requires t.mac.smaller || t.vk.smaller {
     if ferritin.on_windows() { t.vk.fill_smaller()? } else { t.mac.fill_smaller()? }
 }

@@ -211,6 +211,9 @@ priv fn Texture.take(mut t: Texture, room: u64, part: Part, row: u64) needs { Ma
 ///
 /// A pixel of a copy is the average of those it stands for, as light with `Bgra8Srgb` and as numbers with the others. That has
 /// no meaning for places in a palette.
+///
+/// Only with sides that are powers of two do all of them count the same. With others, some count for more than the rest or not
+/// at all, as a side of 5 can't be halved, and one of 6 becomes 3.
 pub fn Texture.fill_smaller(mut t: Texture) needs { Mac } fails { Error } requires t.smaller {
     // A single pixel has none, and Metal doesn't take it.
     if t.w == 1 && t.h == 1 { return }

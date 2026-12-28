@@ -276,8 +276,11 @@ priv fn vk_fill(t: VkTexture, buffer: u64, part: Option<VkCopy>, size: u64) -> u
 /// was there before. Call this once after the last of those, and before the frame that shows it is finished. It doesn't wait
 /// for the chip, and goes in turn with writing and drawing.
 ///
-/// A pixel of a copy is the average of the four that it stands for in the one before, as light with `Bgra8Srgb` and as numbers
-/// with the others. That has no meaning for places in a palette. Where a side can't be halved, as with 5 pixels, it's near that.
+/// A pixel of a copy is the average of those it stands for, as light with `Bgra8Srgb` and as numbers with the others. That has
+/// no meaning for places in a palette.
+///
+/// Only with sides that are powers of two do all of them count the same. With others, some count for more than the rest or not
+/// at all, as a side of 5 can't be halved, and one of 6 becomes 3.
 pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error } requires t.smaller {
     let levels: u32 = vk_levels(t)
     // A single pixel has none.
