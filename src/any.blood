@@ -149,14 +149,15 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 ///   device` or `constant`, and `texture2d<float>`.
 /// - `bool`, `int`, `uint`, `float`, two to four of them, `packed_float2` to `packed_float4`, `float2x2` to `float4x4`, structs, and
 ///   several in a row.
-/// - Functions of your own, with `thread` references, `constant` numbers that all share, `if`, `for`, `while`, `do`, `? :`, and
-///   the signs of C.
+/// - Functions of your own, with `thread` and `constant` references, `constant` numbers that all share, `if`, `for`, `while`, `do`,
+///   `? :`, and the signs of C.
 /// - Most functions for numbers, `sample` with `level` or `bias`, `read`, `get_width`, `get_height`, `get_num_mip_levels`,
 ///   `transpose`, `determinant`, `dfdx`, `dfdy`, `fwidth`, `discard_fragment`, `select` and `as_type`.
 ///
-/// `half`, `switch`, `#define` and pointers don't work, among others. What doesn't is refused on every system, with the
-/// line that it's in, so a program that draws on macOS doesn't fail for that on another one. What Metal leaves open, such as what's
-/// past the end of a buffer or what a number divided by 0 is, can be something else with Vulkan.
+/// `half`, `switch`, `#define` and pointers don't work, among others. Nor can two functions share a name, or have one of Metal's own,
+/// such as `rotate`. What doesn't work is refused on every system, with the line that it's in, so a program that draws on macOS
+/// doesn't fail for that on another one. What Metal leaves open, such as what's past the end of a buffer or what a number divided by
+/// 0 is, can be something else with Vulkan.
 pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Chip } fails { ferritin.Error } {
     let spirv: Vec<u32> = ferritin.shading.spirv(source)?
     if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv } }
