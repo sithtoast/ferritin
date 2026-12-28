@@ -1,0 +1,153 @@
+/// Takes shaders in Metal's language apart into words, for `shading.blood`.
+namespace ferritin.shading
+
+@derive(Copy, Eq)
+priv enum Kind { Name, Whole, Unsigned, Real, Sign, End }
+
+/// One word, and the line that it's on. `value` is that of a whole number.
+priv struct Word { kind: Kind, text: str, line: u64, value: u64 = 0 }
+
+/// The signs of more than one letter, with the longer ones first.
+priv const SIGNS: [str; 21] = [
+    "<<=", ">>=", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", "::",
+]
+
+/// Words that mean something in Metal's language, also those that don't work here. Nothing can be called that.
+priv const TAKEN: str = " alignas alignof and asm auto break case catch char class const constant constexpr continue decltype default delete device discard do double dynamic_cast else enum explicit export extern false for fragment friend goto half if inline kernel long metal mutable namespace new not nullptr operator or private protected public ptrdiff_t register reinterpret_cast return sampler short signed size_t sizeof static static_assert static_cast struct switch template texture2d this thread threadgroup throw true try typedef typeid typename uchar union unsigned ushort using vertex virtual volatile wchar_t while xor "
+
+/// Is this a word that nothing can be called? The types that work here are not among them.
+priv fn is_taken(name: str) -> bool {
+    if TAKEN.contains(" $name ") { return true }
+    // Such as `half3` and `float4x4`.
+    for kind in ["half", "float", "short", "ushort", "char", "uchar", "long", "ulong", "packed_half", "packed_int", "packed_uint", "packed_short", "packed_ushort", "packed_char", "packed_uchar"] {
+        if !name.starts_with(kind) { continue }
+        let rest: str = name[kind.len()..name.len()]
+        if rest == "2" || rest == "3" || rest == "4" { return true }
+        if rest.len() == 3 && rest.byte(0) >= 50 && rest.byte(0) <= 52 && rest.byte(1) == 120 && rest.byte(2) >= 50 && rest.byte(2) <= 52 { return true }
+    }
+    false
+}
+
+/// What's wrong with the shaders, and in which line.
+priv fn wrong(line: u64, what: str) -> ferritin.Error { ferritin.Error { what: "line $line of the shaders: $what" } }
+
+priv fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+priv fn is_letter(c: u8) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
+priv fn is_blank(c: u8) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+/// What a letter is worth in a number to the base of 16, or 16.
+priv fn hex(c: u8) -> u64 {
+    if is_digit(c) { return c.to_u64() - 48 }
+    if c >= 97 && c <= 102 { return c.to_u64() - 87 }
+    if c >= 65 && c <= 70 { return c.to_u64() - 55 }
+    16
+}
+
+/// All the words, without comments and lines that start with `#include`. The last is an `End`.
+priv fn read_words(source: str) -> Vec<Word> fails { ferritin.Error } {
+    let all: Vec<u8> = std.bytes.of_str(source)
+    let n: u64 = all.len()
+    // So that looking ahead ends somewhere.
+    for _ in 0u64..3 { all.push(0) }
+    let out: Vec<Word> = []
+    let (at, line): (u64, u64) = (0, 1)
+    while at < n {
+        let c: u8 = all[at]
+        if c == 10 { line += 1; at += 1; continue }
+        if is_blank(c) { at += 1; continue }
+        // `//`, and what is between `/*` and `*/`.
+        if c == 47 && all[at + 1] == 47 { while at < n && all[at] != 10 { at += 1 }; continue }
+        if c == 47 && all[at + 1] == 42 {
+            let start: u64 = line
+            at += 2
+            while at < n && !(all[at] == 42 && all[at + 1] == 47) { if all[at] == 10 { line += 1 }; at += 1 }
+            if at >= n { fail wrong(start, "this comment has no end") }
+            at += 2
+            continue
+        }
+        let start: u64 = at
+        if c == 35 {
+            while at < n && all[at] != 10 { at += 1 }
+            let said: view str = source[start..at]
+            if said.trim() != "#include <metal_stdlib>" { fail wrong(line, "of what starts with #, only #include <metal_stdlib> works with Vulkan") }
+            continue
+        }
+        if is_letter(c) {
+            while is_letter(all[at]) || is_digit(all[at]) { at += 1 }
+            out.push(Word { kind: .Name, text: source[start..at].clone(), line })
+            continue
+        }
+        if is_digit(c) || (c == 46 && is_digit(all[at + 1])) {
+            out.push(read_number(source, all, mut at, line)?)
+            continue
+        }
+        let sign: str = ""
+        for one in SIGNS {
+            if at + one.len() <= n && std.bytes.of_str(one) == all[at..at + one.len()].to_vec() { sign = one.clone(); break }
+        }
+        if sign.is_empty() {
+            if c > 126 { fail wrong(line, "only plain letters work outside of comments") }
+            sign = source[at..at + 1].clone()
+        }
+        at += sign.len()
+        out.push(Word { kind: .Sign, text: move sign, line })
+    }
+    out.push(Word { kind: .End, text: "the end", line })
+    out
+}
+
+priv fn read_number(source: str, all: [u8], mut at: u64, line: u64) -> Word fails { ferritin.Error } {
+    let start: u64 = at
+    let value: u64 = 0
+    let kind: Kind = .Whole
+    // Of a number with a point, only this much is the number, and an f can follow.
+    let end: u64 = 0
+    if all[at] == 48 && (all[at + 1] == 120 || all[at + 1] == 88) {
+        at += 2
+        while hex(all[at]) < 16 {
+            if value >> 28 != 0 { fail wrong(line, "this number has more than 32 bits") }
+            value = value << 4 | hex(all[at])
+            at += 1
+        }
+        if at == start + 2 { fail wrong(line, "a number should follow 0x") }
+        end = at
+    } else {
+        while is_digit(all[at]) { at += 1 }
+        if all[at] == 46 { kind = .Real; at += 1; while is_digit(all[at]) { at += 1 } }
+        if all[at] == 101 || all[at] == 69 {
+            let more: u64 = if all[at + 1] == 43 || all[at + 1] == 45 { 2 } else { 1 }
+            if is_digit(all[at + more]) { kind = .Real; at += more; while is_digit(all[at]) { at += 1 } }
+        }
+        end = at
+        if kind is .Whole {
+            for c in all[start..end] {
+                value = value * 10 + c.to_u64() - 48
+                if value > 0xffff_ffff { fail wrong(line, "this number has more than 32 bits") }
+            }
+            if all[start] == 48 && end > start + 1 { fail wrong(line, "a whole number can't start with 0") }
+        }
+    }
+    if (all[at] == 102 || all[at] == 70) && kind is .Real { at += 1 }
+    if (all[at] == 117 || all[at] == 85) && kind is .Whole { kind = .Unsigned; at += 1 }
+    if is_letter(all[at]) || is_digit(all[at]) { fail wrong(line, "this isn't a number: ${source[start..at + 1]}") }
+    // As in C, one that doesn't fit with a sign has none.
+    if kind is .Whole && value > 0x7fff_ffff { kind = .Unsigned }
+    Word { kind, text: source[start..end].clone(), line, value }
+}
+
+/// The bits of a number with a fraction, as chips keep it. All that it does here is exact, but for rounding to 32 bits first.
+priv fn bits_of(x: f64) -> u32 {
+    let f: f32 = x.to_f32()
+    let sign: u32 = if f < 0.0 { 0x8000_0000 } else { 0 }
+    let v: f32 = if f < 0.0 { -f } else { f }
+    if v == 0.0 { return sign }
+    if v > 3.4028235e38 { return sign | 0x7f80_0000 }
+    // How often it has to be halved or doubled to be from 1 to 2.
+    let power: i32 = 0
+    while v >= 2.0 { v = v / 2.0; power += 1 }
+    while v < 1.0 && power > -126 { v = v * 2.0; power -= 1 }
+    let whole: u32 = (v * 8388608.0).to_u32()
+    // The smallest numbers have no 1 before the point, and say 0 here.
+    if whole < 0x80_0000 { return sign | whole }
+    sign | (power + 127).to_u32() << 23 | (whole & 0x7f_ffff)
+}

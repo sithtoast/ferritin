@@ -94,9 +94,16 @@ priv const ANY_SMALLER_SHADERS: [u32; 678] = [
     0x0000006d, 0x00000002, 0x0000002a, 0x0003003e, 0x00000006, 0x00000071, 0x000100fd, 0x00010038,
 ]
 
-/// What `t` looks like when it's drawn on `w` by `h` pixels, with the shader called `how`.
+/// What `t` looks like when it's drawn on `w` by `h` pixels, with the shader called `how`. The shaders that are written once have
+/// to draw the same.
 priv fn any_small(d: any.Device, t: any.Texture, how: str, w: u32, h: u32) -> Vec<u8> needs { any.Chip } fails { Error } {
-    let s = d.compile(ANY_SMALLER, ANY_SMALLER_SHADERS)?
+    let twice = any_small_with(d, d.compile(ANY_SMALLER, ANY_SMALLER_SHADERS)?, t, how, w, h)?
+    let once = any_small_with(d, d.compile_once(ANY_SMALLER)?, t, how, w, h)?
+    if once != twice { fail Error { what: "written once, $how draws something else" } }
+    once
+}
+
+priv fn any_small_with(d: any.Device, move s: any.Shaders, t: any.Texture, how: str, w: u32, h: u32) -> Vec<u8> needs { any.Chip } fails { Error } {
     defer s.close()
     let p = d.pipeline(s, "all_of_it", how, .Bgra8)?
     defer p.close()

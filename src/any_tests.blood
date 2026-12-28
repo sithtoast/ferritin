@@ -66,9 +66,15 @@ fragment float4 four(PlaceAndFirst in [[stage_in]], texture2d<float> a [[texture
 }
 "
 
-/// What a texture of `w` by `h` shows.
+/// What a texture of `w` by `h` shows. The shaders that are written once have to show the same.
 priv fn any_shown(d: any.Device, w: u32, h: u32, t: any.Texture) -> Vec<u8> needs { any.Chip } fails { Error } {
-    let s = d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?
+    let twice = any_shown_with(d, d.compile(ANY_TEXTURE, VK_TEXTURE_SHADERS)?, w, h, t)?
+    let once = any_shown_with(d, d.compile_once(ANY_TEXTURE)?, w, h, t)?
+    if once != twice { fail Error { what: "written once, the shaders show something else" } }
+    once
+}
+
+priv fn any_shown_with(d: any.Device, move s: any.Shaders, w: u32, h: u32, t: any.Texture) -> Vec<u8> needs { any.Chip } fails { Error } {
     defer s.close()
     let p = d.pipeline(s, "cover", "show", .Bgra8)?
     defer p.close()

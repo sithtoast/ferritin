@@ -138,6 +138,29 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
     Shaders { mac: d.mac.compile(metal)?, spirv: [] }
 }
 
+/// Takes shaders that are written once, for both, in a part of Metal's language: for Vulkan, Ferritin makes the SPIR-V itself, while
+/// the program runs. They find what a frame hands them at the places that `compile` says for Metal, and the four samplers of
+/// Vulkan by what a `constexpr sampler` asks for.
+///
+/// This works:
+///
+/// - `vertex` functions that give a `float4`, or a struct with a `[[position]]`, and `fragment` functions that give a `float4`.
+///   They can take `[[vertex_id]]` and `[[instance_id]]` as a `uint`, `[[stage_in]]`, `[[position]]`, buffers that are `const
+///   device` or `constant`, and `texture2d<float>`.
+/// - `bool`, `int`, `uint`, `float`, two to four of them, `packed_float2` to `packed_float4`, structs, and several in a row.
+/// - Functions of your own, with `thread` references, `constant` numbers that all share, `if`, `for`, `while`, `do`, `? :`, and
+///   the signs of C.
+/// - Most functions for numbers, `sample` with `level` or `bias`, `read`, `get_width`, `get_height`, `get_num_mip_levels`,
+///   `dfdx`, `dfdy`, `fwidth`, `discard_fragment`, `select` and `as_type`.
+///
+/// Matrices, `half`, `switch`, `#define` and pointers don't work, among others. What doesn't is refused on every system, with the
+/// line that it's in, so a program that draws on macOS doesn't fail for that on another one.
+pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Chip } fails { ferritin.Error } {
+    let spirv: Vec<u32> = ferritin.shading.spirv(source)?
+    if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv } }
+    Shaders { mac: d.mac.compile(source)?, spirv: [] }
+}
+
 pub fn Shaders.close(move s: Shaders) needs { Chip } {
     let Shaders { mac, .. } = move s
     mac.close()

@@ -276,7 +276,7 @@ With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan 
 ```blood
 let device = ferritin.any.open()?
 defer device.close()
-let shaders = device.compile(METAL, SPIRV)?
+let shaders = device.compile_once(SHADERS)?
 defer shaders.close()
 let pipeline = device.pipeline(shaders, "corner", "paint", .Bgra8)?
 defer pipeline.close()
@@ -295,12 +295,13 @@ while window.poll() {
 ```
 
 - A program also starts on a PC without Vulkan. `open` fails there, and the program can draw in another way.
-- Shaders are still written twice, with the same names: in Metal's language, and in SPIR-V, as numbers.
-- A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. `Device.compile` says where they are in SPIR-V: from the fifth on, textures share theirs with the buffers.
+- Shaders are written once, in a part of Metal's language. `compile_once` makes what Vulkan needs of them while the program runs, with nothing to install. Its comment in [any.blood](src/any.blood) says what works: most of what small shaders need, but no matrices, `half`, `switch`, `#define` or pointers. What doesn't work is refused on every system, with its line, so that you also see it on a Mac.
+- For anything else, `device.compile(METAL, SPIRV)` takes them twice, with the same names: in Metal's language, and in SPIR-V, as numbers. `ferritin.shading.spirv` makes such numbers without a graphics chip, also for `open_vulkan`.
+- A shader finds the numbers of `set_floats` at `[[buffer(4)]]`, a buffer at `[[buffer(0)]]` to `[[buffer(3)]]` and a texture at `[[texture(0)]]` to `[[texture(7)]]`. If you write SPIR-V yourself, `Device.compile` says where they are there: from the fifth on, textures share theirs with the buffers.
 - It has the smaller limits of the two: 32 numbers for each draw, four buffers of up to 128 MB, and eight textures.
 - Textures can have 16 bits for each part, and `Rgba16Float` can be drawn on, as [above](#more-than-8-bits). Vulkan leaves it to a chip's maker whether it has `R16` and `Rg16`: where it hasn't, `texture` fails, and `Rg8` can hold the two halves of such a number.
 - A window can show light that's [brighter than white](#brighter-than-white) with `window_with(title, w, h, ferritin.Showing { bright: true })`, and pipelines for `Rgba16Float`. On Windows, 1 is less than white if the screen shows HDR, by as much as someone chose in the settings. So multiply light by `window.white()` in the last shader, which is always 1 on macOS, and ask for it now and then. `window_with` fails if Windows or the driver can't, which can also be because HDR is off: open a usual window then. It always fails on Linux. If someone turns HDR off on Windows while the window is open, `begin` fails in the same way: open a usual window then, or try again now and then. `window.brightness()` says how many times brighter than white the screen can be, and that times `white()` is the most light that it shows. On Windows it takes longer than `white`, so ask seldom. [The blocks of light](examples/src/any_light.blood) show whether white is right.
-- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but the shaders choose in different ways. In SPIR-V, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` with Vulkan. The copies can differ a little between the two, as they don't round the same.
+- [Smaller copies](#smaller-copies) work the same, with `texture_with` and `fill_smaller`, but SPIR-V of your own chooses in another way than Metal's language. There, the smooth samplers mix the two copies that fit best, as `mip_filter::linear` does, and those for the nearest pixel only read the whole picture. A shader that wants another copy says which, with `textureLod` in GLSL. There's no `max_anisotropy` with Vulkan. The copies can differ a little between the two, as they don't round the same.
 - Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip elsewhere, and at least 4096.
 - If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`, and on Linux the number of a window of X11. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.

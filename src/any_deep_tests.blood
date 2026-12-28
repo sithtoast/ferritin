@@ -61,7 +61,13 @@ priv const ANY_DEEP_SHADERS: [u32; 409] = [
 
 /// Part `part` of each pixel of `t`, multiplied by `often`, as the nearest whole number. What's below 0 needs an `often` that is too.
 priv fn any_numbers(d: any.Device, t: any.Texture, part: u64, often: f32) -> Vec<u64> needs { any.Chip } fails { Error } {
-    let s = d.compile(ANY_DEEP, ANY_DEEP_SHADERS)?
+    let twice = any_numbers_with(d, d.compile(ANY_DEEP, ANY_DEEP_SHADERS)?, t, part, often)?
+    let once = any_numbers_with(d, d.compile_once(ANY_DEEP)?, t, part, often)?
+    if once != twice { fail Error { what: "shaders that are written once see something else" } }
+    once
+}
+
+priv fn any_numbers_with(d: any.Device, move s: any.Shaders, t: any.Texture, part: u64, often: f32) -> Vec<u64> needs { any.Chip } fails { Error } {
     defer s.close()
     let p = d.pipeline(s, "all_of_it", "number", .Bgra8)?
     defer p.close()

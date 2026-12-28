@@ -1,0 +1,260 @@
+/// Tests of shaders that are written once. What they compute is the same on both systems.
+namespace ferritin.shading
+
+/// What each expression should give, with the numbers of `In` below, which the chip only gets when it draws.
+priv struct Sum { of: str, is: f64 }
+
+/// `float a = 2.5, b = -1.25, c = 0.3; float2 v = (3, 4); float3 p = (1, 2, 3); float4 q = (0.1, 0.2, 0.3, 0.4);`
+/// `int i = 7, j = -3; uint u = 5;`
+priv fn sums() -> Vec<Sum> {
+    [
+        // Which sign goes first.
+        Sum { of: "a + b * 2", is: 0.0 }, Sum { of: "(a + b) * 2", is: 2.5 }, Sum { of: "a - b - c", is: 3.45 }, Sum { of: "a / b / 2", is: -1.0 },
+        Sum { of: "-a * b", is: 3.125 }, Sum { of: "i - 2 - 1", is: 4.0 }, Sum { of: "1 << 2 + 1", is: 8.0 }, Sum { of: "u & 4 | 2", is: 6.0 },
+        Sum { of: "i ^ 2 & 3", is: 5.0 }, Sum { of: "i > 3 == true ? 1 : 2", is: 1.0 },
+        // Whole numbers.
+        Sum { of: "i / 2", is: 3.0 }, Sum { of: "j / 2", is: -1.0 }, Sum { of: "i % 4", is: 3.0 }, Sum { of: "j % 2", is: -1.0 }, Sum { of: "i % j", is: 1.0 },
+        Sum { of: "u / 2", is: 2.0 }, Sum { of: "u % 3", is: 2.0 }, Sum { of: "j >> 1", is: -2.0 }, Sum { of: "uint(j) >> 28", is: 15.0 },
+        Sum { of: "1 << u", is: 32.0 }, Sum { of: "~i", is: -8.0 }, Sum { of: "0x1F & i", is: 7.0 }, Sum { of: "u - 6 > 0 ? 1 : 0", is: 1.0 },
+        Sum { of: "int(u) - 6", is: -1.0 }, Sum { of: "i / 2.0", is: 3.5 }, Sum { of: "i / 2.0f", is: 3.5 }, Sum { of: "1 << (u + 32)", is: 32.0 },
+        // From one kind to another.
+        Sum { of: "int(a)", is: 2.0 }, Sum { of: "int(b)", is: -1.0 }, Sum { of: "(int)b", is: -1.0 }, Sum { of: "float(i > 2) + 1", is: 2.0 },
+        Sum { of: "(a > 0) + (b < 0)", is: 2.0 }, Sum { of: "as_type<uint>(1.0f) >> 23", is: 127.0 }, Sum { of: "as_type<float>(0x40490fdbu)", is: 3.14159274 },
+        Sum { of: "bool(b) ? 3 : 4", is: 3.0 }, Sum { of: "1e2 + .5 + 2.", is: 102.5 }, Sum { of: "1.5e-2f", is: 0.015 }, Sum { of: "4294967295u == uint(-1) ? 1 : 0", is: 1.0 },
+        // True or not.
+        Sum { of: "a > 2 && b < 0 ? 1 : 0", is: 1.0 }, Sum { of: "a > 3 || b > 0 ? 1 : 0", is: 0.0 }, Sum { of: "!(a > 3) ? 1 : 0", is: 1.0 },
+        Sum { of: "a > 3 ? 1 : b > 0 ? 2 : 3", is: 3.0 }, Sum { of: "any(p > 2) ? 1 : 0", is: 1.0 }, Sum { of: "all(p > 2) ? 1 : 0", is: 0.0 },
+        Sum { of: "select(p, q.xyz, p > 1.5).z", is: 0.3 }, Sum { of: "select(p, q.xyz, p > 1.5).x", is: 1.0 }, Sum { of: "isnan(a) || isinf(b) ? 1 : 0", is: 0.0 },
+        // Several at once.
+        Sum { of: "(p * 2).z", is: 6.0 }, Sum { of: "(2 - p).z", is: -1.0 }, Sum { of: "(p + p.zyx).x", is: 4.0 }, Sum { of: "q.wzyx.x", is: 0.4 }, Sum { of: "q.rgb.b", is: 0.3 },
+        Sum { of: "float4(v, p.yz).w", is: 3.0 }, Sum { of: "float3(a).y", is: 2.5 }, Sum { of: "p[u % 3]", is: 3.0 }, Sum { of: "p.zx[1]", is: 1.0 }, Sum { of: "(-p).y", is: -2.0 },
+        Sum { of: "int3(p * 1.5).z", is: 4.0 }, Sum { of: "float2(int2(3, i) % 4).y", is: 3.0 }, Sum { of: "float(uint2(v).x)", is: 3.0 },
+        // Functions.
+        Sum { of: "sin(a)", is: 0.5984721 }, Sum { of: "cos(a)", is: -0.8011436 }, Sum { of: "tan(c)", is: 0.3093362 }, Sum { of: "asin(c)", is: 0.3046927 },
+        Sum { of: "acos(c)", is: 1.2661037 }, Sum { of: "atan(a)", is: 1.1902899 }, Sum { of: "atan2(b, a)", is: -0.4636476 }, Sum { of: "exp(b)", is: 0.2865048 },
+        Sum { of: "exp2(a)", is: 5.6568542 }, Sum { of: "log(a)", is: 0.9162907 }, Sum { of: "log2(a)", is: 1.3219281 }, Sum { of: "pow(a, 2)", is: 6.25 },
+        Sum { of: "sqrt(a)", is: 1.5811388 }, Sum { of: "rsqrt(a)", is: 0.6324555 }, Sum { of: "abs(b)", is: 1.25 }, Sum { of: "abs(j)", is: 3.0 }, Sum { of: "sign(b)", is: -1.0 },
+        Sum { of: "floor(b)", is: -2.0 }, Sum { of: "ceil(b)", is: -1.0 }, Sum { of: "trunc(b)", is: -1.0 }, Sum { of: "fract(b)", is: 0.75 },
+        Sum { of: "round(a)", is: 3.0 }, Sum { of: "round(-a)", is: -3.0 }, Sum { of: "round(b)", is: -1.0 }, Sum { of: "rint(a)", is: 2.0 }, Sum { of: "fmod(-a, 2)", is: -0.5 },
+        Sum { of: "min(a, b)", is: -1.25 }, Sum { of: "max(i, j)", is: 7.0 }, Sum { of: "min(u, 3u)", is: 3.0 }, Sum { of: "clamp(a, 0.0, 1.0)", is: 1.0 }, Sum { of: "clamp(j, -2, 2)", is: -2.0 },
+        Sum { of: "saturate(b)", is: 0.0 }, Sum { of: "mix(a, b, 0.25)", is: 1.5625 }, Sum { of: "mix(p, q.xyz, 0.5).y", is: 1.1 }, Sum { of: "step(1.0, a)", is: 1.0 },
+        Sum { of: "smoothstep(0.0, 1.0, c)", is: 0.216 }, Sum { of: "fma(a, b, c)", is: -2.825 }, Sum { of: "length(v)", is: 5.0 }, Sum { of: "length_squared(v)", is: 25.0 },
+        Sum { of: "distance(v, float2(0, 0))", is: 5.0 }, Sum { of: "distance_squared(v, float2(1, 1))", is: 13.0 }, Sum { of: "normalize(v).y", is: 0.8 }, Sum { of: "dot(p, p)", is: 14.0 },
+        Sum { of: "cross(p, float3(1, 0, 0)).y", is: 3.0 }, Sum { of: "reflect(p, float3(0, 1, 0)).y", is: -2.0 }, Sum { of: "refract(normalize(p), float3(0, -1, 0), 1.0).x", is: 0.2672612 },
+        Sum { of: "metal::max(a, b)", is: 2.5 }, Sum { of: "M_PI_F", is: 3.14159274 },
+        // What is written with statements.
+        Sum { of: "add_up(10)", is: 45.0 }, Sum { of: "first_over(20)", is: 5.0 }, Sum { of: "odd_ones(9)", is: 25.0 }, Sum { of: "halves(20)", is: 5.0 }, Sum { of: "nested(4)", is: 6.0 },
+        Sum { of: "early(a) + early(b)", is: 9.0 }, Sum { of: "both_ways(3)", is: 8.0 }, Sum { of: "parts()", is: 1234.0 }, Sum { of: "twice()", is: 13.0 }, Sum { of: "only_if_needed()", is: 1.0 },
+        Sum { of: "grid()", is: 36.0 }, Sum { of: "TABLE[i % 3]", is: 20.0 }, Sum { of: "SUM", is: 60.0 }, Sum { of: "steps()", is: 1200.0 }, Sum { of: "shadow(a)", is: 6.0 }, Sum { of: "made().low.y", is: 8.0 },
+    ]
+}
+
+priv const SUMS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct In { float a, b, c; float2 v; float3 p; float4 q; int i, j; uint u; };
+struct Pair { float2 low, high; };
+struct Block { float few[3]; Pair pair; int n; };
+constant float TABLE[3] = { 10, 20, 30 };
+constant float TEN = 10, SUM = TEN * 6;
+
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+
+static float add_up(int n) { float sum = 0; for (int i = 0; i < n; i++) sum += i; return sum; }
+static int first_over(int most) { int n = 0; while (true) { if (n * n > most) break; ++n; } return n; }
+static int odd_ones(int n) { int sum = 0; for (int i = 0; i <= n; i += 1) { if (i % 2 == 0) continue; sum += i; } return sum; }
+static int halves(int n) { int times = 0; do { n /= 2; times++; } while (n > 0); return times; }
+static int nested(int n) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) { for (int k = 0; k < n; k++) { if (k >= i) break; sum++; } }
+    return sum;
+}
+/* An early way out
+   from inside. */
+static float early(float x) { if (x > 0) { if (x > 2) { return 7; } else { return 1; } } return 2; }
+static void swap_them(thread float &x, thread float &y) { float before = x; x = y; y = before; }
+static float both_ways(float x) { Pair v; float y = 2, z = 5; swap_them(z, y); swap_them(x, y); v.low = float2(x, y); return v.low.x + v.low.y; }
+static float parts() { float4 v = 0; v.xw = float2(1000, 4); v.zy = float2(30, 200); return v.x + v.y + v.z + v[3]; }
+static float twice() { float3 v = { 1, 2, 3 }; v *= 2; v -= 1; v.y = v.z = 5; return v.x + v.y + v.z + (v.z > 4 ? 2 : 0); }
+static bool count_it(thread int &n) { n += 1; return true; }
+static int only_if_needed() { int n = 0; bool no = false; if (no && count_it(n)) n += 10; if (!no || count_it(n)) n += 1; return no ? count_it(n) : n; }
+static float grid() {
+    float all[3][4];
+    for (int y = 0; y < 3; y++) for (int x = 0; x < 4; x++) all[y][x] = y * 10 + x;
+    return all[2][3] + all[1][2] + all[0][1];
+}
+static int steps() { int n = 1; int a = n++; int b = n--; int c = --n; return 1000 * a + 100 * b + 10 * c + n; }
+static float shadow(float a) { float sum = 0; { float a = 1; sum += a; } for (int a = 0; a < 2; a++) sum += a; return sum + a + 1.5; }
+static Pair made() { Block all = { { 1, 2 }, { { 5, 6 }, 7 }, 9 }; all.pair.low.y += 2; return all.pair; }
+
+fragment float4 work(float4 at [[position]], const device In &in [[buffer(0)]]) {
+    float a = in.a, b = in.b, c = in.c;
+    float2 v = in.v; float3 p = in.p; float4 q = in.q;
+    int i = in.i, j = in.j; uint u = in.u;
+    int which = int(at.x);
+    float x = 0;
+"
+
+/// The end of a shader that shows the bits of `x`.
+priv const AS_BITS: str = "
+    uint bits = as_type<uint>(x);
+    return float4(uint4(bits >> 16, bits >> 8, bits, bits >> 24) & 255) / 255;
+}
+"
+
+/// The number that has these bits, lowest first.
+priv fn from_bits(low: u8, next: u8, third: u8, high: u8) -> f64 {
+    let bits: u64 = low.to_u64() | next.to_u64() << 8 | third.to_u64() << 16 | high.to_u64() << 24
+    let power: u64 = bits >> 23 & 255
+    let v: f64 = (bits & 0x7f_ffff).to_f64() / 8388608.0
+    // Those that are smaller than all others have no 1 before the point.
+    if power > 0 { v = v + 1.0 }
+    for _ in power..127 { if power > 0 { v = v / 2.0 } else { v = 0.0 } }
+    for _ in 127..power { v = v * 2.0 }
+    if bits >> 31 == 1 { -v } else { v }
+}
+
+/// Draws a row of `wide` pixels with the shader `work`, and gives what each says as its bits.
+priv fn worked(d: ferritin.any.Device, source: str, wide: u64, numbers: [u32], floats: [f32]) -> Vec<f64> needs { ferritin.any.Chip } fails { ferritin.Error } {
+    let s = d.compile_once(source)?
+    defer s.close()
+    let p = d.pipeline(s, "all_of_it", "work", .Bgra8)?
+    defer p.close()
+    let b = d.buffer(numbers.len() * 4)?
+    defer b.close()
+    b.write_indices(0, numbers)?
+    let to = d.target(wide.to_u32(), 1)?
+    defer to.close()
+    let .Some(f) = to.begin(ferritin.Color {})? else { fail ferritin.Error { what: "there was no frame" } }
+    f.use_pipeline(p)
+    f.set_buffer(0, b)
+    f.set_floats(floats)
+    f.draw(0, 3)
+    f.finish()?
+    let all: Vec<u8> = to.read()
+    let out: Vec<f64> = []
+    for i in 0..wide { out.push(from_bits(all[i * 4], all[i * 4 + 1], all[i * 4 + 2], all[i * 4 + 3])) }
+    out
+}
+
+priv fn no_chip_here() -> bool { !(std.os.target() is .Linux | .MacOs | .Windows) }
+
+test "shaders that are written once compute the same with either chip" {
+    if no_chip_here() { return }
+    let all: Vec<Sum> = sums()
+    let source: str = SUMS.clone()
+    for i in 0..all.len() { source.push("    if (which == $i) x = ${all[i].of};\n") }
+    source.push(AS_BITS)
+    // As `In` has them, with nothing in between.
+    let numbers: Vec<u32> = []
+    for x in [2.5f64, -1.25, 0.3, 0.0, 3.0, 4.0, 0.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.1, 0.2, 0.3, 0.4] { numbers.push(bits_of(x)) }
+    for n in [7u32, 0xffff_fffd, 5, 0] { numbers.push(n) }
+    provide { ferritin.any.Chip } {
+        let d = ferritin.any.open()?
+        defer d.close()
+        let out: Vec<f64> = worked(d, source, all.len(), numbers, [0.0f32])?
+        let wrong: str = ""
+        for i in 0..all.len() {
+            let far: f64 = if out[i] > all[i].is { out[i] - all[i].is } else { all[i].is - out[i] }
+            // Chips may round a little, more so for large numbers.
+            let most: f64 = 0.00001 * std.num.max(1.0, if all[i].is < 0.0 { -all[i].is } else { all[i].is })
+            if !(far <= most) { wrong.push("${all[i].of} is ${out[i]} and not ${all[i].is}; ") }
+        }
+        assert wrong == ""
+    }
+}
+
+priv const PLACES: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Inner { packed_float2 r; float t; };
+struct Mixed { float a; float3 p; packed_float3 k; float b; float2 v; float few[2]; Inner inner[2]; float3 last; };
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+fragment float4 work(float4 at [[position]], const device Mixed *all [[buffer(0)]], constant Mixed &one [[buffer(4)]]) {
+    int which = int(at.x) % 24, n = int(at.x) / 24;
+    Mixed m = one;
+    if (n > 0) m = all[n - 1];
+    const float x_of[24] = {
+        m.a, m.p.x, m.p.y, m.p.z, m.k[0], m.k[1], m.k[2], m.b, m.v.x, m.v.y, m.few[0], m.few[1], m.inner[0].r.x, m.inner[0].r.y,
+        m.inner[0].t, m.inner[1].r.x, m.inner[1].r.y, m.inner[1].t, m.last.x, m.last.y, m.last.z,
+        // The same without a copy.
+        one.k.y, all[1].inner[which - 21].r[which - 21], float3(all[1].k).z,
+    };
+    float x = x_of[which];
+"
+
+test "shaders that are written once find everything in a struct where Metal has it" {
+    if no_chip_here() { return }
+    provide { ferritin.any.Chip } {
+        let d = ferritin.any.open()?
+        defer d.close()
+        // Each number says how many come before it. A `Mixed` takes 28, and buffers go on where the others stop.
+        let numbers: Vec<u32> = []
+        for i in 0u64..56 { numbers.push(bits_of((i + 28).to_f64())) }
+        let floats: Vec<f32> = []
+        for i in 0u64..28 { floats.push(i.to_f32()) }
+        let source: str = PLACES.clone()
+        source.push(AS_BITS)
+        let out: Vec<f64> = worked(d, source, 72, numbers, floats)?
+        let at: [f64; 21] = [0.0, 4.0, 5.0, 6.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 24.0, 25.0, 26.0]
+        for i in 0u64..3 {
+            for k in 0u64..21 { assert out[i * 24 + k] == at[k] + (i * 28).to_f64() }
+            assert out[i * 24 + 21] == 9.0
+            assert out[i * 24 + 22] == 56.0 + 20.0
+            assert out[i * 24 + 23] == 56.0 + 10.0
+        }
+    }
+}
+
+/// Shaders that are refused, and why.
+priv fn refused() -> Vec<(str, str)> {
+    [
+        ("", "the shaders have no vertex or fragment function"),
+        ("float f() { return 1; }", "the shaders have no vertex or fragment function"),
+        ("\n\nfragment float4 f() { return 1 }", "line 3 of the shaders: there should be a ; before }"),
+        ("fragment float4 f() { return nope; }", "line 1 of the shaders: nothing is called nope here"),
+        ("fragment float4 f() { return nope(1); }", "line 1 of the shaders: no function is called nope here, or it doesn't work with Vulkan. One of your own has to come before what uses it"),
+        ("fragment float4 f() { half x = 1; return x; }", "line 1 of the shaders: nothing is called half here"),
+        ("fragment float4 f() { float4x4 x; return x[0]; }", "line 1 of the shaders: nothing is called float4x4 here"),
+        ("fragment float4 f() { float3 a = 1; return a; }", "line 1 of the shaders: this is float3, and should be float4"),
+        ("fragment float4 f() { return float3(1) + float2(1); }", "line 1 of the shaders: float3 and float2 don't go together. Convert one of them"),
+        ("fragment float4 f() { int3 a = 1; return float4(a * 0.5, 1); }", "line 1 of the shaders: int3 and float don't go together. Convert one of them"),
+        ("fragment float4 f() { float2 a = 1; return a.z; }", "line 1 of the shaders: float2 has no z"),
+        ("fragment float4 f() { return float4(1, 2, 3); }", "line 1 of the shaders: float4 needs 4 numbers, and here are 3"),
+        ("fragment float4 f() { const float a = 1; a = 2; return a; }", "line 1 of the shaders: this can't be written, only read"),
+        ("fragment float4 f(float4 at [[position]]) { if (at.x > 1) return 1; }", "line 1 of the shaders: f can end without a return"),
+        ("void g(thread float &x) { x = 1; } fragment float4 f() { float2 a = 0; g(a.x); return a.x; }", "line 1 of the shaders: there are no references to a part of float4 and the like"),
+        ("fragment float4 f() { int a = 1, a = 2; return a; }", "line 1 of the shaders: there is already something called a"),
+        ("fragment float4 f(float4 a [[position]]) { int a = 1; return a; }", "line 1 of the shaders: there is already something called a"),
+        ("fragment float4 f() { float float3 = 1; return 1; }", "line 1 of the shaders: nothing can be called float3, as that means something already"),
+        ("struct half4 { float4 at; };", "line 1 of the shaders: nothing can be called half4, as that means something already"),
+        ("fragment float4 f() { return sin(1); }", "line 1 of the shaders: sin doesn't take int"),
+        ("fragment float4 f() { return saturate(1); }", "line 1 of the shaders: saturate needs a float"),
+        ("fragment float4 f() { return max(1, 2.0); }", "line 1 of the shaders: max needs the same kind of numbers, not int and float"),
+        ("fragment float4 f() { return float4(int3(1), 1); }", "line 1 of the shaders: int3 should be converted before it goes into float4"),
+        ("#define X 1", "line 1 of the shaders: of what starts with #, only #include <metal_stdlib> works with Vulkan"),
+        ("kernel void f() {}", "line 1 of the shaders: kernel functions don't work with Vulkan"),
+        ("fragment float4 f(device float *a [[buffer(0)]]) { return a[0]; }", "line 1 of the shaders: with Vulkan, a buffer has to be const"),
+        ("fragment float4 f(const device float *a [[buffer(5)]]) { return a[0]; }", "line 1 of the shaders: there are the buffers 0 to 3, and 4 for set_floats"),
+        ("fragment float4 f(texture2d<float> a [[texture(8)]]) { return a.read(uint2(0)); }", "line 1 of the shaders: there are the textures 0 to 7"),
+        ("struct S { float4 a[9]; }; fragment float4 f(constant S &a [[buffer(4)]]) { return a.a[0]; }", "line 1 of the shaders: S takes 144 bytes, and set_floats has 128"),
+        ("struct S { float a; }; vertex S f() { return { 1 }; }", "line 1 of the shaders: S needs a float4 with [[position]]"),
+        ("constexpr sampler s(address::mirrored_repeat);", "line 1 of the shaders: samplers can't have address::mirrored_repeat with Vulkan. There are filter, mip_filter, and address with clamp_to_edge and repeat"),
+        ("vertex float4 v() { return dfdx(1.0); }", "line 1 of the shaders: dfdx only works in fragment shaders"),
+        ("fragment float4 f() { return 1; /* }", "line 1 of the shaders: this comment has no end"),
+        ("fragment float4 f() { return 1;", "line 1 of the shaders: a } is missing"),
+    ]
+}
+
+test "what shaders that are written once can't have is refused on every system, with its line" {
+    for (source, why) in refused() {
+        let said: str = try { let _ = spirv(source)?; "nothing" } catch { e => e.what }
+        assert said == why
+    }
+}
+
+test "numbers in shaders have the bits that they should" {
+    for (x, bits) in [(0.0f64, 0u32), (1.0, 0x3f80_0000), (-2.5, 0xc020_0000), (0.1, 0x3dcc_cccd), (3.4028234e38, 0x7f7f_ffff), (1e39, 0x7f80_0000), (1e-45, 1), (1.17549435e-38, 0x80_0000)] {
+        assert bits_of(x) == bits
+    }
+}
