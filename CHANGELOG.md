@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-27
 
 - Textures can have smaller copies of themselves, or mipmaps, on macOS, so that they don't flicker where they're drawn small. `texture_with` makes such a texture, with `Extra { smaller: true }`, and `fill_smaller` fills the copies after the texture was written or drawn on. A shader reads them if its sampler has a `mip_filter`. Other textures stay as they were.
 - The same on Windows, with Vulkan, and with `ferritin.any` on macOS and Windows. With Vulkan, the smooth samplers read the copies and mix the two that fit best, and those for the nearest pixel don't. `Device.compile` in `ferritin.any` says how a shader chooses on each system.
