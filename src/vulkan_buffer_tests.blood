@@ -248,7 +248,7 @@ test "a texture can have depth to be drawn on, with Vulkan" {
         defer b.close()
         b.write_floats(0, vk_block(-1.0f32, 3.0f32, 0.25f32, 1.0f32, 0.0f32, 0.0f32))?
         b.write_floats(96, vk_block(-1.0f32, 3.0f32, 0.75f32, 0.0f32, 0.0f32, 1.0f32))?
-        for (format, texture) in [(Format.Bgra8, TextureFormat.Bgra8), (.Bgra8Srgb, .Bgra8Srgb)] {
+        for (format, texture) in [(Format.Bgra8, TextureFormat.Bgra8), (.Bgra8Srgb, .Bgra8Srgb), (.Rgba16Float, .Rgba16Float)] {
             let p = d.pipeline_with_depth(VK_BUFFER_SHADERS, "corner", "paint", format, Depth {})?
             defer p.close()
             let t = d.texture_with_depth(300, 200, texture)?
@@ -265,6 +265,5 @@ test "a texture can have depth to be drawn on, with Vulkan" {
         for format in [TextureFormat.R8, .Rg16] {
             assert (try { d.texture_with_depth(4, 4, format)?.close(); "" } catch { Error { what } => what }) == "a texture of ${texture_name(format)} can't be drawn on"
         }
-        assert (try { d.texture_with_depth(4, 4, .Rgba16Float)?.close(); "" } catch { Error { what } => what }) == "Vulkan has no textures of Rgba16Float here so far"
     }
 }

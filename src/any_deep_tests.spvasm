@@ -1,0 +1,100 @@
+; The shaders in any_deep_tests.blood, which has them as numbers: spirv-as --target-env vulkan1.1 makes those. Metal's are there
+; too.
+; `all_of_it` covers the picture. `number` is handed a part of a pixel, from 0 to 3, and how often to take it. It multiplies that
+; part of texture 0 by it, and paints the whole number nearest to that: its lowest 8 bits as the blue, the next as the green, and
+; those after that as the red.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %all "all_of_it" %index %out
+OpEntryPoint Fragment %number "number" %place %color
+OpExecutionMode %number OriginUpperLeft
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %out BuiltIn Position
+OpDecorate %place BuiltIn FragCoord
+OpDecorate %color Location 0
+OpDecorate %Want Block
+OpMemberDecorate %Want 0 Offset 0
+OpMemberDecorate %Want 1 Offset 4
+OpDecorate %t0 DescriptorSet 0
+OpDecorate %t0 Binding 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%v2 = OpTypeVector %float 2
+%v4 = OpTypeVector %float 4
+%i2 = OpTypeVector %int 2
+%three = OpConstant %uint 3
+%corners = OpTypeArray %v4 %three
+%Want = OpTypeStruct %float %float
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%in_int = OpTypePointer Input %int
+%in_v4 = OpTypePointer Input %v4
+%out_v4 = OpTypePointer Output %v4
+%push_Want = OpTypePointer PushConstant %Want
+%push_float = OpTypePointer PushConstant %float
+%is_image = OpTypePointer UniformConstant %image
+%fn_corners = OpTypePointer Function %corners
+%fn_v4 = OpTypePointer Function %v4
+%i0 = OpConstant %int 0
+%i1 = OpConstant %int 1
+%u8 = OpConstant %uint 8
+%u16 = OpConstant %uint 16
+%u255 = OpConstant %uint 255
+%f0 = OpConstant %float 0
+%f1 = OpConstant %float 1
+%f3 = OpConstant %float 3
+%n1 = OpConstant %float -1
+%half = OpConstant %float 0.5
+%f255 = OpConstant %float 255
+%a = OpConstantComposite %v4 %n1 %n1 %f0 %f1
+%b = OpConstantComposite %v4 %f3 %n1 %f0 %f1
+%c = OpConstantComposite %v4 %n1 %f3 %f0 %f1
+%abc = OpConstantComposite %corners %a %b %c
+%index = OpVariable %in_int Input
+%out = OpVariable %out_v4 Output
+%place = OpVariable %in_v4 Input
+%color = OpVariable %out_v4 Output
+%want = OpVariable %push_Want PushConstant
+%t0 = OpVariable %is_image UniformConstant
+%all = OpFunction %void None %fn
+%l1 = OpLabel
+%table = OpVariable %fn_corners Function %abc
+%i = OpLoad %int %index
+%p = OpAccessChain %fn_v4 %table %i
+%at = OpLoad %v4 %p
+OpStore %out %at
+OpReturn
+OpFunctionEnd
+%number = OpFunction %void None %fn
+%l2 = OpLabel
+%where = OpLoad %v4 %place
+%flat = OpVectorShuffle %v2 %where %where 0 1
+%pixel = OpConvertFToS %i2 %flat
+%t = OpLoad %image %t0
+%read = OpImageFetch %v4 %t %pixel Lod %i0
+%part_p = OpAccessChain %push_float %want %i0
+%part_f = OpLoad %float %part_p
+%part = OpConvertFToU %uint %part_f
+%often_p = OpAccessChain %push_float %want %i1
+%often = OpLoad %float %often_p
+%one = OpVectorExtractDynamic %float %read %part
+%more = OpFMul %float %one %often
+%up = OpFAdd %float %more %half
+%n = OpConvertFToU %uint %up
+%n16 = OpShiftRightLogical %uint %n %u16
+%n8 = OpShiftRightLogical %uint %n %u8
+%high = OpBitwiseAnd %uint %n16 %u255
+%middle = OpBitwiseAnd %uint %n8 %u255
+%low = OpBitwiseAnd %uint %n %u255
+%high_f = OpConvertUToF %float %high
+%middle_f = OpConvertUToF %float %middle
+%low_f = OpConvertUToF %float %low
+%high_c = OpFDiv %float %high_f %f255
+%middle_c = OpFDiv %float %middle_f %f255
+%low_c = OpFDiv %float %low_f %f255
+%all_c = OpCompositeConstruct %v4 %high_c %middle_c %low_c %f1
+OpStore %color %all_c
+OpReturn
+OpFunctionEnd

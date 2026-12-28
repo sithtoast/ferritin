@@ -133,6 +133,7 @@ none:
     to vkGetDeviceQueue
     to vkGetFenceStatus
     to vkGetImageMemoryRequirements
+    to vkGetPhysicalDeviceFormatProperties
     to vkGetPhysicalDeviceMemoryProperties
     to vkGetPhysicalDeviceProperties
     to vkGetPhysicalDeviceQueueFamilyProperties

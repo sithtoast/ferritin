@@ -199,8 +199,8 @@ test "with either chip, a texture that's drawn on can have smaller copies, also 
         let from = d.texture(2, 1, .Bgra8)?
         defer from.close()
         from.write_colors([0xffff_0000u32, 0xff00_0000])?
-        for (format, depth) in [(TextureFormat.Bgra8, false), (.Bgra8, true), (.Bgra8Srgb, false), (.Bgra8Srgb, true)] {
-            let drawn: Format = if format is .Bgra8 { .Bgra8 } else { .Bgra8Srgb }
+        for (format, depth) in [(TextureFormat.Bgra8, false), (.Bgra8, true), (.Bgra8Srgb, false), (.Bgra8Srgb, true), (.Rgba16Float, false), (.Rgba16Float, true)] {
+            let drawn: Format = match format { .Bgra8 => .Bgra8, .Bgra8Srgb => .Bgra8Srgb, _ => .Rgba16Float }
             let p = d.pipeline_with(s, "all_of_it", "near", drawn, How { depth: if depth { .Some(Depth {}) } else { .None } })?
             defer p.close()
             let t = d.texture_with(64, 32, format, Extra { depth, smaller: true })?
@@ -220,7 +220,6 @@ test "with either chip, a texture that's drawn on can have smaller copies, also 
             assert vk_pixel(all, 2, 1, 0) == (0, 0, 0, 255)
         }
         assert (try { d.texture_with(4, 4, .R8, Extra { depth: true, smaller: true })?.close(); "" } catch { e => e.what }) == "a texture of R8 can't be drawn on"
-        assert (try { d.texture_with(4, 4, .Rgba16Float, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("ferritin.any has no textures of")
         assert (try { d.texture_with(0, 4, .R8, Extra { smaller: true })?.close(); "" } catch { e => e.what }).starts_with("a texture can't be")
     }
 }
@@ -275,13 +274,19 @@ test "with either chip, every format can have smaller copies, and so can every s
     provide { any.Chip } {
         let d = any.open()?
         defer d.close()
-        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb] {
+        for format in [TextureFormat.R8, .Rg8, .Bgra8, .Bgra8Srgb, .R16, .Rg16, .Rgba16Float] {
             let t = d.texture_with(2, 2, format, Extra { smaller: true })?
             defer t.close()
-            // The upper two pixels are full, and the lower two are empty.
-            let bytes: Vec<u8> = Vec.filled(4 * format.pixel_bytes(), 0u8)
-            for i in 0..2 * format.pixel_bytes() { bytes[i] = 255 }
-            t.write(bytes)?
+            // The upper two pixels are full, and the lower two are empty. 0x3c00 is 1.0.
+            if format is .Rgba16Float {
+                let halves: Vec<u16> = Vec.filled(16, 0u16)
+                for i in 0u64..8 { halves[i] = 0x3c00 }
+                t.write_shorts(halves)?
+            } else {
+                let bytes: Vec<u8> = Vec.filled(4 * format.pixel_bytes(), 0u8)
+                for i in 0..2 * format.pixel_bytes() { bytes[i] = 255 }
+                t.write(bytes)?
+            }
             t.fill_smaller()?
             assert is_near(any_small_one(d, t, "mixed", 1, 1, 0, 0)?.2, 128)
         }

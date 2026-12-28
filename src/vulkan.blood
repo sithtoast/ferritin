@@ -81,6 +81,8 @@ priv struct VkNeeds { size: u64 = 0, align: u64 = 0, kinds: u32 = 0 }
 priv const VK_BGRA8: u32 = 44
 /// The same, which the chip turns from light into sRGB.
 priv const VK_BGRA8_SRGB: u32 = 50
+/// Red, green, blue and alpha as numbers of 16 bits with a fraction.
+priv const VK_RGBA16_FLOAT: u32 = 97
 /// Depth, as a float of 32 bits.
 priv const VK_DEPTH: u32 = 126
 /// Version 1.1, where pictures can be drawn from the bottom up.
@@ -127,6 +129,10 @@ pub shareable extern service Vulkan {
     @target(os: "linux", os: "windows")
     priv fn put_bytes(to: u64, @ptr from: [u8], size: u64) -> u64 = "memcpy"
     @target(os: "linux", os: "windows")
+    priv fn put_shorts(to: u64, @ptr from: [u16], size: u64) -> u64 = "memcpy"
+    @target(os: "linux", os: "windows")
+    priv fn put_samples(to: u64, @ptr from: [i16], size: u64) -> u64 = "memcpy"
+    @target(os: "linux", os: "windows")
     priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
     @target(os: "linux", os: "windows")
     priv fn get_words(@ptr mut to: [u64], from: u64, size: u64) -> u64 = "memcpy"
@@ -143,6 +149,9 @@ pub shareable extern service Vulkan {
     priv fn families(chip: u64, mut count: u32, @ptr mut six_each: [u32]) = "ferritin_vkGetPhysicalDeviceQueueFamilyProperties"
     @target(os: "linux", os: "windows")
     priv fn memories(chip: u64, @ptr mut all: [u32]) = "ferritin_vkGetPhysicalDeviceMemoryProperties"
+    /// What a chip can do with a format: with pictures in rows, with those that it keeps as it likes, and with buffers.
+    @target(os: "linux", os: "windows")
+    priv fn format_about(chip: u64, format: u32, @ptr mut all: [u32]) = "ferritin_vkGetPhysicalDeviceFormatProperties"
     @target(os: "linux", os: "windows")
     priv fn create_device(chip: u64, info: VkDeviceInfo, none: u64, mut device: u64) -> i32 = "ferritin_vkCreateDevice"
     @target(os: "linux", os: "windows")
@@ -438,7 +447,7 @@ priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64
 /// `most` is what `most_pixels` says. `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what
 /// the first four sets and the other four hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing`
 /// are what frames have where they weren't given one: drivers crash on what isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 6], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 8], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
 /// How to draw: a vertex and a fragment shader, for one format, which is Vulkan's number, and for
 /// frames with depth or without. Release it with `close`, but not while a frame that uses it is unfinished.
 pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool }
@@ -501,7 +510,7 @@ pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
     let room: u64 = Vulkan.room(VK_ROOM + VK_LINE + 8)
     if room == 0 { fail Error { what: "there was no memory" } }
     let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 197], VK_LINE + 8)
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 6], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 8], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -555,7 +564,7 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     vk_check(Vulkan.create_layout(device, VkLayoutInfo { set_count: 8, sets, pushes }, 0, mut d.base.layout), "say what shaders are handed")?
 
     for depth in [false, true] {
-        for (kind, format, end) in [(VK_MEMORY, VK_BGRA8, 6u32), (VK_WINDOW, VK_BGRA8, 1000001002), (VK_LIGHT, VK_BGRA8_SRGB, 6)] {
+        for (kind, format, end) in [(VK_MEMORY, VK_BGRA8, 6u32), (VK_WINDOW, VK_BGRA8, 1000001002), (VK_LIGHT, VK_BGRA8_SRGB, 6), (VK_BRIGHT, VK_RGBA16_FLOAT, 6)] {
             let one: u64 = 0
             vk_say_pass(d.base, format, end, depth, mut one)?
             d.passes[vk_pass(kind, depth)] = one
@@ -570,13 +579,20 @@ priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
     d.base.nothing = d.nothing.set
 }
 
-// The kinds of passes: for pictures in memory and textures of `Bgra8`, for a window, and for textures of `Bgra8Srgb`.
+// The kinds of passes: for pictures in memory and textures of `Bgra8`, for a window, and for textures of `Bgra8Srgb` and of
+// `Rgba16Float`.
 priv const VK_MEMORY: u64 = 0
 priv const VK_WINDOW: u64 = 1
 priv const VK_LIGHT: u64 = 2
+priv const VK_BRIGHT: u64 = 3
 
 /// Where a pass is in `VkDevice.passes`. The first two take the same pipelines.
-priv fn vk_pass(kind: u64, depth: bool) -> u64 { if depth { kind + 3 } else { kind } }
+priv fn vk_pass(kind: u64, depth: bool) -> u64 { if depth { kind + 4 } else { kind } }
+
+/// Vulkan's number for what a pipeline draws on, and the kind of pass that takes it.
+priv fn vk_drawn_on(format: Format) -> (u32, u64) {
+    match format { .Bgra8 => (VK_BGRA8, VK_MEMORY), .Bgra8Srgb => (VK_BGRA8_SRGB, VK_LIGHT), .Rgba16Float => (VK_RGBA16_FLOAT, VK_BRIGHT) }
+}
 
 /// Says how a picture of `format` begins and ends: ready to be copied (6), or to be shown (1000001002).
 priv fn vk_say_pass(base: VkBase, format: u32, end: u32, depth: bool, mut pass: u64) needs { Vulkan } fails { Error } {
@@ -781,7 +797,6 @@ pub fn VkDevice.pipeline_with_depth(d: VkDevice, spirv: [u32], vertex: str, frag
 /// The same, with all that can be chosen, such as to draw what can be seen through.
 pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: str, format: Format, how: How) -> VkPipeline needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
-    if format is .Rgba16Float { fail Error { what: "Vulkan doesn't draw on Rgba16Float here so far" } }
     if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
     if !vk_has(spirv, 0, vertex) { fail Error { what: "there is no vertex shader called $vertex" } }
     if !vk_has(spirv, 4, fragment) { fail Error { what: "there is no fragment shader called $fragment" } }
@@ -830,12 +845,13 @@ pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: 
     look[7] = nearer
     let deep: bool = how.depth is .Some(_)
     let depth: u64 = if deep { Vulkan.put_ints(room + 704, look, 104) } else { 0 }
-    let pass: u64 = d.passes[vk_pass(if format is .Bgra8 { VK_MEMORY } else { VK_LIGHT }, deep)]
+    let (number, kind) = vk_drawn_on(format)
+    let pass: u64 = d.passes[vk_pass(kind, deep)]
     let raw: u64 = 0
     let result: i32 = Vulkan.create_pipeline(device, 0, 1, VkPipelineInfo { stages, corners, shapes, view, fill, samples, depth, blend, changes, layout: d.base.layout, pass }, 0, mut raw)
     Vulkan.destroy_module(device, module, 0)
     vk_check(result, "compile the shaders")?
-    VkPipeline { raw, base: d.base, format: if format is .Bgra8 { VK_BGRA8 } else { VK_BGRA8_SRGB }, deep }
+    VkPipeline { raw, base: d.base, format: number, deep }
 }
 
 /// Puts `name` at `to`, with a 0 after it.

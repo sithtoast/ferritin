@@ -102,6 +102,7 @@ table:
     vk vkGetDeviceQueue
     vk vkGetFenceStatus
     vk vkGetImageMemoryRequirements
+    vk vkGetPhysicalDeviceFormatProperties
     vk vkGetPhysicalDeviceMemoryProperties
     vk vkGetPhysicalDeviceProperties
     vk vkGetPhysicalDeviceQueueFamilyProperties
