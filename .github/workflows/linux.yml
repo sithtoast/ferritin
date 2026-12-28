@@ -1,0 +1,43 @@
+# Tests Vulkan and `ferritin.any` on Linux on x86-64 with each push. There's no graphics chip there: Mesa's Vulkan draws with
+# the processor, so this can't tell how a real one does. It also fails if Vulkan's validation layer has something to say.
+name: Vulkan on Linux
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: anomalyco/blood/.github/actions/setup-blood@41b020de0f8213cccfbd1d538d937ca0eb4b9c1a # v0.0.24
+        with:
+          # The one that README.md names.
+          version: "0.0.22"
+      - name: Install Vulkan and an X server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 libxcb1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers xauth xvfb
+      - name: See what Vulkan there is
+        shell: bash
+        run: |
+          xvfb-run -a vulkaninfo --summary | tee "$RUNNER_TEMP/vulkan.txt"
+          # Without these the tests would fail for another reason, or the layer would say nothing.
+          grep -q llvmpipe "$RUNNER_TEMP/vulkan.txt"
+          grep -q VK_LAYER_KHRONOS_validation "$RUNNER_TEMP/vulkan.txt"
+      - name: Test
+        shell: bash
+        env:
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+        run: |
+          xvfb-run -a blood test src/any*_tests.blood src/vulkan*_tests.blood --show-output 2>&1 | tee "$RUNNER_TEMP/test.txt"
+          if grep -qE 'Validation (Error|Warning)|VUID-|UNASSIGNED-' "$RUNNER_TEMP/test.txt"; then
+            echo "::error::The tests pass, but Vulkan's validation layer has something to say."
+            exit 1
+          fi

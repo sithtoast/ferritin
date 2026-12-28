@@ -351,6 +351,8 @@ On Linux, only the tests for Vulkan and `ferritin.any` can pass, as the others n
 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation xvfb-run blood test src/any*_tests.blood src/vulkan*_tests.blood --show-output
 ```
 
+GitHub does that with each push, on x86-64, where Mesa's Vulkan draws with the processor.
+
 `tools/check` does more: it's for the Mac, and also builds the examples, compiles for Linux and Windows, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
 
 ## Versions

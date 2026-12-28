@@ -14,5 +14,5 @@
 - After a change, run `MTL_DEBUG_LAYER=1 blood test` and `blood lint`, and before a push `tools/check`, which also builds the examples and a project that fetches this. After one to `src/window.blood` or `Surface`, also open an example, and check closing it, Quit, resizing, minimizing and hiding. After one to what Vulkan does, run its tests on Windows and Linux with the validation layer, as README.md says.
 - After a change to how textures are written, also time it: a picture for each frame shouldn't cost more than copying it does.
 - Add what a user would notice to CHANGELOG.md, under **Unreleased**, in the same commit.
-- `.github/workflows/blood.yml` runs `tools/check` each day with the newest Blood and with the one that README.md names. When README.md names another, change `KNOWN` there too.
+- `.github/workflows/blood.yml` runs `tools/check` each day with the newest Blood and with the one that README.md names. When README.md names another, change `KNOWN` there too, and `version` in `linux.yml`, which tests Vulkan on Linux with each push.
 - To release: move Unreleased under a new version and date, set the same version in `package.blood` and in README.md's example, commit, and tag it `vX.Y.Z`. Until 1.0, the middle number goes up if a program that uses this has to change. There are no build numbers. Commit, push and release only when asked.
