@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 - 2026-12-28
 
 - Shaders that are written once can do more, with `compile_once` and `ferritin.shading.spirv`:
   - Buffers can be handed to functions, and read from any place and as another type, as in `(const device Thing *)(buffer + 8)`.
