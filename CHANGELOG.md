@@ -6,6 +6,7 @@
 - `open` and `open_vulkan` pass over chips that can't draw, and only take a driver that draws with the processor if there's no chip. Until now they took the first that Vulkan had, whatever it was.
 - With Vulkan, `Surface.begin` takes how many milliseconds it may wait for the display, as in `surface.begin(color, 100)`. On Linux, a window that nobody can see could hold up a program for a second each time. Without that number it waits up to a second as before, and on macOS always.
 - Real graphics chips have drawn on Linux: all tests passed on one from AMD and one from Intel.
+- The example `waits` lists the graphics chips, and measures how long a window's pictures keep a program waiting.
 
 ## 0.3.4 - 2026-12-28
 

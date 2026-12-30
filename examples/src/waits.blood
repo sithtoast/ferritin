@@ -1,0 +1,48 @@
+/// Lists the graphics chips. Given the number of a window that another program has, how many milliseconds to wait for a picture, and
+/// the number of a chip from the list, it also draws in that window for 40 seconds, and says each second how many pictures there
+/// were and how long the longest `begin` and `finish` took: `./waits 29360135 100 0`.
+namespace ferritin.examples.waits
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let words: Vec<str> = std.os.args()
+    provide { ferritin.any.Chip } {
+        try {
+            let all = ferritin.any.find_chips()?
+            for i in 0..all.len() { std.sys.Stdio.eprintln("chip $i: ${all[i].name}, ${all[i].kind}, maker ${all[i].maker}, model ${all[i].model}") }
+            if words.len() == 3 {
+                let chip: u64 = std.text.parse_u64(words[2]) ?? 0
+                draw(all[chip], std.text.parse_u64(words[0]) ?? 0, std.text.parse_u64(words[1]) ?? 1000)?
+            }
+            0
+        } catch { e => { std.sys.Stdio.eprintln("waits: ${e.what}"); 1 } }
+    }
+}
+
+priv fn draw(chip: ferritin.ChipInfo, window: u64, patience: u64) needs { ferritin.any.Chip, std.sys.Clock, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open_on(chip)?
+    defer device.close()
+    let surface = device.surface(window)?
+    defer surface.close()
+    std.sys.Stdio.eprintln("drawing with ${device.name()}, patience $patience ms")
+    let start: u64 = std.sys.Clock.now()
+    for second in 1u64..41 {
+        let (some, none, longest, finish): (u64, u64, u64, u64) = (0, 0, 0, 0)
+        while std.sys.Clock.now() - start < second * 1_000_000_000 {
+            let before: u64 = std.sys.Clock.now()
+            let got: u64 = before
+            if surface.begin(ferritin.Color { r: (some % 60).to_f64() / 60.0, g: 0.3, b: 0.5 }, patience)? is .Some(frame) {
+                got = std.sys.Clock.now()
+                frame.finish()?
+                finish = std.num.max(finish, std.sys.Clock.now() - got)
+                some += 1
+            } else {
+                got = std.sys.Clock.now()
+                none += 1
+                // Without a size it answers at once.
+                if got - before < 1_000_000 { std.sys.Clock.sleep(std.time.millis(5)) }
+            }
+            longest = std.num.max(longest, got - before)
+        }
+        std.sys.Stdio.eprintln("second $second: $some pictures, $none without, longest begin ${longest / 1_000_000} ms, longest finish ${finish / 1_000_000} ms")
+    }
+}

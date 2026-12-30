@@ -314,10 +314,11 @@ while window.poll() {
 This is the newest part of the experiment. With 0.3.4, all tests for Linux passed on a PC with Fedora 45, on an AMD Radeon RX 7900 XTX and on the graphics of an Intel Arrow Lake processor, with nothing to say from Vulkan's validation layer. Bloodamp, a player that draws with Ferritin, showed its films with both, under GNOME on Wayland. With an NVIDIA GeForce RTX 5070 Ti the tests haven't run, but Bloodamp and Blibbed did, on CachyOS with KDE on Wayland. On ARM64 it was only tried on Ubuntu 26.04 with Mesa's Vulkan that draws with the processor.
 
 - `ferritin.any.open` and `open_vulkan` need a driver for Vulkan, and `libvulkan.so.1`. Without those they fail, and the program can draw in another way.
-- A window that others cover, or that is minimized, may get only a picture a second, and nobody tells the program that it's hidden. `surface.begin` then waits for up to a second. If your program has more to do than to draw, such as to play sound, say how many milliseconds it may take, as in `surface.begin(color, 100)`, and try again later if there's no picture. macOS doesn't go by that, and always takes up to a second.
+- A window that others cover, or that is minimized, may get only a picture a second, as it does under GNOME, and `surface.begin` then waits for up to a second. Nobody tells the program that its window is covered. If it's minimized, the desktop may say so with `_NET_WM_STATE_HIDDEN`, but Ferritin doesn't look at that. If your program has more to do than to draw, such as to play sound, say how many milliseconds it may take, as in `surface.begin(color, 100)`, and try again later if there's no picture. macOS doesn't go by that, and always takes up to a second.
 - `surface(window)` draws in a window of X11 that your program opened, however it did that: all it needs is the window's number. Ferritin has a connection of its own to the X server, through `libxcb.so.1`, so the server has to have heard of the window first. It has once it answered your program something else, as `XSync` makes sure.
 - The window needs the screen's usual colours, as one has that takes them from its parent. Give it a child window if your program may want to go back to drawing by itself.
-- There is no picture while the window is hidden, or once it's gone.
+- There is no picture before your program shows the window, while it has hidden it again, or once it's gone.
+- If the window flashes while someone resizes it, that can be its own background, which the X server paints until the next picture is there. Open it without a background, and with a bit gravity of north-west, so that what's in it stays.
 - `device.window` fails: Ferritin opens no windows on Linux yet, and hears no keys and no mouse. It doesn't draw in windows of Wayland itself either.
 - Mesa's Vulkan that draws with the processor doesn't wait for the display, so a loop runs as fast as it can. `device.info().kind` is `.Processor` then, and your program may well draw faster by itself. `open` only takes such a driver if there's no chip.
 - On ARM64 it takes GNU's linker, which says that it's `skipping incompatible` what is for x86-64. That's fine. LLVM's `lld` stops there instead, and `--lto full` needs that one. On x86-64 either should do.
@@ -328,6 +329,8 @@ This is the newest part of the experiment. With 0.3.4, all tests for Linux passe
 blood build ferritin.examples.guest.main -o guest
 ./guest 0x1c00007
 ```
+
+[Another](examples/src/waits.blood) lists the graphics chips. Given a window's number in decimal, how many milliseconds to wait and the number of a chip, as in `./waits 29360135 100 0`, it also draws there for 40 seconds, and says how long `begin` and `finish` took.
 
 ## What it can't do yet
 
