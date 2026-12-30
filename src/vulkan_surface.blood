@@ -196,8 +196,9 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
 /// if that wasn't enough, while the window has no size, once it's gone, and now and then when it changes: what should be shown
 /// then has to be drawn again later.
 ///
-/// A window that nobody can see may get only a picture a second on Linux, without anyone saying that it's hidden. A program that has
-/// more to do than to draw gives this less patience, such as 100, and tries again later when there's none.
+/// A window that nobody can see may get only a picture a second on Linux. Nobody says that it's covered, and this doesn't look at
+/// whether the desktop says that it's minimized, in `_NET_WM_STATE`. A program that has more to do than to draw gives this less
+/// patience, such as 100, and tries again later when there's none.
 ///
 /// If the chip is still busy with the picture before, that's waited for first, with the same patience.
 pub fn VkSurface.begin(mut s: VkSurface, clear: Color, patience: u64 = 1000) -> Option<VkFrame> needs { Vulkan } fails { Error } {

@@ -464,13 +464,14 @@ pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Chip } { if !ferri
 /// moment from what the program knows of its window. It waits until the display is ready for one, up to `patience` milliseconds. More
 /// than a second counts as one, and macOS always takes up to a second, as nobody can tell it how long to wait.
 ///
-/// There is none if that wasn't enough, while there's no size, on Linux while the window is hidden, and now and then otherwise. A program
-/// that only draws when something has changed has to try that again later.
+/// There is none if that wasn't enough, while there's no size, on Linux while the program has the window hidden, and now and then
+/// otherwise. A program that only draws when something has changed has to try that again later.
 ///
 /// With Vulkan, it first waits for the chip if that's still busy with a picture from before, for as long again at most.
 ///
-/// On Linux, a window that others cover or that is minimized may get only a picture a second, without anyone saying so. A program that has
-/// more to do than to draw, such as to play sound, gives this less patience, such as 100.
+/// On Linux, a window that others cover or that is minimized may get only a picture a second. Nobody says that it's covered, and this
+/// doesn't look at whether the desktop says that it's minimized. A program that has more to do than to draw, such as to play sound,
+/// gives this less patience, such as 100.
 pub fn Surface.begin(mut s: Surface, clear: ferritin.Color, patience: u64 = 1000) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
     if ferritin.with_vulkan() {
         let .Some(f) = s.vk.begin(clear, patience)? else { return .None }
