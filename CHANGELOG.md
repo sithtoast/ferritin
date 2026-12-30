@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- On a PC with several graphics chips, a program can choose: `ferritin.any.find_chips` gives them all, with the name, kind and maker of each, and `open_on` opens one. `Device.info` says which one a device is. With Vulkan by itself, these are `find_vulkan_chips`, `open_vulkan_on` and `VkDevice.info`.
+- `open` and `open_vulkan` pass over chips that can't draw, and only take a driver that draws with the processor if there's no chip. Until now they took the first that Vulkan had, whatever it was.
+- With Vulkan, `Surface.begin` takes how many milliseconds it may wait for the display, as in `surface.begin(color, 100)`. On Linux, a window that nobody can see could hold up a program for a second each time. Without that number it waits up to a second as before, and on macOS always.
+- Real graphics chips have drawn on Linux: all tests passed on one from AMD and one from Intel.
+
 ## 0.3.4 - 2026-12-28
 
 - Shaders that are written once can do more, with `compile_once` and `ferritin.shading.spirv`:

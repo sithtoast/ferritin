@@ -776,7 +776,7 @@ test "with either chip, pictures and textures are as wide or high as it says, to
 }
 
 /// Draws on surfaces for `window`, whose size is `inside`, in the thread that this is called in, and says what went wrong.
-priv fn any_on_surfaces(window: u64, inside: (u32, u32)) -> str needs { any.Chip } {
+priv fn any_on_surfaces(window: u64, inside: (u32, u32), patience: u64 = 1000) -> str needs { any.Chip } {
     try {
         let d = any.open()?
         defer d.close()
@@ -792,9 +792,11 @@ priv fn any_on_surfaces(window: u64, inside: (u32, u32)) -> str needs { any.Chip
             // With Vulkan it's as big as the window, whatever this says.
             let size: (u32, u32) = if with_vulkan() { inside } else { (64, 48) }
             let drawn: u64 = 0
-            for _ in 0..10u64 {
+            // With no patience at all, most tries can come too soon.
+            for _ in 0..(if patience < 100 { 1_000_000u64 } else { 10 }) {
+                if drawn == 10 { break }
                 s.resize(64, 48)
-                if s.begin(Color {})? is .Some(f) {
+                if s.begin(Color {}, patience)? is .Some(f) {
                     let got: (u32, u32) = f.size()
                     f.use_pipeline(p)
                     f.set_floats([0.0f32, 1.0, 0.0, 1.0, 0.5])
@@ -816,7 +818,7 @@ test "either chip draws in a window that the program has, in its thread and in a
         let its = vk_a_window(200, 150)?
         defer vk_test_close(its)
         let (window, inside) = (its.raw, vk_test_inside(its))
-        assert any_on_surfaces(window, inside) == ""
+        for patience in [1000u64, 0, 100, std.u64.MAX] { assert any_on_surfaces(window, inside, patience) == "" }
         let started = std.sync.WaitFlag.new()
         defer started.close()
         let done = std.sync.Atomic.new(false)
@@ -832,5 +834,27 @@ test "either chip draws in a window that the program has, in its thread and in a
             while std.os.target() is .Windows && !done.load(.SeqCst) { vk_hear_messages() }
             assert t.join_ok() == ""
         }
+    }
+}
+
+test "either system says which graphics chips there are, and opens the one that's chosen" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let all = any.find_chips()?
+        assert !all.is_empty() && (with_vulkan() || all.len() == 1 && all[0].kind == .Shared)
+        let first = any.open()?
+        assert first.info() == all[0]
+        first.close()
+        for chip in all {
+            let d = any.open_on(chip)?
+            defer d.close()
+            assert d.info() == chip && d.name() == chip.name && !chip.name.is_empty()
+            let t = d.target(2, 2)?
+            defer t.close()
+            if t.begin(Color { g: 1.0 })? is .Some(f) { f.finish()? }
+            assert vk_pixel(t.read(), 2, 1, 1) == (0, 255, 0, 255)
+        }
+        let gone = ChipInfo { name: "Nobody's", kind: .Card }
+        assert (try { any.open_on(gone)?.close(); "" } catch { Error { what } => what }) == "the graphics chip Nobody's is no longer there"
     }
 }

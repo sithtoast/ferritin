@@ -305,19 +305,21 @@ while window.poll() {
 - Pictures and textures can be as wide and as high as `device.most_pixels()` says: 16384 on macOS and with nearly every chip elsewhere, and at least 4096.
 - If your program has a window of its own, use `device.surface(window)` in place of `device.window`. On Windows `window` is its `HWND`, and on Linux the number of a window of X11. On macOS it isn't looked at: there, give `surface.layer()` to a view of yours with `setLayer:`, then send that `setWantsLayer:`, both in the program's first thread. Call `surface.resize(w, h)` before each frame, which only macOS needs, with the view's `bounds` times the window's `backingScaleFactor`, as it counts pixels and not points. Draw by the size that the frame says. Its messages, keys and mouse stay with your program.
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
+- `open` takes the first graphics chip. A PC can have several, such as a card and what's in the processor: `ferritin.any.find_chips()` gives them all, with the name, the kind and the maker of each, and `ferritin.any.open_on(chip)` opens the one you choose. `device.info()` says which one it is. macOS has one.
 - Any thread can draw, but only one at a time with the same device and what's made from it. Blood doesn't lend them to a `fork`: make them in there, send them through a `std.sync.Channel`, or keep them in a `std.sync.Mutex`. Only `device.window` is for the program's first.
 - There's no `set_bytes` or `write_at`. For those, use `ferritin.Device` on macOS.
 
 ### Linux
 
-This is the newest part of the experiment. It was tried on Ubuntu 26.04 on ARM64 with Blood 0.0.23, in windows of an X server and of Xwayland, but only with Mesa's Vulkan that draws with the processor. On x86-64 only the tests have run, on Ubuntu 24.04, and no real graphics chip has tried it yet.
+This is the newest part of the experiment. With 0.3.4, all tests for Linux passed on a PC with Fedora 45, on an AMD Radeon RX 7900 XTX and on the graphics of an Intel Arrow Lake processor, with nothing to say from Vulkan's validation layer. Bloodamp, a player that draws with Ferritin, showed its films with both, under GNOME on Wayland. With an NVIDIA GeForce RTX 5070 Ti the tests haven't run, but Bloodamp and Blibbed did, on CachyOS with KDE on Wayland. On ARM64 it was only tried on Ubuntu 26.04 with Mesa's Vulkan that draws with the processor.
 
 - `ferritin.any.open` and `open_vulkan` need a driver for Vulkan, and `libvulkan.so.1`. Without those they fail, and the program can draw in another way.
+- A window that others cover, or that is minimized, may get only a picture a second, and nobody tells the program that it's hidden. `surface.begin` then waits for up to a second. If your program has more to do than to draw, such as to play sound, say how many milliseconds it may take, as in `surface.begin(color, 100)`, and try again later if there's no picture. macOS doesn't go by that, and always takes up to a second.
 - `surface(window)` draws in a window of X11 that your program opened, however it did that: all it needs is the window's number. Ferritin has a connection of its own to the X server, through `libxcb.so.1`, so the server has to have heard of the window first. It has once it answered your program something else, as `XSync` makes sure.
 - The window needs the screen's usual colours, as one has that takes them from its parent. Give it a child window if your program may want to go back to drawing by itself.
 - There is no picture while the window is hidden, or once it's gone.
 - `device.window` fails: Ferritin opens no windows on Linux yet, and hears no keys and no mouse. It doesn't draw in windows of Wayland itself either.
-- Mesa's Vulkan that draws with the processor doesn't wait for the display, so a loop runs as fast as it can. `name` says `llvmpipe` then, and your program may well draw faster by itself.
+- Mesa's Vulkan that draws with the processor doesn't wait for the display, so a loop runs as fast as it can. `device.info().kind` is `.Processor` then, and your program may well draw faster by itself. `open` only takes such a driver if there's no chip.
 - On ARM64 it takes GNU's linker, which says that it's `skipping incompatible` what is for x86-64. That's fine. LLVM's `lld` stops there instead, and `--lto full` needs that one. On x86-64 either should do.
 
 [The example](examples/src/guest.blood) draws in a window that another program has. Its number is what `xwininfo -tree` says about the innermost one:

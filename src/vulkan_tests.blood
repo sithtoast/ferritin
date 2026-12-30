@@ -173,3 +173,40 @@ test "places and buttons on Windows" {
     assert win_button(0x20b, 1) == .Some((.Other { number: 3 }, true))
     assert win_button(0x203, 0) == .None
 }
+
+test "Vulkan draws with each graphics chip that can be chosen" {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    provide { Vulkan } {
+        let all = find_vulkan_chips()?
+        assert !all.is_empty()
+        let first = open_vulkan()?
+        assert first.info() == all[0]
+        first.close()
+        for i in 0..all.len() {
+            // No two are the same, and what draws with the processor is last.
+            for other in all[i + 1..] { assert other != all[i] && !(all[i].kind == .Processor && other.kind != .Processor) }
+            let d = open_vulkan_on(all[i])?
+            defer d.close()
+            assert d.info() == all[i] && d.name() == all[i].name
+            let p = d.pipeline(VK_TEST_SHADERS, "corner", "paint", .Bgra8)?
+            defer p.close()
+            let t = d.target(16, 8)?
+            defer t.close()
+            let f = t.begin(Color { r: 0.2 })?
+            f.use_pipeline(p)
+            f.set_floats([0.0f32, 1.0, 1.0, 1.0])
+            f.draw(0, 6)
+            f.finish()?
+            assert vk_pixel(t.read(), 16, 0, 0) == (255, 255, 0, 255) && vk_pixel(t.read(), 16, 15, 7) == (0, 0, 51, 255)
+        }
+    }
+}
+
+test "Vulkan says so if the graphics chip that was chosen is gone" {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    provide { Vulkan } {
+        let chip = find_vulkan_chips()?[0].clone()
+        chip.nth += 16
+        assert (try { open_vulkan_on(chip)?.close(); "" } catch { Error { what } => what }) == "the graphics chip ${chip.name} is no longer there"
+    }
+}

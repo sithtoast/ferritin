@@ -38,6 +38,9 @@ priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {},
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
 priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
 
+/// What there is to know of a Mac's chip. All with Apple silicon share their memory with the processor.
+priv fn mac_chip(d: Device) -> ChipInfo needs { Mac } { ChipInfo { name: d.name(), kind: .Shared } }
+
 /// The names, as bytes, of the shaders in this SPIR-V that say how far their pixels are.
 priv fn deep_ones(spirv: [u32]) -> Vec<Vec<u8>> {
     let (names, out): (Vec<(u32, Vec<u8>)>, Vec<Vec<u8>>) = ([], [])
@@ -118,13 +121,34 @@ pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWin
 /// One picture while it's being drawn. It has to end with `finish`.
 pub linear struct Frame { priv mac: ferritin.Frame, priv vk: ferritin.VkFrame, priv w: u32, priv h: u32, priv ready: bool }
 
-/// Finds the graphics chip, with Metal on macOS and with Vulkan on Windows and Linux. It fails on other systems.
+/// Opens the first graphics chip that `find_chips` gives, with Metal on macOS and with Vulkan on Windows and Linux. It fails on other
+/// systems.
 pub fn open() -> Device needs { Chip } fails { ferritin.Error } {
     match std.os.target() {
         .MacOs => Device { mac: ferritin.open()?, vk: ferritin.no_vk_device() }
         .Linux | .Windows => Device { mac: ferritin.no_device(), vk: ferritin.open_vulkan()? }
         _ => { fail ferritin.Error { what: "ferritin only draws on macOS, Windows and Linux so far" } }
     }
+}
+
+/// All graphics chips that this can draw with. A PC can have several, such as a card and what the processor has. They come in the
+/// order that the system has them, but drivers that draw with the processor are last. macOS has one.
+///
+/// It fails where there's nothing to draw with, and says why. It takes a moment, so ask once.
+pub fn find_chips() -> Vec<ferritin.ChipInfo> needs { Chip } fails { ferritin.Error } {
+    if ferritin.with_vulkan() { return ferritin.find_vulkan_chips()? }
+    let d: Device = open()?
+    let info: ferritin.ChipInfo = d.info()
+    d.close()
+    [info]
+}
+
+/// Opens the one that was chosen from those of `find_chips`. It fails if that's gone.
+pub fn open_on(chip: ferritin.ChipInfo) -> Device needs { Chip } fails { ferritin.Error } {
+    if ferritin.with_vulkan() { return Device { mac: ferritin.no_device(), vk: ferritin.open_vulkan_on(chip)? } }
+    let d: Device = open()?
+    if d.info() != chip { d.close(); fail ferritin.Error { what: "the graphics chip ${chip.name} is no longer there" } }
+    move d
 }
 
 pub fn Device.close(move d: Device) needs { Chip } {
@@ -135,6 +159,10 @@ pub fn Device.close(move d: Device) needs { Chip } {
 
 /// What the chip is called.
 pub fn Device.name(d: Device) -> str needs { Chip } { if ferritin.with_vulkan() { d.vk.name() } else { d.mac.name() } }
+
+/// Which chip it is, and of what kind. A driver that draws with the processor has the kind `Processor`: a program may well draw
+/// faster by itself then.
+pub fn Device.info(d: Device) -> ferritin.ChipInfo needs { Chip } { if ferritin.with_vulkan() { d.vk.info() } else { ferritin.mac_chip(d.mac) } }
 
 /// The widest and highest that a picture in memory and a texture can be. With Vulkan the chip says so, where it's at least 4096
 /// and 16384 with nearly all, and on macOS it's always 16384. One that big in both ways takes a gigabyte, and there may be no
@@ -433,13 +461,19 @@ pub fn Surface.layer(s: Surface) -> u64 { s.mac.layer() }
 pub fn Surface.resize(mut s: Surface, w: u32, h: u32) needs { Chip } { if !ferritin.with_vulkan() { s.mac.resize(w, h) } }
 
 /// Starts the next picture, all in the colour `clear`. Its `size` says how big it really is: with Vulkan, that can differ for a
-/// moment from what the program knows of its window. It waits until the display is ready for one, up to a second.
+/// moment from what the program knows of its window. It waits until the display is ready for one, up to `patience` milliseconds. More
+/// than a second counts as one, and macOS always takes up to a second, as nobody can tell it how long to wait.
 ///
-/// There is none while there's no size, on Linux while the window is hidden, and now and then otherwise. A program that only draws when something has changed has
-/// to try that again later.
-pub fn Surface.begin(mut s: Surface, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
+/// There is none if that wasn't enough, while there's no size, on Linux while the window is hidden, and now and then otherwise. A program
+/// that only draws when something has changed has to try that again later.
+///
+/// With Vulkan, it first waits for the chip if that's still busy with a picture from before, for as long again at most.
+///
+/// On Linux, a window that others cover or that is minimized may get only a picture a second, without anyone saying so. A program that has
+/// more to do than to draw, such as to play sound, gives this less patience, such as 100.
+pub fn Surface.begin(mut s: Surface, clear: ferritin.Color, patience: u64 = 1000) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
     if ferritin.with_vulkan() {
-        let .Some(f) = s.vk.begin(clear)? else { return .None }
+        let .Some(f) = s.vk.begin(clear, patience)? else { return .None }
         let (w, h) = f.size()
         return .Some(on_vulkan(move f, w, h))
     }
