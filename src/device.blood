@@ -46,6 +46,33 @@ pub struct How {
     pub depth: Option<Depth> = .None
 }
 
+/// What draws, for choosing among several. macOS has one that is `Shared`.
+@derive(Copy, Eq, Show)
+pub enum ChipKind {
+    /// A graphics card, with memory of its own.
+    Card
+    /// A part of the processor's chip, which shares its memory.
+    Shared
+    /// None: a driver that has the processor draw. That takes far longer, and it doesn't wait for the display.
+    Processor
+    /// Another, such as what a virtual machine has.
+    Other
+}
+
+/// A graphics chip that ferritin can draw with. Two are the same if all of this is.
+@derive(Eq, Show)
+pub struct ChipInfo {
+    /// What its driver calls it, such as `AMD Radeon RX 7900 XTX (RADV NAVI31)`.
+    pub name: str
+    pub kind: ChipKind
+    /// The numbers that its maker and its model have on the PCI bus: 0x1002 is AMD, 0x10de NVIDIA and 0x8086 Intel. Both are 0 on
+    /// macOS, which doesn't say.
+    pub maker: u32 = 0
+    pub model: u32 = 0
+    /// How many just like it come before it.
+    priv nth: u32 = 0
+}
+
 /// The graphics chip. Release it with `close`.
 pub linear struct Device { priv raw: u64, priv line: Line }
 /// Compiled shaders. Release them with `close`; the pipelines made from them go on working.

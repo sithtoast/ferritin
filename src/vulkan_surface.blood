@@ -192,14 +192,22 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
 }
 
 /// Starts the next picture, all in the colour `clear`. It's as big as the window is then, as the frame's `size` says. It waits
-/// until the display is ready for one, up to a second. There is none while the window has no size, once it's gone, and now
-/// and then when it changes: what should be shown then has to be drawn again later.
-pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs { Vulkan } fails { Error } {
+/// until the display is ready for one, up to `patience` milliseconds, of which more than a second counts as one. There is none
+/// if that wasn't enough, while the window has no size, once it's gone, and now and then when it changes: what should be shown
+/// then has to be drawn again later.
+///
+/// A window that nobody can see may get only a picture a second on Linux. Nobody says that it's covered, and this doesn't look at
+/// whether the desktop says that it's minimized, in `_NET_WM_STATE`. A program that has more to do than to draw gives this less
+/// patience, such as 100, and tries again later when there's none.
+///
+/// If the chip is still busy with the picture before, that's waited for first, with the same patience.
+pub fn VkSurface.begin(mut s: VkSurface, clear: Color, patience: u64 = 1000) -> Option<VkFrame> needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return .None }
     let (w, h) = vk_inside(vk_connection(s.base)?, s.window)
     if w == 0 || h == 0 { return .None }
     let base: VkBase = s.base
-    let done: i32 = vk_wait_trip(base, vk_word(vk_trip_at(s.pools)), VK_PATIENCE)
+    let most: u64 = std.num.min(patience, 1000) * 1_000_000
+    let done: i32 = vk_wait_trip(base, vk_word(vk_trip_at(s.pools)), most)
     vk_check(done, "wait for a picture")?
     // 2 is that it took too long.
     if done == 2 { return .None }
@@ -207,9 +215,10 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color) -> Option<VkFrame> needs 
     if s.shots.is_empty() { return .None }
 
     let index: u32 = 0
-    let next: i32 = Vulkan.next_image(base.device, s.chain, VK_PATIENCE, s.there, 0, mut index)
+    let next: i32 = Vulkan.next_image(base.device, s.chain, most, s.there, 0, mut index)
     if next == VK_OUT_OF_DATE || vk_is_lost(next) { s.stale = true; return .None }
     vk_check(next, "get a window's next picture")?
+    // 1 and 2 are that there was none in that time.
     if next == VK_SUBOPTIMAL { s.stale = true } else if next != 0 { return .None }
     let shot: VkShot = s.shots[index.to_u64()]
     vk_check(vk_start(base, s.commands, s.pass, shot.framebuffer, s.w, s.h, clear), "begin a picture")?

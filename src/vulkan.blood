@@ -149,7 +149,7 @@ pub shareable extern service Vulkan {
     @target(os: "linux", os: "windows")
     priv fn destroy_instance(instance: u64, none: u64) = "ferritin_vkDestroyInstance"
     @target(os: "linux", os: "windows")
-    priv fn chips(instance: u64, mut count: u32, mut first: u64) -> i32 = "ferritin_vkEnumeratePhysicalDevices"
+    priv fn chips(instance: u64, mut count: u32, @ptr mut all: [u64]) -> i32 = "ferritin_vkEnumeratePhysicalDevices"
     @target(os: "linux", os: "windows")
     priv fn about(chip: u64, @ptr mut all: [u8]) = "ferritin_vkGetPhysicalDeviceProperties"
     @target(os: "linux", os: "windows")
@@ -532,48 +532,127 @@ priv fn vk_fill_table(module: u64, table: u64) -> bool needs { Vulkan } {
     true
 }
 
-/// Finds the first graphics chip that Vulkan has.
+/// The most graphics chips that this looks at.
+priv const VK_MOST_CHIPS: u64 = 16
+
+/// Opens the first graphics chip that `find_vulkan_chips` gives.
 ///
-/// It fails where the system has no Vulkan, or no driver for it. On Linux, that can be one that draws with the processor, such
-/// as Mesa's: `name` says `llvmpipe` then.
-pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } {
+/// It fails where the system has no Vulkan, or no driver for it that can draw. On Linux, the only one can be a driver that draws with
+/// the processor, such as Mesa's: `info` says so then.
+pub fn open_vulkan() -> VkDevice needs { Vulkan } fails { Error } { vk_open_one(.None)? }
+
+/// Opens the one that was chosen from those of `find_vulkan_chips`. It fails if that's gone.
+pub fn open_vulkan_on(chip: ChipInfo) -> VkDevice needs { Vulkan } fails { Error } { vk_open_one(.Some(chip.clone()))? }
+
+/// All graphics chips that ferritin can draw with, in the order that Vulkan has them, but those that aren't chips come last: drivers that
+/// draw with the processor. It fails where the system has no Vulkan or no such chip, and says why. It takes a moment, so ask once.
+pub fn find_vulkan_chips() -> Vec<ChipInfo> needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
+    vk_find_all()?
+    let room: u64 = Vulkan.room(VK_ROOM)
+    if room == 0 { fail Error { what: "there was no memory" } }
+    let instance: u64 = 0
+    let out: Vec<ChipInfo> = []
+    let why: str = try {
+        vk_begin(room, mut instance)?
+        let (all, lack) = vk_chips(instance)
+        for (_, info) in all { out.push(info.clone()) }
+        lack
+    } catch { Error { what } => what }
+    if instance != 0 { Vulkan.destroy_instance(instance, 0) }
+    Vulkan.free(room)
+    if !why.is_empty() { fail Error { what: why } }
+    out
+}
+
+priv fn vk_open_one(wish: Option<ChipInfo>) -> VkDevice needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
     vk_find_all()?
     let room: u64 = Vulkan.room(VK_ROOM + VK_LINE + 8)
     if room == 0 { fail Error { what: "there was no memory" } }
     let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 197], VK_LINE + 8)
     let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 10], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
-    let why: str = try { vk_open(mut d)?; "" } catch { Error { what } => what }
+    let why: str = try { vk_open(mut d, wish)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
 }
 
-priv fn vk_open(mut d: VkDevice) needs { Vulkan } fails { Error } {
+/// Starts Vulkan. `room` is for what it's told.
+priv fn vk_begin(room: u64, mut instance: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
-    let room: u64 = d.base.room
     // The program's struct says nothing but the version, in the high half of its last word.
     let app: u64 = Vulkan.put_words(room, [0u64, 0, 0, 0, 0, VK_1_1 << 32], 48)
     let extensions: u64 = Vulkan.put_words(room + 64, [vk_name(room + 2048, "VK_KHR_surface"), vk_name(room + 2304, if std.os.target() is .Linux { "VK_KHR_xcb_surface" } else { "VK_KHR_win32_surface" }), vk_name(room + 2560, "VK_EXT_swapchain_colorspace")], 24)
     // The third is for windows that are brighter than white. Without it (-7) there are just none of those.
-    let started: i32 = Vulkan.create_instance(VkInstanceInfo { app, extensions, extension_count: 3 }, 0, mut d.instance)
-    if started == -7 { started = Vulkan.create_instance(VkInstanceInfo { app, extensions }, 0, mut d.instance) }
+    let started: i32 = Vulkan.create_instance(VkInstanceInfo { app, extensions, extension_count: 3 }, 0, mut instance)
+    if started == -7 { started = Vulkan.create_instance(VkInstanceInfo { app, extensions }, 0, mut instance) }
     vk_check(started, "start")?
-    let count: u32 = 1
-    // It answers 5 if there are more, which is fine.
-    vk_check(Vulkan.chips(d.instance, mut count, mut d.chip), "look for a graphics chip")?
-    if count == 0 { fail Error { what: "there is no graphics chip that Vulkan can use" } }
-    if vk_about(d.chip).1 < VK_1_1 { fail Error { what: "the graphics chip's driver is too old, as it has no Vulkan 1.1" } }
-    let (sets, most) = vk_limits(d.chip)
-    d.most = most
-    if sets < VK_SETS { fail Error { what: "the graphics chip can't hand shaders as much as ferritin needs" } }
+}
 
-    // The first family of queues that draws.
+/// The chips that can draw, as `find_vulkan_chips` has them, with Vulkan's own number for each. If there are none, it says why.
+priv fn vk_chips(instance: u64) -> (Vec<(u64, ChipInfo)>, str) needs { Vulkan } {
+    let (real, others): (Vec<(u64, ChipInfo)>, Vec<(u64, ChipInfo)>) = ([], [])
+    if !(std.os.target() is .Linux | .Windows) { return (real, "") }
+    let all: [u64; 16] = [0; 16]
+    let count: u32 = VK_MOST_CHIPS.to_u32()
+    // It answers 5 if there are more, which is fine.
+    let result: i32 = Vulkan.chips(instance, mut count, mut all)
+    if result < 0 { return (real, "Vulkan couldn't look for a graphics chip ($result)") }
+    let why: str = "there is no graphics chip that Vulkan can use"
+    for i in 0..count.to_u64() {
+        let lack: str = vk_lack(all[i])
+        if !lack.is_empty() { if i == 0 { why = lack }; continue }
+        let info: ChipInfo = vk_info(all[i])
+        for (_, other) in real { if vk_is_like(other, info) { info.nth += 1 } }
+        for (_, other) in others { if vk_is_like(other, info) { info.nth += 1 } }
+        if info.kind == .Processor { others.push((all[i], info)) } else { real.push((all[i], info)) }
+    }
+    for (chip, info) in others { real.push((chip, info.clone())) }
+    (real, if real.is_empty() { why } else { "" })
+}
+
+/// Whether they're the same but for which of several it is.
+priv fn vk_is_like(a: ChipInfo, b: ChipInfo) -> bool { a.name == b.name && a.kind == b.kind && a.maker == b.maker && a.model == b.model }
+
+priv fn vk_info(chip: u64) -> ChipInfo needs { Vulkan } {
+    let all: [u8; 1024] = [0; 1024]
+    if std.os.target() is .Linux | .Windows { Vulkan.about(chip, mut all) }
+    // After two versions come the maker, the model and the kind, and then the name.
+    let kind: ChipKind = match vk_number(all, 16) { 1 => .Shared, 2 => .Card, 4 => .Processor, _ => .Other }
+    ChipInfo { name: vk_about(chip).0, kind, maker: vk_number(all, 8), model: vk_number(all, 12) }
+}
+
+/// Why ferritin can't draw with a chip, or nothing if it can.
+priv fn vk_lack(chip: u64) -> str needs { Vulkan } {
+    if vk_about(chip).1 < VK_1_1 { return "the graphics chip's driver is too old, as it has no Vulkan 1.1" }
+    if vk_limits(chip).0 < VK_SETS { return "the graphics chip can't hand shaders as much as ferritin needs" }
+    if vk_family(chip) is .None { return "the graphics chip can't draw" }
+    ""
+}
+
+/// The first family of queues that draws.
+priv fn vk_family(chip: u64) -> Option<u32> needs { Vulkan } {
+    if !(std.os.target() is .Linux | .Windows) { return .None }
     let families: [u32; 96] = [0; 96]
-    let family_count: u32 = 16
-    Vulkan.families(d.chip, mut family_count, mut families)
-    let family: u32 = 0
-    while family < family_count && (families[family.to_u64() * 6] & 1) == 0 { family += 1 }
-    if family == family_count { fail Error { what: "the graphics chip can't draw" } }
+    let count: u32 = 16
+    Vulkan.families(chip, mut count, mut families)
+    for i in 0..count { if families[i.to_u64() * 6] & 1 != 0 { return .Some(i) } }
+    .None
+}
+
+/// Opens the chip that's wished for, or else the first.
+priv fn vk_open(mut d: VkDevice, wish: Option<ChipInfo>) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    let room: u64 = d.base.room
+    vk_begin(room, mut d.instance)?
+    let (all, why) = vk_chips(d.instance)
+    if all.is_empty() { fail Error { what: why } }
+    if wish is .Some(w) {
+        for (chip, info) in all { if info == w { d.chip = chip } }
+        if d.chip == 0 { fail Error { what: "the graphics chip ${w.name} is no longer there" } }
+    } else { d.chip = all[0].0 }
+    d.most = vk_limits(d.chip).1
+    let family: u32 = vk_family(d.chip) ?? 0
     d.family = family
     // One queue of that, which matters as much as any.
     let much: u64 = Vulkan.put_floats(room + 64, [1.0f32], 4)
@@ -673,6 +752,12 @@ pub fn VkDevice.close(move d: VkDevice) needs { Vulkan } {
 
 /// What the chip is called, such as `AMD Radeon RX 7900 XTX`.
 pub fn VkDevice.name(d: VkDevice) -> str needs { Vulkan } { vk_about(d.chip).0 }
+
+/// Which chip it is, and of what kind.
+pub fn VkDevice.info(d: VkDevice) -> ChipInfo needs { Vulkan } {
+    for (chip, info) in vk_chips(d.instance).0 { if chip == d.chip { return info.clone() } }
+    vk_info(d.chip)
+}
 
 /// A chip's name, and the version of Vulkan that its driver has.
 priv fn vk_about(chip: u64) -> (str, u64) needs { Vulkan } {
