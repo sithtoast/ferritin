@@ -36,7 +36,7 @@ Add it to your `package.blood`. Blood asks you to allow its calls to macOS, and 
 ```blood
 deps: [Dep {
     name: "ferritin"
-    source: .Git { url: "https://github.com/sithtoast/ferritin", tag: "v0.3.4" }
+    source: .Git { url: "https://github.com/sithtoast/ferritin", tag: "v0.3.5" }
     allow_ffi: true
     allow_callbacks: ["ferritin_window_closing"]
 }]

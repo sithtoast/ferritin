@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5 - 2026-12-30
 
 - On a PC with several graphics chips, a program can choose: `ferritin.any.find_chips` gives them all, with the name, kind and maker of each, and `open_on` opens one. `Device.info` says which one a device is. With Vulkan by itself, these are `find_vulkan_chips`, `open_vulkan_on` and `VkDevice.info`.
 - `open` and `open_vulkan` pass over chips that can't draw, and only take a driver that draws with the processor if there's no chip. Until now they took the first that Vulkan had, whatever it was.

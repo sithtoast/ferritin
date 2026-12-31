@@ -1,7 +1,7 @@
 /// `ferritin`: draws with Metal, in Blood alone. There is no C or Objective-C here: every call goes straight to macOS.
 Package {
     name: "ferritin"
-    version: "0.3.4"
+    version: "0.3.5"
     caps: []
     test_caps: [.Scheduler]
     ffi: Ffi {
