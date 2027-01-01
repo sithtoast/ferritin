@@ -1,0 +1,584 @@
+/// Shaders that are written once, for browsers: this makes WGSL, which WebGPU reads, of the SPIR-V that `shading.blood` makes. So it
+/// only has to know the instructions that are made there, and refuses all others. What's refused for Vulkan is refused here too.
+namespace ferritin.shading
+
+/// What is known of the numbers that SPIR-V gives to everything, each by its number.
+@derive(Copy)
+priv struct Of {
+    /// For a type: its instruction, and the types or counts in it. For a value: its own type.
+    which: u32 = 0
+    t: u32 = 0
+    n: u32 = 0
+    /// Where a pointer goes, or what never changes, as its bits.
+    place: u32 = 0
+    bits: u32 = 0
+    /// What a shader is handed is at this binding, or stands for this of Vulkan's own, or at this place between the two shaders.
+    set: u32 = 0
+    binding: u32 = 0
+    built_in: u32 = 99
+    location: u32 = 99
+    flat: bool = false
+}
+
+/// An `if` or a loop that isn't over. `other` is where its `else` starts, or what a loop does after each time. A hidden one is in
+/// code that nothing gets to, which isn't written down.
+@derive(Copy)
+priv struct Inside { loops: bool, other: u32, after: u32, hidden: bool }
+
+/// A vertex or fragment function: its number, its name, and the variables that go in and out.
+priv struct Entry { vertex: bool, id: u32, name: str, outside: Vec<u32> }
+
+priv struct Writer {
+    words: Vec<u32>
+    of: Vec<Of>
+    /// What each is called in WGSL.
+    names: Vec<str>
+    parts: Vec<Vec<u32>>
+    entries: Vec<Entry> = []
+    /// Everything outside of functions, all functions, and the one that's being read.
+    outer: str = ""
+    code: str = ""
+    body: str = ""
+    /// The numbers that never change which this function has used. It gives each a name first, as WGSL wouldn't take a shader that
+    /// divides one that it knows by 0, or goes past the largest.
+    fixed: Vec<u32> = []
+    gives: u32 = 0
+    entry: Option<u64> = .None
+    around: Vec<Inside> = []
+    /// Does nothing get here?
+    dead: bool = false
+}
+
+/// The WGSL of shaders in the part of Metal's language that `ferritin.any.Device.compile_once` describes, for WebGPU. It needs no
+/// graphics chip, and works on every system.
+///
+/// A shader called `name` is `main_name` there. Everything is in group 0: buffer `i` at binding `i`, as words that are only read, what
+/// `set_floats` hands over at 4, as 32 words that are uniform, texture `i` at 8 + `i`, and the four samplers that `compile` lists at 16 to 19.
+pub fn wgsl(source: str) -> str fails { ferritin.Error } { wgsl_of(spirv(source)?)? }
+
+priv fn not_known(what: str) -> ferritin.Error { ferritin.Error { what: "the shaders have something that has no WGSL yet: $what" } }
+
+priv fn wgsl_of(move words: Vec<u32>) -> str fails { ferritin.Error } {
+    let n: u64 = words[3].to_u64()
+    let w: Writer = Writer { words, of: Vec.filled(n, Of {}), names: Vec.filled(n, ""), parts: Vec.filled(n, []) }
+    let at: u64 = 5
+    while at < w.words.len() && w.words[at] & 0xffff != 54 {
+        let end: u64 = at + (w.words[at] >> 16).to_u64()
+        w.before_functions(w.words[at] & 0xffff, at + 1, end)?
+        at = end
+    }
+    w.same_between()?
+    while at < w.words.len() {
+        let end: u64 = at + (w.words[at] >> 16).to_u64()
+        w.in_function(w.words[at] & 0xffff, at + 1, end)?
+        at = end
+    }
+    // Metal and Vulkan allow what this is about, and then any number can come out. WGSL would refuse the shader.
+    let out: str = "diagnostic(off, derivative_uniformity);\n"
+    out.push(w.outer)
+    out.push(w.code)
+    out
+}
+
+priv fn Writer.id(w: Writer, at: u64) -> u64 { w.words[at].to_u64() }
+
+/// The name that starts at the word `at`, and where what follows it is.
+priv fn Writer.text_at(w: Writer, at: u64) -> (str, u64) {
+    let out: str = ""
+    let i: u64 = at
+    loop {
+        for k in 0u32..4 {
+            let c: u32 = w.words[i] >> (k * 8) & 255
+            if c == 0 { return (out, i + 1) }
+            out.push(letter(c.to_u8()))
+        }
+        i += 1
+    }
+}
+/// One of the letters that names can have.
+priv fn letter(c: u8) -> str {
+    let all: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+    let i: u64 = (if c >= 97 { c - 97 + 26 } else if c == 95 { 62 } else if c >= 65 { c - 65 } else { c - 48 + 52 }).to_u64()
+    all[i..i + 1].clone()
+}
+
+/// The types, what never changes, and what shaders are handed.
+priv fn Writer.before_functions(mut w: Writer, which: u32, at: u64, end: u64) fails { ferritin.Error } {
+    match which {
+        // What the module needs, and ways to run that WGSL knows from the rest: how far a pixel is, and where its corner is.
+        11 | 14 | 16 | 17 | 33 => { return }
+        15 => {
+            let (name, rest): (str, u64) = w.text_at(at + 2)
+            w.entries.push(Entry { vertex: w.words[at] == 0, id: w.words[at + 1], name, outside: w.words[rest..end].to_vec() })
+            return
+        }
+        71 => {
+            let (i, n): (u64, u32) = (w.id(at), if end > at + 2 { w.words[at + 2] } else { 0 })
+            match w.words[at + 1] {
+                // Blocks, and how far what's in them is apart, which is always a word.
+                2 | 6 => {}
+                11 => w.of[i].built_in = n
+                14 => w.of[i].flat = true
+                30 => w.of[i].location = n
+                33 => w.of[i].binding = n
+                34 => w.of[i].set = n
+                one => { fail not_known("mark $one") }
+            }
+            return
+        }
+        72 => { return }
+        _ => {}
+    }
+    // Types have their number first, and all others have their type before it.
+    if which >= 19 && which <= 32 {
+        let i: u64 = w.id(at)
+        w.of[i].which = which
+        if end > at + 1 { w.of[i].t = w.words[at + 1] }
+        if end > at + 2 { w.of[i].n = w.words[at + 2] }
+        w.names[i] = w.type_text(i, at, end)?
+        return
+    }
+    let i: u64 = w.id(at + 1)
+    w.of[i].which = which
+    w.of[i].t = w.words[at]
+    match which {
+        41 => w.of[i].bits = 1
+        42 | 46 => {}
+        43 => w.of[i].bits = w.words[at + 2]
+        59 => w.handed_over(i, w.words[at + 2])
+        _ => { fail not_known("instruction $which") }
+    }
+}
+
+/// What the type with the number `i` is called. A struct is written down first.
+priv fn Writer.type_text(mut w: Writer, i: u64, at: u64, end: u64) -> str fails { ferritin.Error } {
+    let (t, n): (u64, u32) = (w.of[i].t.to_u64(), w.of[i].n)
+    match which_of(w.of[i]) {
+        19 | 26 | 27 | 29 => ""
+        20 => "bool"
+        21 => if n == 0 { "u32" } else { "i32" }
+        22 => "f32"
+        23 => "vec$n<${w.names[t]}>"
+        24 => "mat${n}x${w.of[t].n}<f32>"
+        25 => "texture_2d<f32>"
+        28 => { w.of[i].n = w.of[n.to_u64()].bits; "array<${w.names[t]}, ${w.of[i].n}u>" }
+        30 => {
+            w.parts[i] = w.words[at + 1..end].to_vec()
+            // One without a name has the words of a buffer, which is written where the buffer is.
+            let text: str = "struct S$i {"
+            for k in 0..w.parts[i].len() {
+                let part: u64 = w.parts[i][k].to_u64()
+                if w.names[part].is_empty() { return "" }
+                text.push("${if k > 0 { "," } else { "" }} m$k: ${w.names[part]}")
+            }
+            w.outer.push("$text }\n")
+            "S$i"
+        }
+        // To something: first where, and then what.
+        32 => { w.of[i].place = w.of[i].t; w.of[i].t = n; w.names[n.to_u64()].clone() }
+        other => { fail not_known("type $other") }
+    }
+}
+priv fn which_of(o: Of) -> u32 { o.which }
+
+/// Something outside of functions, which the system fills.
+priv fn Writer.handed_over(mut w: Writer, i: u64, place: u32) {
+    w.of[i].place = place
+    w.names[i] = "v$i"
+    let (set, binding): (u32, u32) = (w.of[i].set, w.of[i].binding)
+    match place {
+        IN_BUFFER => w.outer.push("@group(0) @binding(${set - 4}) var<storage, read> v$i: array<u32>;\n")
+        PUSHED => w.outer.push("@group(0) @binding(4) var<uniform> v$i: array<vec4<u32>, 8>;\n")
+        HANDED => {
+            let what: u32 = w.of[w.of[w.of[i].t.to_u64()].t.to_u64()].which
+            if what == 26 { w.outer.push("@group(0) @binding(${binding + 15}) var v$i: sampler;\n") } else {
+                // As `Maker.texture_at` has it.
+                w.outer.push("@group(0) @binding(${8 + (if binding == 0 { set } else { 11 - set })}) var v$i: texture_2d<f32>;\n")
+            }
+        }
+        _ => {}
+    }
+}
+
+/// WebGPU wants both shaders to say so if a number is the same for a whole triangle, and Vulkan only the second.
+priv fn Writer.same_between(mut w: Writer) fails { ferritin.Error } {
+    let (flat, smooth): (Vec<u32>, Vec<u32>) = ([], [])
+    for e in w.entries {
+        if e.vertex { continue }
+        for one in e.outside {
+            let o: Of = w.of[one.to_u64()]
+            if o.place == COMES_IN && o.location != 99 { if o.flat { flat.push(o.location) } else { smooth.push(o.location) } }
+        }
+    }
+    for l in flat { if smooth.contains(l) { fail ferritin.Error { what: "what goes from the corners to the pixels with one name has to be [[flat]] for all fragment functions or for none, in a browser" } } }
+    for e in w.entries {
+        if !e.vertex { continue }
+        for one in e.outside {
+            let (i, l): (u64, u32) = (one.to_u64(), w.of[one.to_u64()].location)
+            if w.of[i].place == GOES_OUT && l != 99 { w.of[i].flat = flat.contains(l) || !w.names[w.of[i].t.to_u64()].contains("f32") }
+        }
+    }
+}
+
+/// What stands before something that goes in or out of a shader.
+priv fn Writer.mark_of(w: Writer, i: u64) -> str {
+    let o: Of = w.of[i]
+    match o.built_in {
+        0 | 15 => "@builtin(position)"
+        22 => "@builtin(frag_depth)"
+        42 => "@builtin(vertex_index)"
+        43 => "@builtin(instance_index)"
+        _ => "@location(${o.location})${if o.flat { " @interpolate(flat)" } else { "" }}"
+    }
+}
+
+/// What the value with the number `id` is called.
+priv fn Writer.value(mut w: Writer, id: u32) -> str {
+    let i: u64 = id.to_u64()
+    if w.of[i].which == 41 || w.of[i].which == 42 || w.of[i].which == 43 || w.of[i].which == 46 {
+        if !w.fixed.contains(id) { w.fixed.push(id) }
+        return "c$i"
+    }
+    w.names[i].clone()
+}
+
+/// The type of a value, as a name.
+priv fn Writer.type_of(w: Writer, id: u32) -> str { w.names[w.of[id.to_u64()].t.to_u64()].clone() }
+/// How many numbers a value has.
+priv fn Writer.size_of(w: Writer, id: u32) -> u32 {
+    let t: Of = w.of[w.of[id.to_u64()].t.to_u64()]
+    if t.which == 23 { t.n } else { 1 }
+}
+
+priv fn Writer.say(mut w: Writer, text: str) {
+    if w.dead { return }
+    for _ in 0..=w.around.len() { w.body.push("    ") }
+    w.body.push(text)
+    w.body.push("\n")
+}
+
+/// Every instruction from the first function on.
+priv fn Writer.in_function(mut w: Writer, which: u32, at: u64, end: u64) fails { ferritin.Error } {
+    match which {
+        54 => {
+            w.gives = w.words[at]
+            w.entry = .None
+            for k in 0..w.entries.len() { if w.entries[k].id == w.words[at + 1] { w.entry = .Some(k) } }
+            w.body.clear()
+            w.fixed.clear()
+            w.around.clear()
+            w.dead = false
+            w.head(w.words[at + 1])
+        }
+        55 => w.takes(w.id(at), w.id(at + 1))
+        56 => w.end_of_function()
+        // Variables, which all start as zeros.
+        59 => {
+            let i: u64 = w.id(at + 1)
+            w.of[i].which = 59
+            w.of[i].t = w.words[at]
+            w.of[i].place = LOCAL
+            w.names[i] = "v$i"
+            w.say("var v$i: ${w.names[w.words[at].to_u64()]};")
+        }
+        62 => {
+            let v: str = w.value(w.words[at + 1])
+            w.say("${w.names[w.id(at)]} = $v;")
+        }
+        246 => {
+            w.around.push(Inside { loops: true, other: w.words[at + 1], after: w.words[at], hidden: w.dead })
+            w.opened("loop {")
+        }
+        // The next instruction says which way.
+        247 => w.around.push(Inside { loops: false, other: 0, after: w.words[at], hidden: w.dead })
+        248 => w.label(w.words[at])
+        249 => w.go_to(w.words[at], end)
+        250 => w.either(at)
+        252 => w.say("discard;")
+        253 => { w.say(w.way_out()); w.dead = true }
+        254 => {
+            let v: str = w.value(w.words[at])
+            w.say("return $v;")
+            w.dead = true
+        }
+        255 => { w.say("return ${w.names[w.gives.to_u64()]}();"); w.dead = true }
+        _ => w.makes(which, at, end)?
+    }
+}
+
+/// The line that opens something, which stands where what's around it does.
+priv fn Writer.opened(mut w: Writer, text: str) {
+    let last: Inside = w.around[w.around.len() - 1]
+    w.around.truncate(w.around.len() - 1)
+    w.say(text)
+    w.around.push(last)
+}
+
+/// How a function starts. What's in its ( ) follows.
+priv fn Writer.head(mut w: Writer, id: u32) {
+    let .Some(k) = w.entry else { w.code.push("fn f$id("); return }
+    let (stage, name): (str, str) = (if w.entries[k].vertex { "vertex" } else { "fragment" }, w.entries[k].name.clone())
+    let outs: Vec<str> = []
+    let ins: Vec<str> = []
+    for one in w.entries[k].outside.clone() {
+        let i: u64 = one.to_u64()
+        let text: str = "${w.mark_of(i)} v$i: ${w.type_of(one)}"
+        if w.of[i].place == COMES_IN { ins.push(text) } else {
+            outs.push(text)
+            w.say("var v$i: ${w.type_of(one)};")
+        }
+    }
+    w.code.push("struct O$id { ${listed(outs)} }\n@$stage fn main_$name(${listed(ins)}")
+}
+
+priv fn listed(all: Vec<str>) -> str {
+    let out: str = ""
+    for one in all { if !out.is_empty() { out.push(", ") }; out.push(one) }
+    out
+}
+
+/// One more thing that a function takes, of the type `t`.
+priv fn Writer.takes(mut w: Writer, t: u64, i: u64) {
+    w.of[i].which = 55
+    w.of[i].t = t.to_u32()
+    w.of[i].place = w.of[t].place
+    let back: bool = w.of[t].which == 32 && w.of[t].place == LOCAL
+    if !w.code.ends_with("(") { w.code.push(", ") }
+    w.code.push(if back { "v$i: ptr<function, ${w.names[t]}>" } else { "v$i: ${w.names[t]}" })
+    w.names[i] = if back { "(*v$i)" } else { "v$i" }
+}
+
+priv fn Writer.end_of_function(mut w: Writer) {
+    let gives: str = if w.entry is .Some(k) { "O${w.entries[k].id}" } else { w.names[w.gives.to_u64()].clone() }
+    w.code.push(if gives.is_empty() { ") {\n" } else { ") -> $gives {\n" })
+    for id in w.fixed.clone() {
+        let i: u64 = id.to_u64()
+        let (o, t): (Of, str) = (w.of[i], w.type_of(id))
+        let bits: u32 = o.bits
+        w.code.push(match o.which {
+            46 => "    let c$i = $t();\n"
+            41 => "    let c$i = true;\n"
+            42 => "    let c$i = false;\n"
+            // By its bits, so that nothing is rounded twice. WGSL only takes those without a value if it can't see them.
+            _ => if t == "u32" { "    let c$i = ${bits}u;\n" } else if bits >> 23 & 255 == 255 && t == "f32" { "    var b$i = ${bits}u;\n    let c$i = bitcast<f32>(b$i);\n" } else { "    let c$i = bitcast<$t>(${bits}u);\n" }
+        })
+    }
+    w.code.push(w.body)
+    w.code.push("}\n")
+}
+
+/// A `return` without a value. For a shader, this is where all goes out.
+priv fn Writer.way_out(w: Writer) -> str {
+    let .Some(k) = w.entry else { return "return;" }
+    let outs: Vec<str> = []
+    for one in w.entries[k].outside { if w.of[one.to_u64()].place == GOES_OUT { outs.push("v$one") } }
+    "return O${w.entries[k].id}(${listed(outs)});"
+}
+
+/// The start of a part of the code. Only those at which an `if` or a loop goes on or ends are seen in WGSL.
+priv fn Writer.label(mut w: Writer, id: u32) {
+    if w.around.is_empty() { return }
+    let last: Inside = w.around[w.around.len() - 1]
+    if id != last.after && id != last.other { return }
+    w.dead = last.hidden
+    if id == last.other { if last.loops { w.say("continuing {") } else { w.opened("} else {") }; return }
+    if last.loops { w.say("}") }
+    w.around.truncate(w.around.len() - 1)
+    w.say("}")
+}
+
+/// From here to the part `to`, where `end` is the next instruction.
+priv fn Writer.go_to(mut w: Writer, to: u32, end: u64) {
+    if end < w.words.len() && w.words[end] & 0xffff == 248 && w.words[end + 1] == to { return }
+    let i: u64 = w.around.len()
+    while i > 0 {
+        i -= 1
+        let one: Inside = w.around[i]
+        if !one.loops { if one.after == to { return }; continue }
+        // Back to where the loop starts is what it does by itself.
+        if to == one.after { w.say("break;"); w.dead = true } else if to == one.other { w.say("continue;"); w.dead = true }
+        return
+    }
+}
+
+/// One way or the other, by the value at the word `at`.
+priv fn Writer.either(mut w: Writer, at: u64) {
+    let which: str = w.value(w.words[at])
+    let (yes, no): (u32, u32) = (w.words[at + 1], w.words[at + 2])
+    let last: u64 = w.around.len() - 1
+    let one: Inside = w.around[last]
+    if !one.loops {
+        // If only one of the two has something to do, there is no `else`.
+        w.around[last].other = if yes == one.after || no == one.after { 0 } else { no }
+        w.opened(if yes == one.after { "if !$which {" } else { "if $which {" })
+        return
+    }
+    // A loop that looks first has the part after this one next, and one that looks last goes back to its start.
+    if w.words[at + 3] & 0xffff == 248 && w.words[at + 4] == yes { w.say("if !$which { break; }") } else { w.say("break if !$which;") }
+}
+
+/// What gives a value: `id`, of the type `t`.
+priv fn Writer.makes(mut w: Writer, which: u32, at: u64, end: u64) fails { ferritin.Error } {
+    let (t, i): (u32, u64) = (w.words[at], w.id(at + 1))
+    w.of[i].which = which
+    w.of[i].t = t
+    w.names[i] = "v$i"
+    let to: str = w.names[t.to_u64()].clone()
+    // Where something is isn't a value in WGSL, and nor are textures.
+    if which == 65 { w.names[i] = w.place_in(at, end); w.of[i].place = w.of[t.to_u64()].place; return }
+    let args: Vec<str> = []
+    for k in at + 2..end { if is_about_values(which, k - at - 2) { args.push(w.value(w.words[k])) } else { args.push("") } }
+    let what: u32 = w.of[t.to_u64()].which
+    if (which == 61 && (what == 25 || what == 26)) { w.names[i] = args[0].clone(); return }
+    if which == 86 { w.names[i] = "${args[0]}, ${args[1]}"; return }
+    let n: u32 = if which == 81 { w.words[at + 3] } else { 0 }
+    let text: str = match which {
+        12 => w.math(w.words[at + 3], args)?
+        57 => w.call(at, end)
+        61 => args[0].clone()
+        77 => "${args[0]}[${args[1]}]"
+        79 => {
+            let (own, all): (u32, Vec<str>) = (w.size_of(w.words[at + 2]), [])
+            for k in at + 4..end { let p: u32 = w.words[k]; all.push(if p < own { "${args[0]}[$p]" } else { "${args[1]}[${p - own}]" }) }
+            "$to(${listed(all)})"
+        }
+        80 | 109 | 110 | 111 | 112 => "$to(${listed(args)})"
+        81 => if w.of[w.of[w.words[at + 2].to_u64()].t.to_u64()].which == 30 { "${args[0]}.m$n" } else { "${args[0]}[$n]" }
+        84 => "transpose(${args[0]})"
+        87 => if args.len() == 2 { "textureSample(${listed(args)})" } else { "textureSampleBias(${args[0]}, ${args[1]}, ${args[3]})" }
+        88 => "textureSampleLevel(${args[0]}, ${args[1]}, ${args[3]})"
+        95 => "textureLoad(${args[0]}, ${args[1]}, ${args[3]})"
+        103 => "textureDimensions(${listed(args)})"
+        106 => "textureNumLevels(${args[0]})"
+        124 => "bitcast<$to>(${args[0]})"
+        126 | 127 => "-${args[0]}"
+        148 => "dot(${listed(args)})"
+        154 => "any(${args[0]})"
+        155 => "all(${args[0]})"
+        // WGSL has no word for these, as a browser may act as if they never came up. The bits say it: 255 above and something, or nothing, below.
+        156 | 157 => {
+            let words: str = word_type(w.size_of(w.words[at + 2]))
+            "(bitcast<$words>(${args[0]}) & $words(0x7fffffffu)) ${if which == 156 { ">" } else { "==" }} $words(0x7f800000u)"
+        }
+        168 => "!${args[0]}"
+        169 => "select(${args[2]}, ${args[1]}, ${args[0]})"
+        194 | 195 | 196 => "${args[0]} ${if which == 196 { "<<" } else { ">>" }} ${word_type(w.size_of(w.words[at + 3]))}(${args[1]})"
+        200 => "~${args[0]}"
+        207 => "dpdx(${args[0]})"
+        208 => "dpdy(${args[0]})"
+        209 => "fwidth(${args[0]})"
+        _ => {
+            let sign: str = sign_of(which)
+            if sign.is_empty() { fail not_known("instruction $which") }
+            "${args[0]} $sign ${args[1]}"
+        }
+    }
+    if to.is_empty() { w.say("$text;") } else { w.say("let v$i = $text;") }
+}
+
+/// Is the word `k` behind the number of an instruction that of a value, and not one that stands for itself?
+priv fn is_about_values(which: u32, k: u64) -> bool {
+    match which {
+        12 => k >= 2
+        57 => false
+        79 => k < 2
+        81 => k == 0
+        87 | 88 | 95 => k != 2
+        _ => true
+    }
+}
+
+/// As many numbers without a sign.
+priv fn word_type(n: u32) -> str { if n == 1 { "u32" } else { "vec$n<u32>" } }
+
+/// The instructions that are a sign between two values.
+priv fn sign_of(which: u32) -> str {
+    match which {
+        128 | 129 => "+"
+        130 | 131 => "-"
+        132 | 133 | 143 | 144 | 145 | 146 => "*"
+        134 | 135 | 136 => "/"
+        137 | 140 => "%"
+        164 | 170 | 180 => "=="
+        165 | 171 | 183 => "!="
+        172 | 173 | 186 => ">"
+        174 | 175 | 190 => ">="
+        176 | 177 | 184 => "<"
+        178 | 179 | 188 => "<="
+        197 => "|"
+        198 => "^"
+        199 => "&"
+        _ => ""
+    }
+}
+
+/// A part of what's somewhere. A buffer has nothing but words, and what `set_floats` hands over has them in fours.
+priv fn Writer.place_in(mut w: Writer, at: u64, end: u64) -> str {
+    let (base, index): (u32, u32) = (w.words[at + 2], w.words[end - 1])
+    let o: Of = w.of[base.to_u64()]
+    let (from, i): (str, str) = (w.names[base.to_u64()].clone(), "")
+    // A pointer's type says to what it is.
+    let inner: u64 = w.of[o.t.to_u64()].t.to_u64()
+    if w.of[inner].which == 30 && o.place != IN_BUFFER && o.place != PUSHED { return "$from.m${w.of[index.to_u64()].bits}" }
+    i = w.value(index)
+    if o.place == PUSHED { "$from[$i / 4u][$i % 4u]" } else { "$from[$i]" }
+}
+
+priv fn Writer.call(mut w: Writer, at: u64, end: u64) -> str {
+    let all: Vec<str> = []
+    for k in at + 3..end {
+        let o: Of = w.of[w.id(k)]
+        let text: str = w.value(w.words[k])
+        // A variable is handed over as where it is, and a texture as itself.
+        all.push(if o.which == 59 && o.place == LOCAL { "&$text" } else { text })
+    }
+    "f${w.words[at + 2]}(${listed(all)})"
+}
+
+/// The functions that SPIR-V counts, as in `ways`.
+priv fn Writer.math(w: Writer, which: u32, args: Vec<str>) -> str fails { ferritin.Error } {
+    let name: str = match which {
+        2 => "round"
+        3 => "trunc"
+        4 | 5 => "abs"
+        6 => "sign"
+        8 => "floor"
+        9 => "ceil"
+        10 => "fract"
+        13 => "sin"
+        14 => "cos"
+        15 => "tan"
+        16 => "asin"
+        17 => "acos"
+        18 => "atan"
+        19 => "sinh"
+        20 => "cosh"
+        21 => "tanh"
+        25 => "atan2"
+        26 => "pow"
+        27 => "exp"
+        28 => "log"
+        29 => "exp2"
+        30 => "log2"
+        31 => "sqrt"
+        32 => "inverseSqrt"
+        33 => "determinant"
+        37 | 38 | 39 => "min"
+        40 | 41 | 42 => "max"
+        43 | 44 | 45 => "clamp"
+        46 => "mix"
+        48 => "step"
+        49 => "smoothstep"
+        50 => "fma"
+        66 => "length"
+        67 => "distance"
+        68 => "cross"
+        69 => "normalize"
+        71 => "reflect"
+        72 => "refract"
+        _ => { fail not_known("function $which") }
+    }
+    let all: Vec<str> = []
+    for one in args { if !one.is_empty() { all.push(one.clone()) } }
+    "$name(${listed(all)})"
+}

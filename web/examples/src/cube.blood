@@ -1,0 +1,84 @@
+/// The two cubes that turn, in a page, with the shaders and corners of the example `any_cube`. Drag them or hold the arrow keys to
+/// look from elsewhere, turn the wheel to come nearer, press space to stop them, and escape to end.
+namespace ferritin.web.examples.cube
+
+@export("cube") pub fn start() needs { ferritin.web.Page } {
+    try { show()? } catch { ferritin.Error { what } => ferritin.web.say("cube: $what") }
+}
+
+priv fn show() needs { ferritin.web.Page } fails { ferritin.Error } {
+    let device = ferritin.web.open()?
+    defer device.close()
+    let shaders = device.compile_once(ferritin.examples.any_cube.SHADERS)?
+    defer shaders.close()
+    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
+    defer pipeline.close()
+    let corners = device.buffer(ferritin.examples.any_cube.CORNERS.len() * 4)?
+    defer corners.close()
+    corners.write_floats(0, ferritin.examples.any_cube.CORNERS)?
+    let count: u64 = ferritin.examples.any_cube.SIDES.len()
+    let sides = device.buffer(count * 4)?
+    defer sides.close()
+    sides.write_indices(0, ferritin.examples.any_cube.SIDES)?
+    let window = device.window_with_depth("Cube", 640, 480)?
+    defer window.close()
+
+    let before: f64 = ferritin.web.now()
+    let view: View = View {}
+    while window.poll() && !view.done {
+        let now: f64 = ferritin.web.now()
+        // Someone who comes back to the page finds the cubes where they were.
+        look_around(mut view, mut window, std.num.min(now - before, 0.1).to_f32())
+        before = now
+        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+            let (w, h) = frame.size()
+            let shape: f32 = w.to_f32() / h.to_f32()
+            let (across, up): (f32, f32) = if shape > 1.0 { (1.0f32 / shape, 1.0f32) } else { (1.0f32, shape) }
+            frame.use_pipeline(pipeline)
+            frame.set_buffer(0, corners)
+            for (size, way) in [(0.8f32, 1.0f32), (0.7f32, -1.0f32)] {
+                frame.set_floats([view.turn, across, up, size, way, view.around, view.above, view.away])
+                frame.draw_indexed(sides, 0, count)
+            }
+            frame.finish()?
+        }
+    }
+    ferritin.web.say("That was the cube.")
+}
+
+/// How far the cubes have turned, and from where and how far away someone looks at them.
+@derive(Copy)
+priv struct View {
+    turn: f32 = 0.0f32
+    around: f32 = 0.0f32
+    above: f32 = 0.0f32
+    away: f32 = 4.0f32
+    stopped: bool = false
+    done: bool = false
+    /// Where the mouse was.
+    x: f32 = 0.0f32
+    y: f32 = 0.0f32
+}
+
+/// Goes by what was done with the keys and the mouse, `passed` seconds after the last time.
+priv fn look_around(mut v: View, mut window: ferritin.web.Window, passed: f32) {
+    for event in window.take_events() {
+        match event {
+            .Key { key: .Escape, down: true, .. } => v.done = true,
+            .Key { key: .Space, down: true, again: false } => v.stopped = !v.stopped,
+            .Button { x, y, .. } => { v.x = x; v.y = y },
+            .Moved { x, y } => {
+                if window.is_pressed(.Left) { v.around -= (x - v.x) * 0.005f32; v.above -= (y - v.y) * 0.005f32 }
+                v.x = x
+                v.y = y
+            },
+            .Wheel { y, .. } => v.away = std.num.min(std.num.max(v.away - y * 0.1f32, 3.0f32), 8.0f32),
+            _ => {}
+        }
+    }
+    if window.is_down(.Left) { v.around += passed }
+    if window.is_down(.Right) { v.around -= passed }
+    if window.is_down(.Up) { v.above += passed }
+    if window.is_down(.Down) { v.above -= passed }
+    if !v.stopped { v.turn += passed }
+}

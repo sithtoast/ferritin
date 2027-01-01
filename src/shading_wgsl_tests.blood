@@ -1,0 +1,63 @@
+/// Tests of what shaders that are written once become for browsers. No system that runs these has WebGPU, so they only look at the text.
+namespace ferritin.shading
+
+priv const WAYS: str = "
+struct Corner { float4 at [[position]]; float2 where; int kind [[flat]]; };
+vertex Corner corner(uint i [[vertex_id]], uint copy [[instance_id]], constant float2 &look [[buffer(4)]]) {
+    Corner out;
+    out.at = float4(look * (i == 1 ? 3 : -1), 0, 1);
+    out.where = look;
+    out.kind = copy;
+    return out;
+}
+static void double_it(thread float &x) { x *= 2; }
+static float loops(int n) {
+    float sum = 0;
+    for (int i = 0; i < n; i++) { if (i == 2) continue; if (i > 5) break; sum += i; }
+    do { double_it(sum); n--; } while (n > 0);
+    return sum;
+}
+fragment float4 paint(Corner in [[stage_in]], const device uint *words [[buffer(1)]], texture2d<float> picture [[texture(5)]]) {
+    constexpr sampler smooth(filter::linear);
+    if (in.where.x > 1) discard_fragment(); else if (in.kind == 3) return float4(loops(words[in.kind]));
+    return picture.sample(smooth, in.where);
+}
+"
+
+test "shaders that are written once become WGSL" {
+    let code: str = wgsl(WAYS)?
+    let missing: str = ""
+    for part in [
+        // Where everything is.
+        "@group(0) @binding(1) var<storage, read> ", "@group(0) @binding(4) var<uniform> ", "@group(0) @binding(13) var ", "@group(0) @binding(17) var ",
+        // What goes in and out. Both sides have to say that a number is flat.
+        "@vertex fn main_corner(@builtin(vertex_index) ", ", @builtin(instance_index) ", "@fragment fn main_paint(@builtin(position) ", "struct O", "{ @location(0) ",
+        // Loops and ways out of them, a variable that a function changes, and what has to be decided while drawing.
+        "continue;", "break;", "continuing {", "break if !", "(&v", ": ptr<function, f32>", "discard;", "textureSampleLevel(",
+    ] { if !code.contains(part) { missing.push("$part; ") } }
+    assert missing == ""
+    assert code.split("@location(1) @interpolate(flat) ").len() == 3
+    assert code.split("{").len() == code.split("}").len()
+}
+
+test "all shaders that the chips compute with become WGSL" {
+    for source in [SUMS, HALVES, PLACES, MATRIX_PLACES] {
+        let all: str = source.clone()
+        all.push(AS_BITS)
+        assert wgsl(all)?.contains("fn main_work(")
+    }
+    for name in ["near", "halfway", "far", "any_dot", "farther_dot", "nearer_dot", "blue_dot"] { assert wgsl(DEEP)?.contains("fn main_$name(") }
+}
+
+test "numbers that only some fragment shaders have flat are refused for browsers" {
+    let source: str = "
+struct Corner { float4 at [[position]]; float x; };
+struct Flat { float4 at [[position]]; float x [[flat]]; };
+vertex Corner corner(uint i [[vertex_id]]) { return { float4(i), 1 }; }
+fragment float4 one(Corner in [[stage_in]]) { return in.x; }
+fragment float4 other(Flat in [[stage_in]]) { return in.x; }
+"
+    let _ = spirv(source)?
+    let why: str = try { wgsl(source)? } catch { e => e.what }
+    assert why == "what goes from the corners to the pixels with one name has to be [[flat]] for all fragment functions or for none, in a browser"
+}

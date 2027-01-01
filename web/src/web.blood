@@ -1,0 +1,219 @@
+/// Draws in a page with WebGPU, for programs that are made as WebAssembly: an experiment. The names are those of `ferritin.any`, of
+/// which this has a small part so far: shaders that are written once, pipelines with or without depth, buffers, and one picture in the
+/// page that hears the keys and the mouse.
+///
+/// A program is written as for a PC, with a loop that goes on for as long as `poll` says so. `ferritin.js` has what it needs of the
+/// browser, and halts it where it has to wait.
+namespace ferritin.web
+
+/// How many buffers and numbers shaders can have, as in `ferritin.any`.
+pub const MOST_BUFFERS: u64 = 4
+pub const MOST_FLOATS: u64 = 32
+
+/// The page. A program puts this in the `needs` of the function that it starts with.
+///
+/// What the page makes has a number, which is never 0: that says that it couldn't, and `trouble` then says why.
+pub extern service Page {
+    priv fn open() -> u32 = "ferritin_web_open"
+    /// Writes as much as fits of what went wrong, and gives how many bytes that is.
+    priv fn trouble(mut into: [u8]) -> u32 = "ferritin_web_trouble"
+    priv fn say(text: [u8]) = "ferritin_web_say"
+    priv fn now() -> f64 = "ferritin_web_now"
+    priv fn close(one: u32) = "ferritin_web_close"
+    priv fn shaders(code: [u8]) -> u32 = "ferritin_web_shaders"
+    priv fn pipeline(shaders: u32, vertex: [u8], fragment: [u8], depth: u32) -> u32 = "ferritin_web_pipeline"
+    priv fn buffer(size: u32) -> u32 = "ferritin_web_buffer"
+    priv fn write(buffer: u32, at: u32, bytes: [u8]) = "ferritin_web_write"
+    priv fn write_floats(buffer: u32, at: u32, floats: [f32]) = "ferritin_web_write_floats"
+    priv fn write_words(buffer: u32, at: u32, words: [u32]) = "ferritin_web_write_words"
+    priv fn window(title: [u8], w: u32, h: u32, deep: u32) -> u32 = "ferritin_web_window"
+    priv fn width() -> u32 = "ferritin_web_width"
+    priv fn height() -> u32 = "ferritin_web_height"
+    /// 0 if something is wrong, 1 if there's a picture to draw, and 2 if there is none now.
+    priv fn begin(r: f64, g: f64, b: f64, a: f64) -> u32 = "ferritin_web_begin"
+    priv fn use_pipeline(pipeline: u32) = "ferritin_web_use_pipeline"
+    priv fn set_floats(floats: [f32]) = "ferritin_web_set_floats"
+    priv fn set_buffer(index: u32, buffer: u32) = "ferritin_web_set_buffer"
+    priv fn draw(first: u32, count: u32, copies: u32) = "ferritin_web_draw"
+    priv fn draw_indexed(indices: u32, first: u32, count: u32, copies: u32) = "ferritin_web_draw_indexed"
+    /// 0 if something is wrong, which can be with an earlier picture, as the browser takes its time to say so.
+    priv fn finish() -> u32 = "ferritin_web_finish"
+    /// The next thing that was done, or 0 if there's nothing more: 1 is a key, 2 a button, 3 the mouse and 4 the wheel.
+    priv fn event(mut into: [f32]) -> u32 = "ferritin_web_event"
+}
+
+/// The graphics chip.
+pub linear struct Device { priv one: u32 }
+pub linear struct Shaders { priv one: u32 }
+pub linear struct Pipeline { priv one: u32, priv deep: bool }
+pub linear struct Buffer { priv one: u32, priv bytes: u64 }
+/// The picture in the page.
+pub linear struct Window { priv deep: bool, priv events: Vec<ferritin.Event> = [], priv keys: Vec<ferritin.Key> = [], priv buttons: Vec<ferritin.Button> = [], priv x: f32 = 0.0f32, priv y: f32 = 0.0f32 }
+pub linear struct Frame { priv w: u32, priv h: u32, priv deep: bool, priv ready: bool = false }
+
+priv fn trouble() -> ferritin.Error needs { Page } {
+    let all: Vec<u8> = Vec.filled(2000, 0)
+    let n: u64 = Page.trouble(mut all).to_u64()
+    ferritin.Error { what: std.bytes.to_str(all[0..n]) ?? "the browser couldn't do it" }
+}
+/// What the page has made, if it could.
+priv fn made(one: u32) -> u32 needs { Page } fails { ferritin.Error } { if one == 0 { fail trouble() } else { one } }
+
+/// Opens the graphics chip. Fails if the browser has no WebGPU, or has none to give.
+pub fn open() -> Device needs { Page } fails { ferritin.Error } { Device { one: made(Page.open())? } }
+pub fn Device.close(move d: Device) needs { Page } { let Device { one } = move d; Page.close(one) }
+
+/// Writes a line below the picture, or wherever the page wants it.
+pub fn say(text: str) needs { Page } { Page.say(std.bytes.of_str(text)) }
+/// How many seconds the page is open.
+pub fn now() -> f64 needs { Page } { Page.now() / 1000.0 }
+
+/// Compiles shaders that are written once, as `ferritin.any.Device.compile_once` does. They can't have textures so far.
+pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Page } fails { ferritin.Error } {
+    let code: str = ferritin.shading.wgsl(source)?
+    if code.contains(": texture_2d<") { fail ferritin.Error { what: "the shaders have a texture, and those don't work in a browser so far" } }
+    Shaders { one: made(Page.shaders(std.bytes.of_str(code)))? }
+}
+pub fn Shaders.close(move s: Shaders) needs { Page } { let Shaders { one } = move s; Page.close(one) }
+
+/// Puts a vertex and a fragment shader together, for a window without depth. Only `.Bgra8` works so far.
+pub fn Device.pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: ferritin.Format) -> Pipeline needs { Page } fails { ferritin.Error } {
+    d.new_pipeline(s, vertex, fragment, format, .None)?
+}
+/// The same for a window with depth.
+pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: str, format: ferritin.Format, depth: ferritin.Depth) -> Pipeline needs { Page } fails { ferritin.Error } {
+    d.new_pipeline(s, vertex, fragment, format, .Some(depth))?
+}
+priv fn Device.new_pipeline(d: Device, s: Shaders, vertex: str, fragment: str, format: ferritin.Format, depth: Option<ferritin.Depth>) -> Pipeline needs { Page } fails { ferritin.Error } {
+    if format != .Bgra8 { fail ferritin.Error { what: "in a browser, pipelines can only be for Bgra8 so far" } }
+    // 1 for a window that has depth, 2 to hide what's behind, and 4 to keep how near it is.
+    let how: u32 = match depth { .None => 0, .Some(p) => 1 | (if p.hide { 2 } else { 0 }) | (if p.keep { 4 } else { 0 }) }
+    Pipeline { one: made(Page.pipeline(s.one, std.bytes.of_str(vertex), std.bytes.of_str(fragment), how))?, deep: how != 0 }
+}
+pub fn Pipeline.close(move p: Pipeline) needs { Page } { let Pipeline { one, .. } = move p; Page.close(one) }
+
+/// Makes a buffer of `size` bytes, which is a multiple of 4, up to 128 MB.
+pub fn Device.buffer(d: Device, size: u64) -> Buffer needs { Page } fails { ferritin.Error } {
+    if size == 0 || size > 134217728 || size % 4 != 0 { fail ferritin.Error { what: "a buffer can't be $size bytes" } }
+    Buffer { one: made(Page.buffer(size.to_u32()))?, bytes: size }
+}
+pub fn Buffer.close(move b: Buffer) needs { Page } { let Buffer { one, .. } = move b; Page.close(one) }
+/// How many bytes it has.
+pub fn Buffer.size(b: Buffer) -> u64 { b.bytes }
+
+/// Replaces what is there from the byte `at` on. Both `at` and the number of bytes are multiples of 4. The bytes are copied.
+pub fn Buffer.write(mut b: Buffer, at: u64, bytes: [u8]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, bytes.len())?
+    Page.write(b.one, at.to_u32(), bytes)
+}
+/// The same with numbers. `at` is still in bytes, and a number takes 4.
+pub fn Buffer.write_floats(mut b: Buffer, at: u64, floats: [f32]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, floats.len() * 4)?
+    Page.write_floats(b.one, at.to_u32(), floats)
+}
+/// The same with whole numbers, such as those that `Frame.draw_indexed` takes.
+pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, indices.len() * 4)?
+    Page.write_words(b.one, at.to_u32(), indices)
+}
+priv fn Buffer.fits(b: Buffer, at: u64, size: u64) fails { ferritin.Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail ferritin.Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+    if at > b.bytes || size > b.bytes - at { fail ferritin.Error { what: "$size bytes at $at don't fit in a buffer of ${b.bytes}" } }
+}
+
+/// Takes the picture in the page, `w` wide and `h` high, or less if the page has no room. A page has one.
+pub fn Device.window(d: Device, title: str, w: u32, h: u32) -> Window needs { Page } fails { ferritin.Error } { new_window(title, w, h, false)? }
+/// The same with depth, for pipelines that go by it.
+pub fn Device.window_with_depth(d: Device, title: str, w: u32, h: u32) -> Window needs { Page } fails { ferritin.Error } { new_window(title, w, h, true)? }
+priv fn new_window(title: str, w: u32, h: u32, deep: bool) -> Window needs { Page } fails { ferritin.Error } {
+    let _ = made(Page.window(std.bytes.of_str(title), w, h, if deep { 1 } else { 0 }))?
+    Window { deep }
+}
+/// The page keeps the last picture.
+pub fn Window.close(move w: Window) { let Window { .. } = move w }
+
+/// How many pixels it has.
+pub fn Window.size(w: Window) -> (u32, u32) needs { Page } { (Page.width(), Page.height()) }
+
+/// The keys that the page tells of, by their number. Others aren't reported so far.
+priv const KEYS: [ferritin.Key; 33] = [
+    .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
+    .Up, .Down, .Left, .Right, .Space, .Return, .Escape,
+]
+
+/// Collects what was done with the keys and the mouse. It's always true: nobody closes a picture, but they do leave the page.
+pub fn Window.poll(mut w: Window) -> bool needs { Page } {
+    w.events.clear()
+    let n: [f32; 4] = [0.0f32; 4]
+    loop {
+        match Page.event(mut n) {
+            0 => { return true }
+            1 => {
+                let (key, down): (ferritin.Key, bool) = (KEYS[n[0].to_u64()], n[1] > 0.0f32)
+                w.keys.retain { k => k != key }
+                if down { w.keys.push(key) }
+                w.events.push(.Key { key, down, again: n[2] > 0.0f32 })
+            }
+            2 => {
+                let button: ferritin.Button = if n[0] == 0.0f32 { .Left } else if n[0] == 1.0f32 { .Middle } else { .Right }
+                let down: bool = n[1] > 0.0f32
+                w.buttons.retain { b => b != button }
+                if down { w.buttons.push(button) }
+                w.x = n[2]
+                w.y = n[3]
+                w.events.push(.Button { button, down, x: n[2], y: n[3] })
+            }
+            3 => {
+                w.x = n[0]
+                w.y = n[1]
+                w.events.push(.Moved { x: n[0], y: n[1] })
+            }
+            _ => w.events.push(.Wheel { x: n[0], y: n[1] })
+        }
+    }
+}
+/// What was done, in order. Take it after each `poll`: the next one drops what's left.
+pub fn Window.take_events(mut w: Window) -> Vec<ferritin.Event> {
+    std.mem.take(mut w.events)
+}
+/// Whether a key is held.
+pub fn Window.is_down(w: Window, key: ferritin.Key) -> bool { w.keys.contains(key) }
+/// Whether a button of the mouse is held.
+pub fn Window.is_pressed(w: Window, button: ferritin.Button) -> bool { w.buttons.contains(button) }
+/// Where the mouse is, in pixels from the top left.
+pub fn Window.mouse(w: Window) -> (f32, f32) { (w.x, w.y) }
+
+/// Starts the next picture, all in the colour `clear`. It waits until the browser wants one, so a loop runs at the display's rate,
+/// and stands still while nobody can see the page. There is none while the picture has no size: just go on with the loop.
+pub fn Window.begin(mut w: Window, clear: ferritin.Color) -> Option<Frame> needs { Page } fails { ferritin.Error } {
+    match Page.begin(clear.r, clear.g, clear.b, clear.a) {
+        0 => { fail trouble() }
+        1 => .Some(Frame { w: Page.width(), h: Page.height(), deep: w.deep })
+        _ => .None
+    }
+}
+
+/// How many pixels the picture has.
+pub fn Frame.size(f: Frame) -> (u32, u32) { (f.w, f.h) }
+/// What follows is drawn this way. The pipeline has to be one with depth if the window has that.
+pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Page } requires p.deep == f.deep {
+    Page.use_pipeline(p.one)
+    f.ready = true
+}
+/// Hands numbers to both shaders, up to `MOST_FLOATS`. They are copied, so each draw can have others.
+pub fn Frame.set_floats(mut f: Frame, floats: [f32]) needs { Page } requires floats.len() > 0 && floats.len() <= MOST_FLOATS { Page.set_floats(floats) }
+/// Hands a buffer to both shaders, as `ferritin.any` does.
+pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Page } requires index < MOST_BUFFERS { Page.set_buffer(index.to_u32(), b.one) }
+/// Draws triangles, one for each three of `count` vertices from `first` on. Needs a pipeline, as all that follow do.
+pub fn Frame.draw(mut f: Frame, first: u64, count: u64) needs { Page } requires f.ready { Page.draw(first.to_u32(), count.to_u32(), 1) }
+/// The same `copies` times, all at once.
+pub fn Frame.draw_many(mut f: Frame, first: u64, count: u64, copies: u64) needs { Page } requires f.ready { Page.draw(first.to_u32(), count.to_u32(), copies.to_u32()) }
+/// Draws triangles from corners that can be shared: `indices` has a `u32` for each, which the vertex shader gets as its `[[vertex_id]]`.
+pub fn Frame.draw_indexed(mut f: Frame, indices: Buffer, first: u64, count: u64) needs { Page } requires f.ready { Page.draw_indexed(indices.one, first.to_u32(), count.to_u32(), 1) }
+/// The same `copies` times, all at once.
+pub fn Frame.draw_indexed_many(mut f: Frame, indices: Buffer, first: u64, count: u64, copies: u64) needs { Page } requires f.ready { Page.draw_indexed(indices.one, first.to_u32(), count.to_u32(), copies.to_u32()) }
+/// Ends the picture, and the browser shows it. What the browser finds wrong with it can come later, as an error of the next `begin` or `finish`.
+pub fn Frame.finish(move f: Frame) needs { Page } fails { ferritin.Error } {
+    let Frame { .. } = move f
+    if Page.finish() == 0 { fail trouble() }
+}

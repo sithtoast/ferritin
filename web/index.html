@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Ferritin</title>
+<style>
+    body { background: #0d0a12; color: #ddd; font: 16px/1.5 system-ui; margin: 2rem; }
+    a { color: #ffa633; margin-right: 1rem; }
+    canvas { display: block; margin: 1rem 0; }
+</style>
+<nav><a href="?triangle">Triangle</a><a href="?cube">Cube</a></nav>
+<canvas></canvas>
+<pre></pre>
+<script type="module">
+    import { run } from './ferritin.js'
+    const name = location.search == '?cube' ? 'cube' : 'triangle', lines = document.querySelector('pre')
+    const say = text => lines.append(text + '\n')
+    run('examples.wasm', name, document.querySelector('canvas'), say).catch(e => say(e.message))
+</script>
+</html>

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A first try in browsers, with WebGPU: the package `ferritin.web` draws a triangle and the cube in a page, with the same shaders and the same kind of loop as elsewhere. It has pipelines with or without depth, buffers, the keys and the mouse, but no textures yet.
+- `ferritin.shading.wgsl` makes WGSL of shaders that are written once, as `spirv` makes SPIR-V.
+
 ## 0.3.5 - 2026-12-30
 
 - On a PC with several graphics chips, a program can choose: `ferritin.any.find_chips` gives them all, with the name, kind and maker of each, and `open_on` opens one. `Device.info` says which one a device is. With Vulkan by itself, these are `find_vulkan_chips`, `open_vulkan_on` and `VkDevice.info`.

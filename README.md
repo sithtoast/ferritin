@@ -61,7 +61,7 @@ while window.poll() {
     surface.resize(w, h)
     if surface.begin(ferritin.Color { b: 0.1 }) is .Some(frame) {
         frame.use_pipeline(pipeline)
-        frame.set_floats(0, [turn, w.to_f32() / h.to_f32()])
+        frame.set_floats(4, [turn, w.to_f32() / h.to_f32()])
         frame.draw(0, 3)
         frame.finish()?
     }
@@ -331,6 +331,21 @@ blood build ferritin.examples.guest.main -o guest
 ```
 
 [Another](examples/src/waits.blood) lists the graphics chips. Given a window's number in decimal, how many milliseconds to wait and the number of a chip, as in `./waits 29360135 100 0`, it also draws there for 40 seconds, and says how long `begin` and `finish` took.
+
+### In a browser
+
+This is only a first try: a triangle and the cube in a page, with WebGPU. The program is WebAssembly, the shaders are the same ones, and the loop is written as for a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. It was only looked at in Chromium, on a Mac.
+
+```sh
+blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
+python3 -m http.server 8000 --bind 127.0.0.1 -d web
+```
+
+Then open `http://127.0.0.1:8000`. [The cube](web/examples/src/cube.blood) hears the mouse and the keys too.
+
+- `ferritin.web` is a package of its own, in [web](web/src/web.blood). It has the names of `ferritin.any`, but only some of them: one window, pipelines for `.Bgra8` with or without depth, and buffers. There are no textures, pictures in memory or mixed colours yet.
+- A page can't do without JavaScript, so there's a little: [ferritin.js](web/ferritin.js) hands WebGPU, the keys and the mouse to the program. `run` in it starts one of the program's functions with a `<canvas>`.
+- `ferritin.shading.wgsl` makes what browsers need of shaders that are written once, without a graphics chip and on every system. It knows textures already.
 
 ## What it can't do yet
 

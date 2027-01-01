@@ -5,7 +5,7 @@
 namespace ferritin.examples.any_cube
 
 /// The shaders, once for all systems.
-priv const SHADERS: str = "
+pub const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float3 color; };
@@ -33,12 +33,12 @@ fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
 "
 
 /// The eight corners. Bit 0 of the number of each is its x, bit 1 its y and bit 2 its z.
-priv const CORNERS: [f32; 24] = [
+pub const CORNERS: [f32; 24] = [
     -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32,
     -1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32,
 ]
 /// Two triangles for each of the six sides.
-priv const SIDES: [u32; 36] = [
+pub const SIDES: [u32; 36] = [
     0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7,
     0, 1, 4, 4, 1, 5, 2, 3, 6, 6, 3, 7,
     0, 2, 4, 4, 2, 6, 1, 3, 5, 5, 3, 7,

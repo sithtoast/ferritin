@@ -1,0 +1,12 @@
+/// `ferritin.web.examples`: the triangle and the cube in a page.
+Package {
+    name: "ferritin.web.examples"
+    // What the page starts.
+    ffi: Ffi { symbols: ["triangle", "cube"] }
+    deps: [
+        Dep { name: "ferritin", allow_ffi: true }
+        Dep { name: "ferritin.web", allow_ffi: true }
+        // Only for their shaders. What these are for isn't used, and a page doesn't have it.
+        Dep { name: "ferritin.examples", allow_ffi: true, caps: [.Clock, .Env, .Stdio] }
+    ]
+}
