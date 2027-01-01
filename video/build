@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds the program in this folder, on a Mac, as build/hdr. It fetches Angiogram and Cannula the first time.
+# Usage: video/build
+# It isn't in Ferritin's own workspace, or Ferritin would have those two in its lock file. So this puts both next to each other, in build/video.
+set -eu
+cd "$(dirname "$0")/.."
+all=build/video
+mkdir -p "$all/ferritin" "$all/video"
+rm -rf "$all/ferritin/src" "$all/ferritin/lib" "$all/video/src"
+cp -R package.blood src lib "$all/ferritin/"
+cp -R video/package.blood video/src "$all/video/"
+echo 'Workspace { members: ["ferritin", "video"] }' >"$all/workspace.blood"
+cd "$all/video"
+blood pkg fetch >/dev/null 2>&1 || { blood pkg lock && blood pkg fetch; } >/dev/null
+blood build ferritin.video.hdr.main -o ../../hdr
