@@ -3,7 +3,7 @@
 ## Unreleased
 
 - On macOS, shaders can read a film's pictures where the system's video decoder made them, without copying: `Device.video_picture` takes a `CVPixelBuffer` with 8 or 10 bits, and `Frame.set_video_picture` hands it to the shaders. It's only for Metal, and not in `ferritin.any`.
-- `video/` has a program that shows films in HDR that way, in H.265, VP9 and AV1, and compares it with doing the same on the processor. It isn't among the examples, as it also needs Angiogram and Cannula.
+- `video/` has a program that shows films in HDR that way, in H.265, VP9 and AV1, and compares it with doing the same on the processor. On a screen that can, `hdr bright` shows them in HDR. It isn't among the examples, as it also needs Angiogram and Cannula.
 
 ## 0.3.5 - 2026-12-30
 

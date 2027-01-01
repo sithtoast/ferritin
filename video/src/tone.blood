@@ -1,4 +1,4 @@
-/// What HDR becomes on a screen that isn't for it. The table is the one that Angiogram's own conversion goes by, from `h265_tone.blood` there,
+/// What HDR becomes on a screen that isn't for it, and the light that it stands for, for one that is. The table is the one that Angiogram's own conversion goes by, from `h265_tone.blood` there,
 /// and the shader goes through it with the same whole numbers, so that both come to the same colours.
 namespace ferritin.video.tone
 
@@ -104,6 +104,51 @@ fragment float4 picture(Spot s [[stage_in]], texture2d<float> light [[texture(0)
 fragment float4 ready(Spot s [[stage_in]], texture2d<float> light [[texture(0)]], texture2d<float> blue [[texture(1)]], texture2d<float> red [[texture(2)]]) {
     uint2 p = uint2(s.at.xy);
     return mixed(float3(light.read(p).r, blue.read(p / 2).r, red.read(p / 2).r));
+}
+
+// What light a pixel stands for, where 1 is the white of other windows, or 203 candelas per square metre, as BT.2408 has it. It can be more, and
+// less than 0 for colours that sRGB doesn't have.
+static float3 from_pq(float3 v) {
+    float3 p = pow(saturate(v), 1 / 78.84375);
+    return pow(max(p - 0.8359375, 0) / (18.8515625 - 18.6875 * p), 1 / 0.1593017578125) * (10000.0 / 203);
+}
+static float3 from_hlg(float3 v) {
+    v = saturate(v);
+    float3 e = select((exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12, v * v / 3, v <= 0.5);
+    // How bright the whole is makes it brighter still, here as on a screen that goes up to 1000 candelas. BT.2100 goes by brightness alone. macOS goes
+    // by the middle between that and the strongest of the three, which makes strong colours brighter, and so does this: films look as in other programs.
+    float whole = (dot(e, float3(0.2627, 0.678, 0.0593)) + max3(e.r, e.g, e.b)) / 2;
+    return e * pow(max(whole, 0.000001), 0.2) * (1000.0 / 203);
+}
+static float3 stored(Spot s, texture2d<float> light, texture2d<float> color) {
+    // The colours are as far left as the first of the two pixels that share one, and between both lines.
+    constexpr sampler soft(coord::pixel, filter::linear, address::clamp_to_edge);
+    float y = (light.read(uint2(s.at.xy)).r * (65535.0 / 64) - 64) / 876;
+    float2 c = (color.sample(soft, float2(s.at.x / 2 + 0.25, s.at.y / 2)).rg * (65535.0 / 64) - 512) / 896;
+    return float3(y + 1.4746 * c.y, y - 0.16455 * c.x - 0.57135 * c.y, y + 1.8814 * c.x);
+}
+// From the colours of BT.2020 to those of sRGB.
+static float4 in_srgb(float3 c) {
+    return float4(1.660491 * c.r - 0.587641 * c.g - 0.072850 * c.b, -0.124550 * c.r + 1.132900 * c.g - 0.008349 * c.b, -0.018151 * c.r - 0.100579 * c.g + 1.118730 * c.b, 1);
+}
+fragment float4 light_pq(Spot s [[stage_in]], texture2d<float> light [[texture(0)]], texture2d<float> color [[texture(1)]]) { return in_srgb(from_pq(stored(s, light, color))); }
+fragment float4 light_hlg(Spot s [[stage_in]], texture2d<float> light [[texture(0)]], texture2d<float> color [[texture(1)]]) { return in_srgb(from_hlg(stored(s, light, color))); }
+
+// Makes light fit on a screen that goes up to `most`, where the film can have up to `peak`. Up to half of what the screen can it stays as it is,
+// and what's above that is squeezed in more and more. All three by as much, so that the colour stays.
+static float3 fit(float3 c, float most, float peak) {
+    if (most >= peak) return c;
+    // Screens of Macs have the colours of P3, and it's those that can't be brighter.
+    float m = max3(0.822462 * c.r + 0.177538 * c.g, 0.033194 * c.r + 0.966806 * c.g, 0.017083 * c.r + 0.072397 * c.g + 0.910520 * c.b), knee = most / 2;
+    if (m <= knee) return c;
+    float far = min((m - knee) / (peak - knee), 1.0), steep = (peak - knee) / (most - knee);
+    return c * ((knee + (most - knee) * far * steep / (1 + far * (steep - 1))) / m);
+}
+fragment float4 show_light(Spot s [[stage_in]], texture2d<float> t [[texture(0)]], constant float4 &to [[buffer(1)]]) {
+    constexpr sampler soft(filter::linear, address::clamp_to_edge);
+    float2 film = float2(t.get_width(), t.get_height());
+    float2 uv = (s.uv - 0.5) * to.xy / (film * min(to.x / film.x, to.y / film.y)) + 0.5;
+    return any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 1) : float4(fit(t.sample(soft, uv).rgb, to.z, to.w), 1);
 }
 
 // A finished picture, in the middle of what it's shown on.

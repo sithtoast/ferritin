@@ -2,6 +2,7 @@
 /// There's no sound. It's also there to compare that with how it's done on the processor:
 ///
 ///     hdr FILE            shows it in a window, until escape or its end
+///     hdr bright FILE     the same in HDR, as bright as the screen can. Space makes it no brighter than white, and back
 ///     hdr check FILE      whether every pixel comes to the same colour both ways
 ///     hdr today FILE      decodes and draws all of it as Bloodamp does now, as fast as it goes
 ///     hdr shader FILE     the same with the picture left where it is
@@ -13,11 +14,11 @@ namespace ferritin.video.hdr
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     provide { std.tasks.PoolTasks, ferritin.Mac, angiogram.Chip } {
         let a: Vec<str> = std.os.args()
-        if a.is_empty() || a.len() > 2 { std.sys.Stdio.eprintln("hdr [check | today | shader | draw] FILE"); return 2 }
+        if a.is_empty() || a.len() > 2 { std.sys.Stdio.eprintln("hdr [bright | check | today | shader | draw] FILE"); return 2 }
         let (how, path): (str, str) = if a.len() == 1 { ("", a[0].clone()) } else { (a[0].clone(), a[1].clone()) }
         try {
             let said: str = match how {
-                "" => { play(path)?; "" }, "check" => check(path)?, "today" => today(path)?, "shader" => by_shader(path)?, "draw" => draw_only(path)?,
+                "" => { play(path, false)?; "" }, "bright" => { play(path, true)?; "" }, "check" => check(path)?, "today" => today(path)?, "shader" => by_shader(path)?, "draw" => draw_only(path)?,
                 _ => fail ferritin.video.source.Trouble { what: "there's no $how" }
             }
             if !said.is_empty() { std.sys.Stdio.eprintln(said) }
@@ -214,7 +215,8 @@ priv fn draw_only(path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks
     "${(std.sys.Clock.now() - start) / 1_000_000} us for each of 1000 pictures of ${p.width} by ${p.height}"
 }
 
-priv fn play(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+/// With `bright`, the window gets light, and what's brighter than white stays so, as far as the screen goes.
+priv fn play(path: str, bright: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
     let d = ferritin.video.source.open(path, true)?
     defer d.close()
     let .Some(p) = d.next_raw()? else { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
@@ -225,24 +227,28 @@ priv fn play(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.ta
     next.push_linear(p)
     let k = open_kit(curve)?
     defer k.close()
-    let how = k.device.pipeline(k.shaders, "all_of_it", "picture", .Bgra8)?
+    let format: ferritin.Format = if bright { .Rgba16Float } else { .Bgra8 }
+    let how = k.device.pipeline(k.shaders, "all_of_it", if !bright { "picture" } else if curve == 18 { "light_hlg" } else { "light_pq" }, format)?
     defer how.close()
-    let shows = k.device.pipeline(k.shaders, "all_of_it", "show", .Bgra8)?
+    let shows = k.device.pipeline(k.shaders, "all_of_it", if bright { "show_light" } else { "show" }, format)?
     defer shows.close()
-    let onto = k.device.texture(w.to_u32(), h.to_u32(), .Bgra8)?
+    let onto = k.device.texture(w.to_u32(), h.to_u32(), if bright { .Rgba16Float } else { .Bgra8 })?
     defer onto.close()
-    let surface = k.device.surface(.Bgra8)?
+    let surface = k.device.surface(format)?
     defer surface.close()
     let window = ferritin.open_window(surface, "HDR", 960, (960 * h / w).to_u32())?
     defer window.close()
     std.sys.Stdio.eprintln("${k.device.name()}, window ${window.number()}")
 
     let (shown, late): (u64, u64) = (0, 0)
+    // The most light a film can have, and the most that the screen has shown.
+    let peak: f32 = if curve == 18 { 1000.0 / 203.0 } else { 10000.0 / 203.0 }
+    let (most, plain): (f32, bool) = (1.0, false)
     // The film begins once the window shows something, which takes a moment.
     let start: u64 = 0
     let done: bool = false
     while window.poll() && !done {
-        for event in window.take_events() { match event { .Key { key: .Escape, down: true, .. } => done = true, _ => {} } }
+        for event in window.take_events() { match event { .Key { key: .Escape, down: true, .. } => done = true, .Key { key: .Space, down: true, again: false, .. } => plain = !plain, _ => {} } }
         let now: i64 = if start == 0 { 0 } else { ((std.sys.Clock.now() - start) / 1000).to_i64() }
         // Of those whose time has come, only the last is drawn.
         let due: u64 = 0
@@ -262,11 +268,17 @@ priv fn play(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.ta
         if surface.begin(ferritin.Color {}) is .Some(f) {
             f.use_pipeline(shows)
             f.set_texture(0, onto)
-            f.set_floats(1, [wide.to_f32(), high.to_f32()])
+            if bright {
+                // It changes with the light in the room.
+                let (now, _) = window.brightness()
+                most = std.num.max(most, now)
+                f.set_floats(1, [wide.to_f32(), high.to_f32(), if plain { 1.0f32 } else { now }, peak])
+            } else { f.set_floats(1, [wide.to_f32(), high.to_f32()]) }
             f.draw(0, 3)
             f.finish()?
             if start == 0 { start = std.sys.Clock.now() }
         }
     }
     std.sys.Stdio.eprintln("$shown pictures, $late of them too late to be seen")
+    if bright { std.sys.Stdio.eprintln("The screen could show up to $most times as much light as white has") }
 }
