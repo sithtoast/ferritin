@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does Ferritin draw in a browser as it does elsewhere? This has one run the tests of `ferritin.any`, with `ferritin.web` in its place.
+"""Does Ferritin draw in a browser as it does elsewhere? This has one run the tests of `ferritin.any`.
 
 Usage: tools/check-web [PORT]
        tools/check-web --compile     only sees whether the tests compile, which needs neither wasm-ld nor a browser
@@ -16,7 +16,6 @@ HELPERS = {'vulkan_tests': ['vk_pixel'], 'vulkan_buffer_tests': ['vk_block'], 'f
 # What a page can't have, and why.
 NOT_HERE = {
     'either chip draws in a window that the program has, in its thread and in another': 'a page has one picture',
-    "either system says which graphics chips there are, and opens the one that's chosen": 'a browser chooses by itself',
     'with either chip, textures of 16 bits keep every step': 'WebGPU has no R16 that can be read smoothly',
     "either chip refuses numbers of 16 bits that don't fit": 'the same',
 }
@@ -64,7 +63,7 @@ def said(text, name):
             end += 1
         what, line = text[found.end():end].strip(), text.count('\n', 0, found.start()) + 1
         more = ' $wrong' if what == 'wrong == ""' else ''
-        out += text[at:found.start()] + f'if !({what}) {{ ferritin.web.say("{name}.blood:{line}{more}"); assert false }}'
+        out += text[at:found.start()] + f'if !({what}) {{ ferritin.any.say("{name}.blood:{line}{more}"); assert false }}'
         at = end
     return out + text[at:]
 
@@ -87,15 +86,16 @@ def convert(name, names):
         n = len(names)
         names.append(found[1])
         # A test that fails stops the program, which the page sees.
-        out += f'''@export("test_{n}") pub fn test_{n}() needs {{ ferritin.web.Page }} {{
-    try {{ body_{n}()? }} catch {{ ferritin.Error {{ what }} => {{ ferritin.web.say(what); assert false }} }}
+        out += f'''@export("test_{n}") pub fn test_{n}() {{ provide {{ ferritin.any.Chip }} {{ try_{n}() }} }}
+priv fn try_{n}() needs {{ ferritin.any.Chip }} {{
+    try {{ body_{n}()? }} catch {{ ferritin.Error {{ what }} => {{ ferritin.any.say(what); assert false }} }}
 }}
-priv fn body_{n}() needs {{ ferritin.web.Page }} fails {{ ferritin.Error }} {{
+priv fn body_{n}() needs {{ ferritin.any.Chip }} fails {{ ferritin.Error }} {{
 {whole[len(found[0]):]}'''
     text = out + text[at:]
-    text = re.sub(r'\bd\.compile\((\w+), \w+\)', r'd.compile_once(\1)', text)
-    text = re.sub(r'provide \{ (ferritin\.)?any\.Chip \} \{', 'if true {', text)
-    return re.sub(r'\bany\.(?=[A-Z]|open\b)', 'web.', text).replace('web.Chip', 'web.Page')
+    # A page doesn't look at Vulkan's shaders, and some of those are with other tests.
+    text = re.sub(r'\bd\.compile\((\w+), \w+\)', r'd.compile(\1, [])', text)
+    return re.sub(r'provide \{ (ferritin\.)?any\.Chip \} \{(?! try_)', 'if true {', text)
 
 
 def build(work, whole=True):
@@ -110,12 +110,11 @@ def build(work, whole=True):
     for file, some in HELPERS.items():
         text = (HERE / 'src' / f'{file}.blood').read_text()
         for one in some: helpers += block(text, re.search(r'^priv fn ' + one + r'\(', text, re.M).start())
+    helpers += 'namespace ferritin.any\npub fn say(text: str) needs { Page } { Page.say(std.bytes.of_str(text)) }\n'
     (work / 'src/web_helpers.blood').write_text(helpers)
-    # The tests see what's private in Ferritin, so here `ferritin.web` is a part of it, and not a package of its own.
-    (work / 'src/web.blood').write_text((HERE / 'web/src/web.blood').read_text())
     package = (work / 'package.blood').read_text()
     package = re.sub(r'\n +(macos|linux|windows): Link .*', '', re.sub(r'\n +// Each processor.*', '', package))
-    package = package.replace('symbols: [', 'common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }\n        symbols: [\n            "ferritin_web_*", "test_*",', 1)
+    package = package.replace('symbols: [', 'common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }\n        symbols: [\n            "test_*",', 1)
     (work / 'package.blood').write_text(package)
     (work / 'workspace.blood').write_text('Workspace { members: ["."] }\n')
     page = work / 'page'

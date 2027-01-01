@@ -1,0 +1,386 @@
+/// What draws in browsers, with WebGPU, for `ferritin.any`. An experiment.
+///
+/// A page can't do without JavaScript, so `web/ferritin.js` has the functions of `Page`, and nothing else does. The program runs as
+/// WebAssembly, and keeps its loop as it is elsewhere: the browser halts it where it waits for a picture.
+namespace ferritin
+
+/// The number that `ferritin.js` has for a format. `R16` and `Rg16` fail: browsers don't have them in a way that shaders could read
+/// smoothly.
+priv fn web_format(format: TextureFormat, w: u32, h: u32, most: u32, extra: Extra) -> u32 fails { Error } {
+    if extra.depth && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if w == 0 || h == 0 || w > most || h > most { fail Error { what: "a texture can't be $w by $h pixels" } }
+    match format {
+        .Bgra8 => 0, .Bgra8Srgb => 1, .Rgba16Float => 2, .R8 => 3, .Rg8 => 4
+        .R16 | .Rg16 => { fail Error { what: "a texture of ${texture_name(format)} doesn't work in a browser" } }
+    }
+}
+priv fn web_colors_fit(format: TextureFormat, w: u32, h: u32, part: Part, given: u64, row: u64) fails { Error } {
+    if !(format is .Bgra8 | .Bgra8Srgb) { fail Error { what: "colours don't go in a texture of ${texture_name(format)}" } }
+    if row > LONGEST_ROW { fail Error { what: "a row of $row pixels is too long" } }
+    web_fits(format, w, h, part, given * 4, row * 4)?
+}
+priv fn web_shorts_fit(format: TextureFormat, w: u32, h: u32, part: Part, given: u64, row: u64) fails { Error } {
+    if !(format is .Rgba16Float) { fail Error { what: "numbers of 16 bits don't go in a texture of ${texture_name(format)}" } }
+    if row > LONGEST_ROW * 4 { fail Error { what: "a row of $row numbers is too long" } }
+    web_fits(format, w, h, part, given * 2, row * 2)?
+}
+/// Whether `given` bytes are enough for a part, with rows that are `row` bytes apart. What Metal refuses is refused here too.
+priv fn web_fits(format: TextureFormat, w: u32, h: u32, part: Part, given: u64, row: u64) fails { Error } {
+    if part.w == 0 || part.h == 0 || part.x.to_u64() + part.w.to_u64() > w.to_u64() || part.y.to_u64() + part.h.to_u64() > h.to_u64() {
+        fail Error { what: "there is no part of ${part.w} by ${part.h} at ${part.x}, ${part.y} in a texture of $w by $h" }
+    }
+    let one: u64 = format.pixel_bytes()
+    let wide: u64 = part.w.to_u64() * one
+    if row < wide || row % one != 0 || row > LONGEST_ROW * one { fail Error { what: "rows can't be $row bytes apart for ${part.w} pixels of ${texture_name(format)}" } }
+    // Nothing has to follow the last row.
+    let size: u64 = row * (part.h.to_u64() - 1) + wide
+    if given < size { fail Error { what: "there are $given bytes of pixels, and it takes $size" } }
+}
+/// Browsers don't say what kind it is.
+priv fn web_chip(move name: str) -> ChipInfo { ChipInfo { name, kind: .Other } }
+
+/// What was done in the page, and where the mouse is.
+priv struct Heard { input: Input, x: f32 = 0.0f32, y: f32 = 0.0f32, locked: bool = false }
+priv fn nothing_heard() -> Heard { Heard { input: new_input() } }
+
+/// One thing that was done: 1 is a key, 2 what it typed, 3 a button, 4 the mouse, 5 how far it went while it's locked, and 6 the wheel.
+/// With 7, the keys go elsewhere from now on.
+priv fn note_heard(mut w: Heard, what: u32, n: [f32], name: [u8]) {
+    let (a, b): (f32, f32) = (n[0], n[1])
+    match what {
+        1 | 2 => {
+            let text: str = std.bytes.to_str(name[0..a.to_u64()]) ?? ""
+            if what == 2 { if is_typed(text) { w.input.events.push(.Text { text }) }; return }
+            let .Some(key) = key_called(text) else { return }
+            let down: bool = b > 0.0f32
+            note_key(mut w.input, key, down, n[2] > 0.0f32)
+            // macOS doesn't say which keys went up while one of these was down.
+            if !down && key is .Command | .RightCommand { note_leaving(mut w.input, w.x, w.y) }
+        }
+        3 => {
+            w.x = n[2]
+            w.y = n[3]
+            note_button(mut w.input, if a == 0.0f32 { .Left } else if a == 1.0f32 { .Middle } else { .Right }, b > 0.0f32, w.x, w.y)
+        }
+        4 => { w.x = a; w.y = b; note_move(mut w.input, a, b) }
+        5 => note_move_by(mut w.input, a, b)
+        6 => w.input.events.push(.Wheel { x: a, y: b })
+        _ => note_leaving(mut w.input, w.x, w.y)
+    }
+}
+/// The key with the name that browsers have for its place.
+priv fn key_called(name: str) -> Option<Key> {
+    let b: Vec<u8> = std.bytes.of_str(name)
+    let n: u64 = b.len()
+    // The letters, and the two rows of digits.
+    if n == 4 && name.starts_with("Key") && b[3] >= 65 && b[3] <= 90 { return .Some(LETTERS[(b[3] - 65).to_u64()]) }
+    if n == 6 && name.starts_with("Digit") && b[5] >= 48 && b[5] <= 57 { return .Some(DIGITS[(b[5] - 48).to_u64()]) }
+    if n == 7 && name.starts_with("Numpad") && b[6] >= 48 && b[6] <= 57 { return .Some(PAD_DIGITS[(b[6] - 48).to_u64()]) }
+    .Some(match name {
+        "F1" => .F1, "F2" => .F2, "F3" => .F3, "F4" => .F4, "F5" => .F5, "F6" => .F6, "F7" => .F7, "F8" => .F8, "F9" => .F9, "F10" => .F10,
+        "F11" => .F11, "F12" => .F12, "F13" => .F13, "F14" => .F14, "F15" => .F15, "F16" => .F16, "F17" => .F17, "F18" => .F18, "F19" => .F19, "F20" => .F20,
+        "ArrowUp" => .Up, "ArrowDown" => .Down, "ArrowLeft" => .Left, "ArrowRight" => .Right,
+        "Home" => .Home, "End" => .End, "PageUp" => .PageUp, "PageDown" => .PageDown,
+        "Space" => .Space, "Enter" => .Return, "Tab" => .Tab, "Escape" => .Escape, "Backspace" => .Backspace, "Delete" => .Delete, "Help" | "Insert" => .Help,
+        "Minus" => .Minus, "Equal" => .Equal, "BracketLeft" => .LeftBracket, "BracketRight" => .RightBracket, "Backslash" => .Backslash,
+        "Semicolon" => .Semicolon, "Quote" => .Quote, "Comma" => .Comma, "Period" => .Period, "Slash" => .Slash, "Backquote" => .Grave, "IntlBackslash" => .Section,
+        "ShiftLeft" => .Shift, "ControlLeft" => .Control, "AltLeft" => .Option, "MetaLeft" => .Command,
+        "ShiftRight" => .RightShift, "ControlRight" => .RightControl, "AltRight" => .RightOption, "MetaRight" => .RightCommand,
+        "NumpadDecimal" => .PadPeriod, "NumpadAdd" => .PadPlus, "NumpadSubtract" => .PadMinus, "NumpadMultiply" => .PadTimes,
+        "NumpadDivide" => .PadSlash, "NumpadEqual" => .PadEqual, "NumpadEnter" => .PadEnter, "NumLock" => .PadClear,
+        _ => { return .None }
+    })
+}
+priv const LETTERS: [Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
+priv const DIGITS: [Key; 10] = [.Digit0, .Digit1, .Digit2, .Digit3, .Digit4, .Digit5, .Digit6, .Digit7, .Digit8, .Digit9]
+priv const PAD_DIGITS: [Key; 10] = [.Pad0, .Pad1, .Pad2, .Pad3, .Pad4, .Pad5, .Pad6, .Pad7, .Pad8, .Pad9]
+
+namespace ferritin.any
+
+/// What the page makes has a number, which is never 0: that says that it couldn't, and `trouble` then says why.
+pub shareable extern service Page {
+    @target(os: "wasm")
+    priv fn open() -> u32 = "ferritin_web_open"
+    @target(os: "wasm")
+    priv fn most_pixels() -> u32 = "ferritin_web_most_pixels"
+    /// These two write as much as fits of a text, and give how many bytes that is: the chip's name, and what went wrong.
+    @target(os: "wasm")
+    priv fn name(mut into: [u8]) -> u32 = "ferritin_web_name"
+    @target(os: "wasm")
+    priv fn trouble(mut into: [u8]) -> u32 = "ferritin_web_trouble"
+    @target(os: "wasm")
+    priv fn say(text: [u8]) = "ferritin_web_say"
+    @target(os: "wasm")
+    priv fn now() -> f64 = "ferritin_web_now"
+    @target(os: "wasm")
+    priv fn close(one: u32) = "ferritin_web_close"
+    @target(os: "wasm")
+    priv fn shaders(code: [u8]) -> u32 = "ferritin_web_shaders"
+    @target(os: "wasm")
+    priv fn pipeline(shaders: u32, vertex: [u8], fragment: [u8], format: u32, mix: u32, depth: u32) -> u32 = "ferritin_web_pipeline"
+    @target(os: "wasm")
+    priv fn buffer(size: u32) -> u32 = "ferritin_web_buffer"
+    @target(os: "wasm")
+    priv fn write(buffer: u32, at: u32, bytes: [u8]) = "ferritin_web_write"
+    @target(os: "wasm")
+    priv fn write_floats(buffer: u32, at: u32, floats: [f32]) = "ferritin_web_write_floats"
+    @target(os: "wasm")
+    priv fn write_words(buffer: u32, at: u32, words: [u32]) = "ferritin_web_write_words"
+    @target(os: "wasm")
+    priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, read: u32) -> u32 = "ferritin_web_texture"
+    /// Rows of pixels for a part of a texture, which are `row` bytes apart.
+    @target(os: "wasm")
+    priv fn put_bytes(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [u8]) = "ferritin_web_put_bytes"
+    @target(os: "wasm")
+    priv fn put_shorts(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [u16]) = "ferritin_web_put_shorts"
+    @target(os: "wasm")
+    priv fn put_samples(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [i16]) = "ferritin_web_put_samples"
+    @target(os: "wasm")
+    priv fn put_colors(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [u32]) = "ferritin_web_put_colors"
+    /// 0 if something is wrong, as with `finish`.
+    @target(os: "wasm")
+    priv fn fill_smaller(texture: u32) -> u32 = "ferritin_web_fill_smaller"
+    @target(os: "wasm")
+    priv fn read(texture: u32, mut into: [u8]) = "ferritin_web_read"
+    @target(os: "wasm")
+    priv fn window(title: [u8], w: u32, h: u32, deep: u32) -> u32 = "ferritin_web_window"
+    @target(os: "wasm")
+    priv fn width() -> u32 = "ferritin_web_width"
+    @target(os: "wasm")
+    priv fn height() -> u32 = "ferritin_web_height"
+    /// A frame, 0 if something is wrong, or 1 if there is none now.
+    @target(os: "wasm")
+    priv fn begin(r: f64, g: f64, b: f64, a: f64) -> u32 = "ferritin_web_begin"
+    /// A frame on a texture.
+    @target(os: "wasm")
+    priv fn begin_on(texture: u32, r: f64, g: f64, b: f64, a: f64) -> u32 = "ferritin_web_begin_on"
+    @target(os: "wasm")
+    priv fn use_pipeline(frame: u32, pipeline: u32) = "ferritin_web_use_pipeline"
+    @target(os: "wasm")
+    priv fn set_floats(frame: u32, floats: [f32]) = "ferritin_web_set_floats"
+    @target(os: "wasm")
+    priv fn set_buffer(frame: u32, index: u32, buffer: u32) = "ferritin_web_set_buffer"
+    @target(os: "wasm")
+    priv fn set_texture(frame: u32, index: u32, texture: u32) = "ferritin_web_set_texture"
+    @target(os: "wasm")
+    priv fn draw(frame: u32, first: u32, count: u32, copies: u32) = "ferritin_web_draw"
+    @target(os: "wasm")
+    priv fn draw_indexed(frame: u32, indices: u32, first: u32, count: u32, copies: u32) = "ferritin_web_draw_indexed"
+    /// 0 if something is wrong, which can be with an earlier picture, as the browser takes its time to say so.
+    @target(os: "wasm")
+    priv fn finish(frame: u32) -> u32 = "ferritin_web_finish"
+    /// The page's picture is no longer a window: it hears nothing any more.
+    @target(os: "wasm")
+    priv fn close_window() = "ferritin_web_close_window"
+    /// The next thing that was done, or 0 if there's nothing more. `note` says which there are. What has a text writes as much of it as
+    /// fits in `name`, and how many bytes that is as its first number.
+    @target(os: "wasm")
+    priv fn event(mut into: [f32], mut name: [u8]) -> u32 = "ferritin_web_event"
+    @target(os: "wasm")
+    priv fn has_keys() -> u32 = "ferritin_web_has_keys"
+    @target(os: "wasm")
+    priv fn lock_mouse(on: u32) = "ferritin_web_lock_mouse"
+    @target(os: "wasm")
+    priv fn is_mouse_locked() -> u32 = "ferritin_web_is_mouse_locked"
+    @target(os: "wasm")
+    priv fn hide_mouse(on: u32) = "ferritin_web_hide_mouse"
+    /// Milliseconds since 1970, and how many seconds east of UTC the clocks are at such a time.
+    @target(os: "wasm")
+    priv fn wall() -> f64 = "ferritin_web_wall"
+    @target(os: "wasm")
+    priv fn zone(at: f64) -> f64 = "ferritin_web_zone"
+    @target(os: "wasm")
+    priv fn wait(milliseconds: f64) = "ferritin_web_wait"
+}
+
+/// What a program that was written for a PC needs of a page, besides `Chip`: the time, and where text goes. A
+/// page has no settings for it, and nothing to read. It goes next to `Chip`, in what the page starts. Blood lets
+/// nobody call a `main`, so the program has what that does in a function of its own:
+///
+///     @export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_cube.run() } }
+pub bundle PageSystem = { PageClock, PageStdio, PageEnv }
+
+pub layer PageClock: std.sys.Clock needs { Page } {
+    fn now() -> u64 { (Page.now() * 1e6).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Page.wall().to_i64() * 1_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { Page.zone((t.ns / 1_000_000).to_f64()).to_i64() }
+    fn sleep(d: std.time.Duration) { Page.wait(d.ns.to_f64() / 1e6) }
+}
+/// Text goes to what the page gave `run` for it.
+pub layer PageStdio: std.sys.Stdio needs { Page } {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { say_lines(bytes) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { say_lines(bytes) }
+    fn eprintln(s: str) { Page.say(std.bytes.of_str(s)) }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+pub layer PageEnv: std.sys.Env {
+    fn var(_name: str) -> Option<str> { .None }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "browser" }
+}
+/// The page ends each line by itself.
+priv fn say_lines(bytes: [u8]) needs { Page } {
+    let n: u64 = bytes.len()
+    Page.say(if n > 0 && bytes[n - 1] == 10 { bytes[0..n - 1] } else { bytes })
+}
+
+// Of these, only the number that the page knows it by has to be given back. What `ferritin.any` has around them sees to that, so
+// they can be copied, and one that isn't in use is just empty. `any.blood` couldn't call what they do if they were `priv`, but nobody
+// else can make or get one.
+@derive(Copy)
+pub struct WebDevice { one: u32 = 0, most: u32 = 0 }
+@derive(Copy)
+pub struct WebPipeline { one: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false }
+@derive(Copy)
+pub struct WebBuffer { one: u32 = 0, size: u64 = 0 }
+@derive(Copy)
+pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false }
+/// `onto` is the texture that it draws on, or 0.
+@derive(Copy)
+pub struct WebFrame { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, onto: u32 = 0 }
+/// The picture in the page.
+pub struct WebWindow { deep: bool = false, heard: ferritin.Heard = ferritin.nothing_heard() }
+
+priv fn page_trouble() -> ferritin.Error needs { Page } {
+    let all: Vec<u8> = Vec.filled(2000, 0)
+    let n: u64 = Page.trouble(mut all).to_u64()
+    ferritin.Error { what: std.bytes.to_str(all[0..n]) ?? "the browser couldn't do it" }
+}
+/// What the page has made, if it could.
+priv fn made(one: u32) -> u32 needs { Page } fails { ferritin.Error } { if one == 0 { fail page_trouble() } else { one } }
+priv fn one_if(it: bool) -> u32 { if it { 1 } else { 0 } }
+
+/// It fails if the browser has no WebGPU, or has no chip to give.
+priv fn open_web() -> WebDevice needs { Page } fails { ferritin.Error } { WebDevice { one: made(Page.open())?, most: Page.most_pixels() } }
+/// What the browser tells of it, which is little: often only its maker.
+pub fn WebDevice.info(_d: WebDevice) -> ferritin.ChipInfo needs { Page } {
+    let all: Vec<u8> = Vec.filled(200, 0)
+    let n: u64 = Page.name(mut all).to_u64()
+    ferritin.web_chip(move std.bytes.to_str(all[0..n]) ?? "a graphics chip")
+}
+pub fn WebDevice.compile(_d: WebDevice, wgsl: str) -> u32 needs { Page } fails { ferritin.Error } { made(Page.shaders(std.bytes.of_str(wgsl)))? }
+pub fn WebDevice.pipeline_with(_d: WebDevice, shaders: u32, vertex: str, fragment: str, format: ferritin.Format, how: ferritin.How) -> WebPipeline needs { Page } fails { ferritin.Error } {
+    let onto: u32 = match format { .Bgra8 => 0, .Bgra8Srgb => 1, .Rgba16Float => 2 }
+    let mix: u32 = match how.mix { .Replace => 0, .Over => 1, .OverMultiplied => 2, .Add => 3 }
+    // 1 for what has depth, 2 to hide what's behind, and 4 to keep how near it is.
+    let depth: u32 = match how.depth { .None => 0, .Some(p) => 1 | (if p.hide { 2 } else { 0 }) | (if p.keep { 4 } else { 0 }) }
+    WebPipeline { one: made(Page.pipeline(shaders, std.bytes.of_str(vertex), std.bytes.of_str(fragment), onto, mix, depth))?, format, deep: depth != 0 }
+}
+
+pub fn WebDevice.buffer(_d: WebDevice, size: u64) -> WebBuffer needs { Page } fails { ferritin.Error } {
+    if size == 0 || size > MOST_BUFFER || size % 4 != 0 { fail ferritin.Error { what: "a buffer can't be $size bytes" } }
+    WebBuffer { one: made(Page.buffer(size.to_u32()))?, size }
+}
+pub fn WebBuffer.write(b: WebBuffer, at: u64, bytes: [u8]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, bytes.len())?
+    Page.write(b.one, at.to_u32(), bytes)
+}
+pub fn WebBuffer.write_floats(b: WebBuffer, at: u64, floats: [f32]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, floats.len() * 4)?
+    Page.write_floats(b.one, at.to_u32(), floats)
+}
+pub fn WebBuffer.write_indices(b: WebBuffer, at: u64, indices: [u32]) needs { Page } fails { ferritin.Error } {
+    b.fits(at, indices.len() * 4)?
+    Page.write_words(b.one, at.to_u32(), indices)
+}
+pub fn WebBuffer.fits(b: WebBuffer, at: u64, size: u64) fails { ferritin.Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail ferritin.Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+    if at > b.size || size > b.size - at { fail ferritin.Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
+}
+
+pub fn WebDevice.texture_with(d: WebDevice, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> WebTexture needs { Page } fails { ferritin.Error } {
+    let kind: u32 = ferritin.web_format(format, w, h, d.most, extra)?
+    let one: u32 = made(Page.texture(w, h, kind, one_if(extra.depth), one_if(extra.smaller), 0))?
+    WebTexture { one, w, h, format, deep: extra.depth, smaller: extra.smaller }
+}
+/// A picture in memory is a texture that can be read back.
+pub fn WebDevice.target(d: WebDevice, w: u32, h: u32, deep: bool) -> WebTexture needs { Page } fails { ferritin.Error } {
+    if w == 0 || h == 0 || w > d.most || h > d.most { fail ferritin.Error { what: "a picture can't be $w by $h pixels" } }
+    WebTexture { one: made(Page.texture(w, h, 0, one_if(deep), 0, 1))?, w, h, deep }
+}
+pub fn WebTexture.begin(t: WebTexture, clear: ferritin.Color) -> WebFrame needs { Page } fails { ferritin.Error } requires t.format.is_drawable() {
+    let one: u32 = made(Page.begin_on(t.one, clear.r, clear.g, clear.b, clear.a))?
+    let format: ferritin.Format = match t.format { .Rgba16Float => .Rgba16Float, .Bgra8Srgb => .Bgra8Srgb, _ => .Bgra8 }
+    WebFrame { one, w: t.w, h: t.h, format, deep: t.deep, onto: t.one }
+}
+/// How many of something are in a whole row, when it takes `size` bytes.
+pub fn WebTexture.row(t: WebTexture, size: u64) -> u64 { t.w.to_u64() * t.format.pixel_bytes() / size }
+pub fn WebTexture.whole(t: WebTexture) -> ferritin.Part { ferritin.Part { w: t.w, h: t.h } }
+pub fn WebTexture.write_part(t: WebTexture, part: ferritin.Part, pixels: [u8], row: u64) needs { Page } fails { ferritin.Error } {
+    ferritin.web_fits(t.format, t.w, t.h, part, pixels.len(), row)?
+    Page.put_bytes(t.one, part.x, part.y, part.w, part.h, row.to_u32(), pixels)
+}
+pub fn WebTexture.write_colors_part(t: WebTexture, part: ferritin.Part, pixels: [u32], row: u64) needs { Page } fails { ferritin.Error } {
+    ferritin.web_colors_fit(t.format, t.w, t.h, part, pixels.len(), row)?
+    Page.put_colors(t.one, part.x, part.y, part.w, part.h, row.to_u32() * 4, pixels)
+}
+pub fn WebTexture.write_shorts_part(t: WebTexture, part: ferritin.Part, pixels: [u16], row: u64) needs { Page } fails { ferritin.Error } {
+    ferritin.web_shorts_fit(t.format, t.w, t.h, part, pixels.len(), row)?
+    Page.put_shorts(t.one, part.x, part.y, part.w, part.h, row.to_u32() * 2, pixels)
+}
+pub fn WebTexture.write_samples_part(t: WebTexture, part: ferritin.Part, pixels: [i16], row: u64) needs { Page } fails { ferritin.Error } {
+    ferritin.web_shorts_fit(t.format, t.w, t.h, part, pixels.len(), row)?
+    Page.put_samples(t.one, part.x, part.y, part.w, part.h, row.to_u32() * 2, pixels)
+}
+pub fn WebTexture.fill_smaller(t: WebTexture) needs { Page } fails { ferritin.Error } { if Page.fill_smaller(t.one) == 0 { fail page_trouble() } }
+/// The browser gets its turn while this waits for the chip, and takes back the page's picture then.
+pub fn WebTexture.read(t: WebTexture) -> Vec<u8> needs { Page } {
+    let all: Vec<u8> = Vec.filled(t.w.to_u64() * t.h.to_u64() * 4, 0)
+    Page.read(t.one, mut all)
+    move all
+}
+
+/// Takes the picture in the page, `w` wide and `h` high, or less if the page has no room. A page has one.
+priv fn open_web_window(title: str, w: u32, h: u32, showing: ferritin.Showing) -> WebWindow needs { Page } fails { ferritin.Error } {
+    if showing.bright { fail ferritin.Error { what: "a page can't show light that's brighter than white so far" } }
+    let _ = made(Page.window(std.bytes.of_str(title), w, h, one_if(showing.depth)))?
+    WebWindow { deep: showing.depth }
+}
+/// It waits until the browser wants a picture, and stands still while nobody can see the page.
+pub fn WebWindow.begin(w: WebWindow, clear: ferritin.Color) -> Option<WebFrame> needs { Page } fails { ferritin.Error } {
+    match Page.begin(clear.r, clear.g, clear.b, clear.a) {
+        0 => { fail page_trouble() }
+        1 => .None
+        one => .Some(WebFrame { one, w: Page.width(), h: Page.height(), deep: w.deep })
+    }
+}
+
+/// Hears what was done. It's always true: nobody closes a picture, but they do leave the page, and the program with it.
+pub fn WebWindow.poll(mut w: WebWindow) -> bool needs { Page } {
+    let n: [f32; 4] = [0.0f32; 4]
+    let name: [u8; 32] = [0u8; 32]
+    w.heard.input.events.clear()
+    loop {
+        let what: u32 = Page.event(mut n, mut name)
+        if what == 0 { w.heard.locked = Page.is_mouse_locked() != 0; return true }
+        ferritin.note_heard(mut w.heard, what, n, name)
+    }
+}
+pub fn WebWindow.close(_w: WebWindow) needs { Page } { Page.close_window() }
+pub fn WebWindow.size(_w: WebWindow) -> (u32, u32) needs { Page } { (Page.width(), Page.height()) }
+pub fn WebWindow.take_events(mut w: WebWindow) -> Vec<ferritin.Event> { std.mem.take(mut w.heard.input.events) }
+pub fn WebWindow.is_down(w: WebWindow, key: ferritin.Key) -> bool { w.heard.input.keys.contains(key) }
+pub fn WebWindow.is_pressed(w: WebWindow, button: ferritin.Button) -> bool { w.heard.input.buttons.contains(button) }
+pub fn WebWindow.has_keys(_w: WebWindow) -> bool needs { Page } { Page.has_keys() != 0 }
+pub fn WebWindow.mouse(w: WebWindow) -> (f32, f32) { (w.heard.x, w.heard.y) }
+pub fn WebWindow.lock_mouse(_w: WebWindow, on: bool) needs { Page } { Page.lock_mouse(one_if(on)) }
+pub fn WebWindow.hide_mouse(_w: WebWindow, on: bool) needs { Page } { Page.hide_mouse(one_if(on)) }
+pub fn WebWindow.is_mouse_locked(w: WebWindow) -> bool { w.heard.locked }
+
+pub fn WebFrame.use_pipeline(f: WebFrame, p: WebPipeline) needs { Page } requires p.format == f.format && p.deep == f.deep { Page.use_pipeline(f.one, p.one) }
+pub fn WebFrame.set_floats(f: WebFrame, floats: [f32]) needs { Page } { Page.set_floats(f.one, floats) }
+pub fn WebFrame.set_buffer(f: WebFrame, index: u64, b: WebBuffer) needs { Page } { Page.set_buffer(f.one, index.to_u32(), b.one) }
+pub fn WebFrame.set_texture(f: WebFrame, index: u64, t: WebTexture) needs { Page } requires t.one != f.onto { Page.set_texture(f.one, index.to_u32(), t.one) }
+pub fn WebFrame.draw(f: WebFrame, first: u64, count: u64, copies: u64) needs { Page } { Page.draw(f.one, first.to_u32(), count.to_u32(), copies.to_u32()) }
+pub fn WebFrame.draw_indexed(f: WebFrame, indices: WebBuffer, first: u64, count: u64, copies: u64) needs { Page } {
+    Page.draw_indexed(f.one, indices.one, first.to_u32(), count.to_u32(), copies.to_u32())
+}
+/// What the browser finds wrong with it can come later, as an error of the next `begin` or `finish`.
+pub fn WebFrame.finish(f: WebFrame) needs { Page } fails { ferritin.Error } { if Page.finish(f.one) == 0 { fail page_trouble() } }
+
+/// Gives back what the page has by this number. What's still being drawn goes on with it.
+priv fn close_web(one: u32) needs { Page } { Page.close(one) }

@@ -1,0 +1,5 @@
+/// What `web/index.html` starts: the examples themselves, with what they need of a page.
+namespace ferritin.web.examples
+
+@export("triangle") pub fn triangle() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_triangle.run() } }
+@export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_cube.run() } }

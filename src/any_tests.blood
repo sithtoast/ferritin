@@ -843,7 +843,7 @@ test "either system says which graphics chips there are, and opens the one that'
     if nothing_to_draw_with() { return }
     provide { any.Chip } {
         let all = any.find_chips()?
-        assert !all.is_empty() && (with_vulkan() || all.len() == 1 && all[0].kind == .Shared)
+        assert !all.is_empty() && (!(std.os.target() is .MacOs) || all.len() == 1 && all[0].kind == .Shared)
         let first = any.open()?
         assert first.info() == all[0]
         first.close()

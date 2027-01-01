@@ -14,7 +14,8 @@
 <script type="module">
     import { run } from './ferritin.js'
     const name = location.search == '?cube' ? 'cube' : 'triangle', lines = document.querySelector('pre')
-    const say = text => lines.append(text + '\n')
+    // Not with `append`: an extension can have replaced that with one that only takes elements, and then the program stops.
+    const say = text => { lines.textContent += text + '\n' }
     run('examples.wasm', name, document.querySelector('canvas'), say).catch(e => say(e.message))
 </script>
 </html>

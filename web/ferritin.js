@@ -1,14 +1,12 @@
-// What `ferritin.web` needs of a browser. All else is Blood.
+// What Ferritin needs of a browser. All else is Blood, in `src/web.blood`.
 
-// By the numbers that `ferritin.web` gives them. The first three can be drawn on.
+// By the numbers that `src/web.blood` gives them. The first three can be drawn on.
 const FORMATS = ['bgra8unorm', 'bgra8unorm-srgb', 'rgba16float', 'r8unorm', 'rg8unorm'], DEPTH = 'depth32float'
 const blend = (srcFactor, dstFactor, one, rest) => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor: one, dstFactor: rest } })
 const MIXES = [undefined, blend('src-alpha', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'),
     blend('one', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'), blend('src-alpha', 'one', 'zero', 'one')]
 // The numbers of `set_floats` have a place of their own for each draw. WebGPU wants those 256 bytes apart.
 const PLACE = 256, PLACES = 256
-const KEYS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c => 'Key' + c)
-    .concat(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'Escape'])
 // Draws a texture half as large, which WebGPU can't do by itself.
 const HALVE = `@group(0) @binding(0) var whole: texture_2d<f32>;
 @group(0) @binding(1) var smooth_one: sampler;
@@ -84,37 +82,53 @@ export async function run(url, name, canvas, say = console.log) {
         if (canvas.height != h) canvas.height = h
     }
 
-    // What was done with the keys and the mouse.
-    const events = [], held = new Set()
+    // What was done with the keys and the mouse, by the numbers that `note_heard` has for it.
+    const events = []
+    let hearing, lock = false, refused = false
+    const locked = () => document.pointerLockElement == canvas
+    // A browser only locks the mouse after a key or a click, and lets go of it with escape. A click then locks it again.
+    const take = () => {
+        refused = false
+        if (lock && !locked()) canvas.requestPointerLock()?.catch?.(() => { refused = true })
+    }
+    // Safari only does so while it handles the key or the click, or in a timer from there, and the program hears of those later.
+    const take_soon = () => { for (const time of [40, 120, 400]) setTimeout(() => { if (refused) take() }, time) }
     const listen = () => {
-        const at = e => [e.offsetX * canvas.width / canvas.clientWidth, e.offsetY * canvas.height / canvas.clientHeight]
+        hearing = new AbortController()
+        const on = (name, hear) => canvas.addEventListener(name, hear, { signal: hearing.signal, passive: false })
+        const wide = () => canvas.width / canvas.clientWidth, high = () => canvas.height / canvas.clientHeight
+        const at = e => [e.offsetX * wide(), e.offsetY * high()]
         const button = down => e => {
             if (e.button > 2) return
-            if (down) canvas.setPointerCapture(e.pointerId)
-            events.push([2, e.button, down, ...at(e)])
+            if (down) { take(); if (!locked()) canvas.setPointerCapture(e.pointerId) }
+            events.push([3, e.button, down, ...at(e)])
+            if (down) take_soon()
         }
         const key = down => e => {
-            const k = KEYS.indexOf(e.code)
-            if (k < 0 || (down && (e.ctrlKey || e.metaKey || e.altKey))) return
-            e.preventDefault()
-            down ? held.add(k) : held.delete(k)
-            events.push([1, k, down, e.repeat])
+            // With these held, a key is for the browser.
+            const its = e.ctrlKey || e.metaKey, own = /^(Control|Meta)/.test(e.code)
+            if (down && its && !own) return
+            if (!its && !/^(F\d+|Tab)$/.test(e.code)) e.preventDefault()
+            events.push([1, e.code, down, e.repeat])
+            if (down) take_soon()
+            if (down && !its && [...e.key].length == 1) events.push([2, e.key])
         }
         canvas.tabIndex = 0
         canvas.style.touchAction = 'none'
-        canvas.onpointerdown = button(true)
-        canvas.onpointerup = canvas.onpointercancel = button(false)
-        canvas.onpointermove = e => events.push([3, ...at(e)])
-        canvas.oncontextmenu = e => e.preventDefault()
-        canvas.addEventListener('wheel', e => {
+        on('pointerdown', button(true))
+        on('pointerup', button(false))
+        on('pointercancel', button(false))
+        on('pointermove', e => events.push(locked() ? [5, e.movementX * wide(), e.movementY * high()] : [4, ...at(e)]))
+        on('contextmenu', e => e.preventDefault())
+        on('wheel', e => {
             e.preventDefault()
             // By pixels, or by lines: one step is a hundred or three of them.
             const step = e.deltaMode ? 3 : 100
-            events.push([4, -e.deltaX / step, -e.deltaY / step])
-        }, { passive: false })
-        canvas.onkeydown = key(true)
-        canvas.onkeyup = key(false)
-        canvas.onblur = () => { for (const k of held) events.push([1, k, false, false]); held.clear() }
+            events.push([6, -e.deltaX / step, -e.deltaY / step])
+        })
+        on('keydown', key(true))
+        on('keyup', key(false))
+        on('blur', () => events.push([7]))
         canvas.focus()
     }
 
@@ -172,10 +186,6 @@ export async function run(url, name, canvas, say = console.log) {
             const find = (stage, name) => code.includes(`@${stage} fn main_${name}(`) ? { module, entryPoint: 'main_' + name } : wrong(`there is no ${stage} shader called ${name}`)
             const vertex = find('vertex', text(v, vn)), fragment = find('fragment', text(f, fn))
             if (!vertex || !fragment) return 0
-            // What the shader gives stands right before it.
-            if (!depth && code.slice(0, code.indexOf(`@fragment fn ${fragment.entryPoint}(`)).trimEnd().split('\n').pop().includes('@builtin(frag_depth)')) {
-                return wrong(`${text(f, fn)} says how far its pixels are, which takes a pipeline with depth`)
-            }
             fragment.targets = [{ format: FORMATS[format], blend: MIXES[mix] }]
             const depthStencil = depth ? { format: DEPTH, depthCompare: depth & 2 ? 'less' : 'always', depthWriteEnabled: !!(depth & 4) } : undefined
             try { return keep(await device.createRenderPipelineAsync({ layout: layout.all, vertex, fragment, depthStencil })) } catch (e) { return wrong(e.message) }
@@ -234,6 +244,8 @@ export async function run(url, name, canvas, say = console.log) {
             canvas.style.width = `min(${w}px, 100%)`
             canvas.style.aspectRatio = `${w} / ${h}`
             size()
+            hearing?.abort()
+            events.length = 0
             listen()
             return 1
         },
@@ -276,12 +288,29 @@ export async function run(url, name, canvas, say = console.log) {
             sweep()
             return trouble ? 0 : 1
         },
-        event(at, n) {
+        close_window() {
+            hearing?.abort()
+            page.lock_mouse(0)
+            page.hide_mouse(0)
+        },
+        event(at, n, name, most) {
             const next = events.shift()
             if (!next) return 0
-            floats(at, n).set(next.slice(1).map(Number))
+            floats(at, n).set(next.slice(1).map(one => typeof one == 'string' ? give(one, name, most) : Number(one)))
             return next[0]
         },
+        has_keys: () => document.hasFocus() && document.activeElement == canvas ? 1 : 0,
+        lock_mouse(on) {
+            lock = !!on
+            if (lock) take()
+            else if (locked()) document.exitPointerLock()
+        },
+        is_mouse_locked: () => locked() ? 1 : 0,
+        hide_mouse(on) { canvas.style.cursor = on ? 'none' : '' },
+
+        wall: () => Date.now(),
+        zone: at => new Date(at).getTimezoneOffset() * -60,
+        async wait(time) { await new Promise(done => setTimeout(done, time)) },
     }
     const env = {}
     for (const [name, what] of Object.entries(page)) env['ferritin_web_' + name] = what.constructor.name == 'AsyncFunction' ? new WebAssembly.Suspending(what) : what

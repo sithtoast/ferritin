@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- A first try in browsers, with WebGPU: the package `ferritin.web` draws a triangle and the cube in a page, with the same shaders and the same kind of loop as elsewhere. It has the names of `ferritin.any`: buffers, textures, pictures in memory, depth, colours that mix, the keys and the mouse.
+- Programs that use `ferritin.any` can run in browsers, with WebGPU: the same program, with the same shaders and loop as on macOS and Windows. It's an experiment, and has textures, pictures in memory, depth, colours that mix, the keys, the mouse and what's typed. `ferritin.any.PageSystem` gives a program the time and a place for text there. Nothing changes for programs on other systems.
+- The example `any_triangle` is the triangle once for all systems.
 - `ferritin.shading.wgsl` makes WGSL of shaders that are written once, as `spirv` makes SPIR-V.
 
 ## 0.3.5 - 2026-12-30

@@ -1,0 +1,57 @@
+/// How what a page hears becomes events. These need no browser: `tools/check-web` has the tests that do.
+namespace ferritin
+
+priv fn hear(mut w: Heard, what: u32, name: str, down: bool = false, again: bool = false) {
+    let bytes: Vec<u8> = std.bytes.of_str(name)
+    note_heard(mut w, what, [bytes.len().to_f32(), if down { 1.0f32 } else { 0.0f32 }, if again { 1.0f32 } else { 0.0f32 }, 0.0f32], bytes)
+}
+
+test "a page's keys are those of other systems" {
+    for (name, key) in [
+        ("KeyA", Key.A), ("KeyZ", Key.Z), ("Digit0", Key.Digit0), ("Digit9", Key.Digit9), ("Numpad0", Key.Pad0), ("Numpad9", Key.Pad9), ("F1", Key.F1), ("F20", Key.F20),
+        ("ArrowUp", Key.Up), ("Space", Key.Space), ("Enter", Key.Return), ("NumpadEnter", Key.PadEnter), ("Backquote", Key.Grave), ("IntlBackslash", Key.Section), ("AltRight", Key.RightOption),
+    ] {
+        assert key_called(name) == .Some(key)
+    }
+    for name in ["", "Key", "Keya", "KeyAB", "Digit", "Digitx", "NumpadAdder", "Fn", "MediaPlayPause", "é"] { assert key_called(name) is .None }
+    // No two places give the same key.
+    let seen: Vec<Key> = []
+    for i in 0..26u64 { seen.push(LETTERS[i]) }
+    for i in 0..10u64 { seen.push(DIGITS[i]); seen.push(PAD_DIGITS[i]) }
+    for i in 0..seen.len() { for k in 0..i { assert seen[i] != seen[k] } }
+}
+
+test "a page's keys are held until they go up, or go elsewhere" {
+    let w = nothing_heard()
+    hear(mut w, 1, "KeyW", true)
+    hear(mut w, 2, "w")
+    hear(mut w, 1, "KeyW", true, true)
+    hear(mut w, 1, "ShiftLeft", true)
+    hear(mut w, 1, "MediaPlayPause", true)
+    // Something that isn't text, and a key that this didn't hear go down.
+    hear(mut w, 2, "\u{1b}")
+    hear(mut w, 1, "KeyQ")
+    assert w.input.keys == [Key.W, .Shift]
+    assert w.input.events == [
+        Event.Key { key: .W, down: true, again: false }, .Text { text: "w" }, .Key { key: .W, down: true, again: true }, .Key { key: .Shift, down: true, again: false },
+    ]
+    w.input.events.clear()
+    hear(mut w, 7, "")
+    assert w.input.keys.is_empty() && w.input.events == [Event.Key { key: .W, down: false, again: false }, .Key { key: .Shift, down: false, again: false }]
+    // With Command, macOS doesn't say that others went up.
+    hear(mut w, 1, "KeyC", true)
+    hear(mut w, 1, "MetaLeft", true)
+    hear(mut w, 1, "MetaLeft")
+    assert w.input.keys.is_empty()
+}
+
+test "a page's mouse is where it was last, and adds up while it's locked" {
+    let w = nothing_heard()
+    for (what, n) in [(4u32, [3.0f32, 4.0f32, 0.0f32, 0.0f32]), (4, [5.0f32, 6.0f32, 0.0f32, 0.0f32]), (3, [2.0f32, 1.0f32, 7.0f32, 8.0f32]), (5, [1.0f32, -2.0f32, 0.0f32, 0.0f32]), (5, [1.5f32, 1.0f32, 0.0f32, 0.0f32]), (6, [0.0f32, -1.0f32, 0.0f32, 0.0f32])] {
+        note_heard(mut w, what, n, [])
+    }
+    assert (w.x, w.y) == (7.0f32, 8.0f32) && w.input.buttons == [Button.Right]
+    assert w.input.events == [
+        Event.Moved { x: 5.0f32, y: 6.0f32 }, .Button { button: .Right, down: true, x: 7.0f32, y: 8.0f32 }, .MovedBy { x: 2.5f32, y: -1.0f32 }, .Wheel { x: 0.0f32, y: -1.0f32 },
+    ]
+}

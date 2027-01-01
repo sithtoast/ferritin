@@ -1,12 +1,14 @@
-/// `ferritin.web.examples`: the triangle and the cube in a page.
+/// `ferritin.web.examples`: examples in a page, as they are for a PC.
 Package {
     name: "ferritin.web.examples"
-    // What the page starts.
-    ffi: Ffi { symbols: ["triangle", "cube"] }
+    ffi: Ffi {
+        // What the page starts.
+        symbols: ["triangle", "cube"]
+        // `web/ferritin.js` has what Ferritin needs of a page, and a browser only puts the two together when the page opens.
+        common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+    }
     deps: [
         Dep { name: "ferritin", allow_ffi: true }
-        Dep { name: "ferritin.web", allow_ffi: true }
-        // Only for their shaders. What these are for isn't used, and a page doesn't have it.
         Dep { name: "ferritin.examples", allow_ffi: true, caps: [.Clock, .Env, .Stdio] }
     ]
 }
