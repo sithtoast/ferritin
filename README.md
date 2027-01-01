@@ -209,7 +209,7 @@ frame.set_video_picture(0, picture)
 - It takes 8 or 10 bits, with the usual or the full range, and colours at half the size. That's what macOS calls 420v, 420f, x420 and xf20. It fails for all others, and for pictures that weren't made for Metal to read.
 - With 10 bits, multiply by `65535.0 / 64` to get the numbers, as they are the highest 10 of 16. `is_deep` and `is_full` say what a picture has.
 - The picture stays for as long as the chip draws with it, so close it and release the `CVPixelBuffer` as soon as the frame is finished.
-- [Angiogram](https://github.com/sithtoast/angiogram) gives such pictures with `take_raw`. [The program in `video`](video/src/hdr.blood) shows films in HDR that way: build it with `video/build`. On an M5 Pro, a picture of 3840 by 2160 takes the graphics chip 0.25 ms to bring down to a common screen and draw. On the processor, decoding, bringing down and copying one took 58 ms of its time, and about 1 ms this way.
+- [Angiogram](https://github.com/sithtoast/angiogram) gives such pictures with `take_raw`. [The program in `video`](video/src/hdr.blood) shows films in HDR that way, in H.265, VP9 and AV1: build it with `video/build`. On an M5 Pro, a picture of 3840 by 2160 takes the graphics chip 0.25 ms to bring down to a common screen and draw. With decoding, one took the processor 49 ms of its time in H.265 and 53 ms in VP9 when it did that and copied them, and about 1 ms this way.
 
 ### Brighter than white
 
