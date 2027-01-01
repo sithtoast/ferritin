@@ -195,6 +195,22 @@ let pipeline = device.pipeline_with(shaders, "corner", "paint", .Rgba16Float, fe
 - `Rgba16Float` holds any number, also below 0, in steps that are finer near 0. Draw light on it as bright as it is, and make it fit the screen in the last shader, as [the lamps](examples/src/lamps.blood) do. It takes 8 bytes a pixel.
 - On an M5 Pro, writing a film's picture of 3840 by 2160 with 10 bits takes about 1.3 ms, with its colours at half size.
 
+### Films without copying
+
+On a Mac, the video chip leaves its pictures in memory that Metal can read too. `video_picture` takes one from there, given the address of its `CVPixelBuffer`:
+
+```blood
+let picture = device.video_picture(buffer)?
+defer picture.close()
+frame.set_video_picture(0, picture)
+```
+
+- The shader gets two textures: how bright each pixel is, and after that one half as wide and high with two numbers for the colour, blue and then red.
+- It takes 8 or 10 bits, with the usual or the full range, and colours at half the size. That's what macOS calls 420v, 420f, x420 and xf20. It fails for all others, and for pictures that weren't made for Metal to read.
+- With 10 bits, multiply by `65535.0 / 64` to get the numbers, as they are the highest 10 of 16. `is_deep` and `is_full` say what a picture has.
+- The picture stays for as long as the chip draws with it, so close it and release the `CVPixelBuffer` as soon as the frame is finished.
+- [Angiogram](https://github.com/sithtoast/angiogram) gives such pictures with `take_raw`. [The program in `video`](video/src/hdr.blood) shows films in HDR that way, in H.265, VP9 and AV1: build it with `video/build`. On an M5 Pro, a picture of 3840 by 2160 takes the graphics chip 0.25 ms to bring down to a common screen and draw. With decoding, one took the processor 49 ms of its time in H.265 and 53 ms in VP9 when it did that and copied them, and about 1 ms this way.
+
 ### Brighter than white
 
 A window with `Rgba16Float` shows light that's brighter than white, on a screen that can:

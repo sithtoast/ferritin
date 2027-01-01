@@ -1,0 +1,180 @@
+/// The pictures of a film from the Mac's video chip: left where it made them, or brought down to a common screen by the processor.
+namespace ferritin.video.source
+
+pub struct Trouble { pub what: str }
+
+/// How many pictures of H.265 can come before one that is shown earlier, at most.
+priv const MOST_AHEAD: u64 = 16
+
+priv struct Packet { data: Vec<u8>, at: i64 }
+
+pub linear struct Source {
+    priv reader: cannula.Reader
+    priv number: u64
+    priv over: bool
+    /// One of these does the work: the first for VP9 and AV1, the other for H.265.
+    priv free: Vec<angiogram.EitherDecoder>
+    priv plain: Vec<angiogram.Decoder>
+    priv packet: Vec<u8>
+    /// For H.265: what comes next, how many bytes say how long a part of a packet is, and what has to come before a keyframe.
+    priv ahead: Vec<Packet>
+    priv size: u64
+    priv heads: Vec<u8>
+    /// Room for the processor to work in.
+    priv y: Vec<i16>
+    priv c: Vec<i16>
+    priv shades: angiogram.h265.Shades
+}
+
+/// With `raw`, pictures stay where they are, for `next_raw`. Without, they are for `next_ready`.
+pub fn open(path: str, raw: bool) -> Source needs { std.sys.Fs, angiogram.Chip } fails { Trouble, angiogram.Error } {
+    let r: cannula.Reader = try { cannula.open(path)? } catch { cannula.Error { why } => fail Trouble { what: why } }
+    let track: Option<cannula.Track> = .None
+    for t in r.tracks { if t.codec is "V_VP9" | "V_AV1" | "V_MPEGH/ISO/HEVC" { track = .Some(t.clone()); break } }
+    let .Some(t) = track else { fail Trouble { what: "there's no VP9, AV1 or H.265 in it" } }
+    let (free, plain) = (Vec.new_linear<angiogram.EitherDecoder>(), Vec.new_linear<angiogram.Decoder>())
+    let s: Source = Source { reader: move r, number: t.number, over: false, free, plain, packet: [], ahead: [], size: 0, heads: [], y: [], c: [], shades: angiogram.h265.shades() }
+    errdefer s.close()
+    if t.codec == "V_MPEGH/ISO/HEVC" {
+        // It only says here whether the headers make sense.
+        let d: angiogram.h265.Decoder = angiogram.h265.decoder()
+        let .Some(size) = d.set_up(t.setup) else { fail Trouble { what: "its H.265 is of a kind that can't be decoded" } }
+        s.size = size
+        s.heads = headers(t.setup)
+        s.plain.push_linear(angiogram.open_decoder(.Hevc, true, true)?)
+    } else {
+        s.free.push_linear(angiogram.open_either(if t.codec == "V_VP9" { .Vp9 } else { .Av1 }, std.num.min(t.curve, 255).to_u32(), std.num.min(t.matrix, 255).to_u32(), true, raw)?)
+    }
+    move s
+}
+
+pub fn Source.close(move s: Source) needs { angiogram.Chip } {
+    let Source { free, plain, .. } = move s
+    Vec.drain_with(move free) { move d => angiogram.EitherDecoder.close(move d) }
+    Vec.drain_with(move plain) { move d => angiogram.Decoder.close(move d) }
+}
+
+pub fn Source.uses_chip(s: Source) -> bool needs { angiogram.Chip } { if s.free.is_empty() { s.plain[0].uses_chip() } else { s.free[0].uses_chip() } }
+
+/// When a picture is shown, in billionths of a second. Angiogram counts 90000 to a second for H.265, as broadcasts do, and keeps what it was given for the others.
+pub fn Source.time(s: Source, at: i64) -> i64 { if s.free.is_empty() { at * 100_000 / 9 } else { at } }
+
+/// Hands the decoder one more packet, or tells it that there are no more.
+priv fn Source.feed(mut s: Source) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } fails { angiogram.Error } {
+    if !s.free.is_empty() {
+        match s.reader.next(s.number, mut s.packet) { .Some(at) => s.free[0].push(s.packet, at), .None => { s.over = true; s.free[0].finish() } }
+        return
+    }
+    // Files say when a picture is shown, and not when it's decoded. Angiogram gives out all that's shown up to that time, so it's the
+    // earliest of this one and those that can still come before it.
+    let more: bool = true
+    while more && s.ahead.len() <= MOST_AHEAD {
+        match s.reader.next(s.number, mut s.packet) { .Some(at) => s.ahead.push(Packet { data: s.packet.clone(), at: at / 100_000 * 9 + at % 100_000 * 9 / 100_000 }), .None => more = false }
+    }
+    let p: Packet = try { s.ahead.remove(0)? } catch { std.NotFound { .. } => { s.over = true; s.plain[0].finish(); return } }
+    let settled: i64 = p.at
+    for q in s.ahead { settled = std.num.min(settled, q.at) }
+    s.plain[0].push(s.marked(p.data), p.at, settled)?
+}
+
+/// A packet as broadcasts have it: each part begins with a mark, where files say how long it is. A keyframe gets the headers, too.
+priv fn Source.marked(s: Source, p: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(p.len() + s.heads.len() + 64)
+    if angiogram.h265.is_key(p, s.size) { for b in s.heads { out.push(b) } }
+    let at: u64 = 0
+    while angiogram.h264.next_part(p, s.size, mut at) is .Some(part) { add_part(mut out, p[part.0..part.1]) }
+    out
+}
+
+priv fn add_part(mut out: Vec<u8>, part: [u8]) {
+    for b in [0u8, 0, 0, 1] { out.push(b) }
+    for b in part { out.push(b) }
+}
+
+/// The headers in an `hvcC` record, which `set_up` has found to make sense: after 22 bytes, how many lists there are, and for each what it
+/// has, how many, and those with their lengths.
+priv fn headers(s: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 23
+    for _ in 0..s[22] {
+        if at + 3 > s.len() { break }
+        let many: u64 = std.bytes.load_u16_be(s, at + 1).to_u64()
+        at += 3
+        for _ in 0..many {
+            if at + 2 > s.len() { return out }
+            let long: u64 = std.bytes.load_u16_be(s, at).to_u64()
+            at += 2
+            if at + long > s.len() { return out }
+            add_part(mut out, s[at..at + long])
+            at += long
+        }
+    }
+    out
+}
+
+/// The next picture where the chip has it, or none at the end. It fails if it isn't in HDR.
+pub fn Source.next_raw(mut s: Source) -> Option<angiogram.RawPicture> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } fails { Trouble, angiogram.Error } {
+    loop {
+        let got = if s.free.is_empty() { s.plain[0].take_raw()? } else { s.free[0].take_raw()? }
+        match move got {
+            .Some(p) => {
+                let good: bool = p.deep && p.light != .Plain
+                if !good { p.close(); fail Trouble { what: "it isn't in HDR with 10 bits" } }
+                return .Some(move p)
+            },
+            .None => ()
+        }
+        if s.over { return .None }
+        s.feed()?
+    }
+}
+
+/// The next picture as the processor brings it down, in `p`, and when it's shown as the decoder has it. Or none at the end.
+pub fn Source.next_ready(mut s: Source, mut p: angiogram.h264.Picture) -> Option<i64> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } fails { Trouble, angiogram.Error } {
+    loop {
+        let got: Option<angiogram.Picture> = if s.free.is_empty() { s.plain[0].take()? } else { s.free[0].take() }
+        if got is .Some(q) {
+            let at: i64 = q.at
+            if s.free.is_empty() { s.bring_down(q, mut p)? } else { apart(q, mut p); s.free[0].reuse(q) }
+            return .Some(at)
+        }
+        if s.over { return .None }
+        s.feed()?
+    }
+}
+
+/// Angiogram has brought it down already. Its two colours are still together.
+priv fn apart(q: angiogram.Picture, mut p: angiogram.h264.Picture) {
+    let (n, half): (u64, u64) = (q.width * q.height, (q.width + 1) / 2 * ((q.height + 1) / 2))
+    p.w = q.width
+    p.h = q.height
+    p.y.clear()
+    p.y.push_bytes(q.pixels.view_range(0, n))
+    if p.u.len() != half { p.u = Vec.filled(half, 0u8); p.v = Vec.filled(half, 0u8) }
+    let c: [u8] = q.pixels.view_range(n, n + half * 2)
+    for i in 0..half { p.u[i] = c[i * 2]; p.v[i] = c[i * 2 + 1] }
+}
+
+/// H.265 comes from the chip as it is, and Angiogram's conversion wants its numbers by themselves.
+priv fn Source.bring_down(mut s: Source, q: angiogram.Picture, mut p: angiogram.h264.Picture) needs { std.tasks.Tasks } fails { Trouble } {
+    if !q.deep || q.light == .Plain { fail Trouble { what: "it isn't in HDR with 10 bits" } }
+    let (w, h) = (q.width, q.height)
+    let n: u64 = w * h
+    if s.y.len() != n { s.y = Vec.filled(n, 0i16); s.c = Vec.filled(n / 2, 0i16) }
+    let all: [u8] = q.pixels.view_range(0, n * 3)
+    let rows: u64 = w * 32
+    std.tasks.par_for_chunks_mut(mut s.y[..], rows, |i, mut out| { ten(mut out, all, i * rows, 1) })
+    // All of blue, and then all of red.
+    std.tasks.par_for_chunks_mut(mut s.c[0..n / 4], rows, |i, mut out| { ten(mut out, all, n + i * rows * 2, 2) })
+    std.tasks.par_for_chunks_mut(mut s.c[n / 4..n / 2], rows, |i, mut out| { ten(mut out, all, n + i * rows * 2 + 1, 2) })
+    angiogram.h265.show(mut s.y, mut s.c, [w, h], w, h, 10, if q.light == .Hlg { 18 } else { 16 }, 9, false, mut s.shades, mut p)
+}
+
+/// Every `step`th number from `from` on. Each is the highest 10 bits of two bytes.
+@overflow(wrap)
+priv fn ten(mut out: [i16], all: [u8], from: u64, step: u64) {
+    for i in 0..out.len() {
+        let at: u64 = (from + i * step) * 2
+        out[i] = ((all[at].to_u32() | all[at + 1].to_u32() << 8) >> 6).to_i16()
+    }
+}

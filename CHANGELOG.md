@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On macOS, shaders can read a film's pictures where the system's video decoder made them, without copying: `Device.video_picture` takes a `CVPixelBuffer` with 8 or 10 bits, and `Frame.set_video_picture` hands it to the shaders. It's only for Metal, and not in `ferritin.any`.
+- `video/` has a program that shows films in HDR that way, in H.265, VP9 and AV1, and compares it with doing the same on the processor. It isn't among the examples, as it also needs Angiogram and Cannula.
+
 ## 0.3.5 - 2026-12-30
 
 - On a PC with several graphics chips, a program can choose: `ferritin.any.find_chips` gives them all, with the name, kind and maker of each, and `open_on` opens one. `Device.info` says which one a device is. With Vulkan by itself, these are `find_vulkan_chips`, `open_vulkan_on` and `VkDevice.info`.

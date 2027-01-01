@@ -114,6 +114,21 @@ pub shareable extern service Mac {
     priv fn get_field(o: u64, name: std.ffi.CStr, mut v: u64) -> u64 = "object_getInstanceVariable"
     @target(os: "macos")
     priv fn set_field(o: u64, name: std.ffi.CStr, v: u64) -> u64 = "object_setInstanceVariable"
+    /// Has one object keep another for as long as it's there, under `key`.
+    @target(os: "macos")
+    priv fn hang_on(o: u64, key: u64, other: u64, how: u64) = "objc_setAssociatedObject"
+
+    /// Where a picture of the video decoder is, or 0 if that's only the processor's.
+    @target(os: "macos")
+    priv fn picture_memory(p: u64) -> u64 = "CVPixelBufferGetIOSurface"
+    @target(os: "macos")
+    priv fn picture_width(p: u64) -> u64 = "CVPixelBufferGetWidth"
+    @target(os: "macos")
+    priv fn picture_height(p: u64) -> u64 = "CVPixelBufferGetHeight"
+    /// A picture as the decoder makes them, for the tests.
+    @target(os: "macos")
+    priv fn new_picture(alloc: u64, w: u64, h: u64, kind: u32, how: u64, mut out: u64) -> i32 = "CVPixelBufferCreate"
+
     /// `window_closing`, in `window.blood`.
     @target(os: "macos") @c_symbol("ferritin_window_closing")
     priv fn window_closing_address() -> std.ffi.CFn<Callback>
