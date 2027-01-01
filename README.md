@@ -334,7 +334,7 @@ blood build ferritin.examples.guest.main -o guest
 
 ### In a browser
 
-This is an experiment: a page with a triangle and one with the cube, drawn with WebGPU. The program is WebAssembly, the shaders are the same ones, and the loop is written as for a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. On a Mac, its tests pass in Chromium and in Firefox 162. The two pages were only looked at in Chromium, and Safari and other systems weren't tried.
+This is an experiment: a page with a triangle and one with the cube, drawn with WebGPU. The program is WebAssembly, the shaders are the same ones, and the loop is written as for a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. On a Mac, its tests pass in Chromium, Firefox 162 and Safari 27.3. The two pages were only looked at in Chromium, and other systems weren't tried.
 
 ```sh
 blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
