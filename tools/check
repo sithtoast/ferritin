@@ -47,6 +47,8 @@ for name in triangle cube; do
     try "the $name for browsers compiles" blood build ferritin.web.examples.$name.start --target wasm32-unknown-unknown --emit ir -o "$work/web-$name"
 done
 
+try "the tests for browsers compile" tools/check-web --compile
+
 # Blood is stricter about packages that it fetches than about its own workspace.
 cat >"$work/user/package.blood" <<END
 Package {

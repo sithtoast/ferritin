@@ -204,21 +204,23 @@ vertex Seen part(uint i [[vertex_id]], texture2d<float> last [[texture(7)]]) {
     const float2 at[6] = { float2(-1, 0), float2(1, 0), float2(-1, 1), float2(-1, 1), float2(1, 0), float2(1, 1) };
     return { float4(at[i % 6] - float2(0, i / 6), 0, 1), last.read(uint2(0, 0)).r };
 }
-#define EIGHT texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]], \\
-    texture2d<float> t3 [[texture(3)]], texture2d<float> t4 [[texture(4)]], texture2d<float> t5 [[texture(5)]], \\
-    texture2d<float> t6 [[texture(6)]], texture2d<float> t7 [[texture(7)]]
-#define COLORS { t0.sample(nearest_one, uv), t1.sample(nearest_one, uv), t2.sample(nearest_one, uv), t3.sample(nearest_one, uv), \\
-    t4.sample(nearest_one, uv), t5.sample(nearest_one, uv), t6.sample(nearest_one, uv), t7.sample(nearest_one, uv) }
-fragment float4 columns(Seen in [[stage_in]], EIGHT) {
-    float2 uv = in.at.xy / float2(32, 8);
-    float4 all[8] = COLORS;
-    return float4(all[int(in.at.x) / 4].rgb, in.red);
-}
-fragment float4 both(Seen in [[stage_in]], EIGHT, const device float *a [[buffer(0)]], const device float *b [[buffer(1)]],
-    const device float *c [[buffer(2)]], const device float *d [[buffer(3)]])
+fragment float4 columns(Seen in [[stage_in]], texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]],
+    texture2d<float> t3 [[texture(3)]], texture2d<float> t4 [[texture(4)]], texture2d<float> t5 [[texture(5)]],
+    texture2d<float> t6 [[texture(6)]], texture2d<float> t7 [[texture(7)]])
 {
     float2 uv = in.at.xy / float2(32, 8);
-    float4 all[8] = COLORS;
+    float4 all[8] = { t0.sample(nearest_one, uv), t1.sample(nearest_one, uv), t2.sample(nearest_one, uv), t3.sample(nearest_one, uv),
+        t4.sample(nearest_one, uv), t5.sample(nearest_one, uv), t6.sample(nearest_one, uv), t7.sample(nearest_one, uv) };
+    return float4(all[int(in.at.x) / 4].rgb, in.red);
+}
+fragment float4 both(Seen in [[stage_in]], texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]],
+    texture2d<float> t3 [[texture(3)]], texture2d<float> t4 [[texture(4)]], texture2d<float> t5 [[texture(5)]],
+    texture2d<float> t6 [[texture(6)]], texture2d<float> t7 [[texture(7)]],
+    const device float *a [[buffer(0)]], const device float *b [[buffer(1)]], const device float *c [[buffer(2)]], const device float *d [[buffer(3)]])
+{
+    float2 uv = in.at.xy / float2(32, 8);
+    float4 all[8] = { t0.sample(nearest_one, uv), t1.sample(nearest_one, uv), t2.sample(nearest_one, uv), t3.sample(nearest_one, uv),
+        t4.sample(nearest_one, uv), t5.sample(nearest_one, uv), t6.sample(nearest_one, uv), t7.sample(nearest_one, uv) };
     int i = int(in.at.x) / 4;
     float numbers[4] = { a[i], b[i], c[i], d[i] };
     return float4(all[i].r, numbers[i % 4], 0, in.red);

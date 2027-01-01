@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A first try in browsers, with WebGPU: the package `ferritin.web` draws a triangle and the cube in a page, with the same shaders and the same kind of loop as elsewhere. It has pipelines with or without depth, buffers, the keys and the mouse, but no textures yet.
+- A first try in browsers, with WebGPU: the package `ferritin.web` draws a triangle and the cube in a page, with the same shaders and the same kind of loop as elsewhere. It has the names of `ferritin.any`: buffers, textures, pictures in memory, depth, colours that mix, the keys and the mouse.
 - `ferritin.shading.wgsl` makes WGSL of shaders that are written once, as `spirv` makes SPIR-V.
 
 ## 0.3.5 - 2026-12-30

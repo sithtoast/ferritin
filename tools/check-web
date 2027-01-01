@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Does Ferritin draw in a browser as it does elsewhere? This has one run the tests of `ferritin.any`, with `ferritin.web` in its place.
+
+Usage: tools/check-web [PORT]
+       tools/check-web --compile     only sees whether the tests compile, which needs neither wasm-ld nor a browser
+
+It makes a page of them in a copy of this folder, also of what isn't committed, and says where to open it. The browser does the rest,
+and this ends with what came of it. It needs LLVM's wasm-ld, and a browser with WebGPU.
+"""
+import http.server, json, pathlib, re, shutil, subprocess, sys, tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+FILES = ['any_tests', 'any_deep_tests', 'any_smaller_tests', 'any_shading_tests']
+# What those tests use of others.
+HELPERS = {'vulkan_tests': ['vk_pixel'], 'vulkan_buffer_tests': ['vk_block'], 'ferritin_tests': ['close_to', 'dots', 'is_near']}
+# What a page can't have, and why.
+NOT_HERE = {
+    'either chip draws in a window that the program has, in its thread and in another': 'a page has one picture',
+    "either system says which graphics chips there are, and opens the one that's chosen": 'a browser chooses by itself',
+    'with either chip, textures of 16 bits keep every step': 'WebGPU has no R16 that can be read smoothly',
+    "either chip refuses numbers of 16 bits that don't fit": 'the same',
+}
+# What has to be written in another way. Each has to be there, so that this doesn't go on with something old.
+CHANGES = {
+    'any_tests': [
+        # As Vulkan's shaders are called that too, it can't have another name there.
+        ('vertex float4 all(uint i', 'vertex float4 all_over(uint i'), ('"all"', '"all_over"'),
+    ],
+    'any_deep_tests': [('"all"', '"all_over"')],
+    'any_smaller_tests': [('.Bgra8Srgb, .R16, .Rg16, .Rgba16Float]', '.Bgra8Srgb, .Rgba16Float]')],
+}
+
+
+def find_blood():
+    """Blood from the PATH, or from where it installs itself, as not every terminal has that in its PATH."""
+    found = shutil.which('blood') or shutil.which('blood', path=pathlib.Path.home() / '.blood/bin')
+    return found or sys.exit("check-web: there's no blood in the PATH or in ~/.blood/bin")
+
+
+def block(text, start):
+    """What starts there, up to the } at the start of a line that ends it, or up to the end of the line if that has it."""
+    line = text.index('\n', start)
+    if text[start:line].count('{') == text[start:line].count('}'):
+        return text[start:line + 1]
+    return text[start:text.index('\n}\n', start) + 3]
+
+
+def without(text, name):
+    found = re.search(r'^(?:///.*\n)*priv fn ' + name + r'\(', text, re.M)
+    return text[:found.start()] + text[found.start():].replace(block(text, text.index('priv fn', found.start())), '', 1).split('\n', found[0].count('\n'))[-1]
+
+
+def said(text, name):
+    """Has each `assert` say where it is before it stops the program, as a page can't find out."""
+    out, at = '', 0
+    for found in re.finditer(r'(?<![\w"])assert ', text):
+        if found.start() < at or text[text.rfind('\n', 0, found.start()) + 1:found.start()].lstrip().startswith('//'): continue
+        end, deep, quoted = found.end(), 0, False
+        while quoted or deep or text[end] not in ';}\n':
+            c = text[end]
+            if c == '\\': end += 1
+            elif c == '"': quoted = not quoted
+            elif not quoted: deep += (c in '([{') - (c in ')]}')
+            end += 1
+        what, line = text[found.end():end].strip(), text.count('\n', 0, found.start()) + 1
+        more = ' $wrong' if what == 'wrong == ""' else ''
+        out += text[at:found.start()] + f'if !({what}) {{ ferritin.web.say("{name}.blood:{line}{more}"); assert false }}'
+        at = end
+    return out + text[at:]
+
+
+def convert(name, names):
+    """A file of tests as functions, whose names go in `names`."""
+    text = said((HERE / 'src' / f'{name}.blood').read_text(), name)
+    for old, new in CHANGES.get(name, []):
+        if old not in text: sys.exit(f"check-web: {name} has no {old} any more")
+        text = text.replace(old, new)
+    for one in ['nothing_to_draw_with', 'no_chip_here']:
+        text = re.sub(r'priv fn ' + one + r'\(\) -> bool \{.*\}', 'priv fn ' + one + '() -> bool { false }', text)
+    if name == 'any_tests': text = without(text, 'any_on_surfaces')
+    out, at = '', 0
+    for found in re.finditer(r'^test "(.*)" \{\n', text, re.M):
+        whole = block(text, found.start())
+        out += text[at:found.start()]
+        at = found.start() + len(whole)
+        if found[1] in NOT_HERE: continue
+        n = len(names)
+        names.append(found[1])
+        # A test that fails stops the program, which the page sees.
+        out += f'''@export("test_{n}") pub fn test_{n}() needs {{ ferritin.web.Page }} {{
+    try {{ body_{n}()? }} catch {{ ferritin.Error {{ what }} => {{ ferritin.web.say(what); assert false }} }}
+}}
+priv fn body_{n}() needs {{ ferritin.web.Page }} fails {{ ferritin.Error }} {{
+{whole[len(found[0]):]}'''
+    text = out + text[at:]
+    text = re.sub(r'\bd\.compile\((\w+), \w+\)', r'd.compile_once(\1)', text)
+    text = re.sub(r'provide \{ (ferritin\.)?any\.Chip \} \{', 'if true {', text)
+    return re.sub(r'\bany\.(?=[A-Z]|open\b)', 'web.', text).replace('web.Chip', 'web.Page')
+
+
+def build(work, whole=True):
+    files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', 'src', 'package.blood'], cwd=HERE, check=True, capture_output=True, text=True).stdout.split()
+    for file in files:
+        if file.endswith('_tests.blood') or not (HERE / file).is_file(): continue
+        (work / file).parent.mkdir(parents=True, exist_ok=True)
+        (work / file).write_bytes((HERE / file).read_bytes())
+    names = []
+    for file in FILES: (work / 'src' / f'web_{file[:-6]}.blood').write_text(convert(file, names))
+    helpers = 'namespace ferritin\n'
+    for file, some in HELPERS.items():
+        text = (HERE / 'src' / f'{file}.blood').read_text()
+        for one in some: helpers += block(text, re.search(r'^priv fn ' + one + r'\(', text, re.M).start())
+    (work / 'src/web_helpers.blood').write_text(helpers)
+    # The tests see what's private in Ferritin, so here `ferritin.web` is a part of it, and not a package of its own.
+    (work / 'src/web.blood').write_text((HERE / 'web/src/web.blood').read_text())
+    package = (work / 'package.blood').read_text()
+    package = re.sub(r'\n +(macos|linux|windows): Link .*', '', re.sub(r'\n +// Each processor.*', '', package))
+    package = package.replace('symbols: [', 'common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }\n        symbols: [\n            "ferritin_web_*", "test_*",', 1)
+    (work / 'package.blood').write_text(package)
+    (work / 'workspace.blood').write_text('Workspace { members: ["."] }\n')
+    page = work / 'page'
+    page.mkdir()
+    what = ['ferritin', '--emit', 'cdylib', '-o', str(page / 'tests.wasm')] if whole else ['ferritin.test_0', '--emit', 'ir', '-o', str(work / 'ir')]
+    done = subprocess.run([find_blood(), 'build', *what, '--target', 'wasm32-unknown-unknown'], cwd=work, capture_output=True, text=True)
+    if done.returncode: sys.exit('check-web: the tests can\'t be built:\n' + (done.stdout + done.stderr)[-6000:])
+    for file in ['ferritin.js', 'check.html']: (page / file).write_bytes((HERE / 'web' / file).read_bytes())
+    (page / 'tests.json').write_text(json.dumps(names))
+    return page, len(names)
+
+
+def main():
+    only_compile = sys.argv[1:] == ['--compile']
+    port = 8000 if only_compile or len(sys.argv) < 2 else int(sys.argv[1])
+    with tempfile.TemporaryDirectory() as work:
+        page, count = build(pathlib.Path(work), not only_compile)
+        if only_compile:
+            print(f'{count} tests compile')
+            return 0
+        results = []
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *all): super().__init__(*all, directory=str(page))
+            def log_message(self, *all): pass
+            def end_headers(self):
+                self.send_header('Cache-Control', 'no-store')
+                super().end_headers()
+            def do_POST(self):
+                # Only from the page itself, and not from another that is open.
+                if self.headers.get('Origin') not in [f'http://127.0.0.1:{port}', f'http://localhost:{port}']: return self.send_error(403)
+                result = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.send_response(204)
+                self.end_headers()
+                results.append(result)
+
+        # Browsers open connections that they don't use yet, and one of those shouldn't hold up the others.
+        with http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
+            server.daemon_threads, server.block_on_close, server.timeout = True, False, 0.5
+            print(f'Open http://127.0.0.1:{port}/check.html in a browser with WebGPU. It runs {count} tests.', flush=True)
+            while not results: server.handle_request()
+    result = results[0]
+    print(result['browser'])
+    for one in result['tests']: print(f"{'ok     ' if one['ok'] else 'FAILED '} {one['name']}" + ''.join(f'\n        {line}' for line in one['said']))
+    for name, why in NOT_HERE.items(): print(f'not here {name}: {why}')
+    failed = count - sum(one['ok'] for one in result['tests'])
+    print(f'{count - failed} of {count} passed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except KeyboardInterrupt: sys.exit(130)

@@ -334,7 +334,7 @@ blood build ferritin.examples.guest.main -o guest
 
 ### In a browser
 
-This is only a first try: a triangle and the cube in a page, with WebGPU. The program is WebAssembly, the shaders are the same ones, and the loop is written as for a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. It was only looked at in Chromium, on a Mac.
+This is an experiment: a page with a triangle and one with the cube, drawn with WebGPU. The program is WebAssembly, the shaders are the same ones, and the loop is written as for a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. On a Mac, its tests pass in Chromium and in Firefox 162. The two pages were only looked at in Chromium, and Safari and other systems weren't tried.
 
 ```sh
 blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
@@ -343,9 +343,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d web
 
 Then open `http://127.0.0.1:8000`. [The cube](web/examples/src/cube.blood) hears the mouse and the keys too.
 
-- `ferritin.web` is a package of its own, in [web](web/src/web.blood). It has the names of `ferritin.any`, but only some of them: one window, pipelines for `.Bgra8` with or without depth, and buffers. There are no textures, pictures in memory or mixed colours yet.
+- `ferritin.web` is a package of its own, in [web](web/src/web.blood). It has the names of `ferritin.any` and does the same with them: buffers, up to eight textures, also ones that are drawn on or have smaller copies, pictures in memory, depth, and colours that mix. A page has one window, `R16` and `Rg16` don't work in browsers, `compile_once` is the only way to compile shaders, and there are no surfaces, no windows that are brighter than white, no typing and no catching of the mouse.
 - A page can't do without JavaScript, so there's a little: [ferritin.js](web/ferritin.js) hands WebGPU, the keys and the mouse to the program. `run` in it starts one of the program's functions with a `<canvas>`.
-- `ferritin.shading.wgsl` makes what browsers need of shaders that are written once, without a graphics chip and on every system. It knows textures already.
+- `ferritin.shading.wgsl` makes what browsers need of shaders that are written once, without a graphics chip and on every system. `tools/check-web` has a browser run the tests of `ferritin.any`.
 
 ## What it can't do yet
 
@@ -377,6 +377,8 @@ VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation xvfb-run blood test src/any*_test
 GitHub does that with each push, on x86-64, where Mesa's Vulkan draws with the processor.
 
 `tools/check` does more: it's for the Mac, and also builds the examples, compiles for Linux and Windows, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+
+`tools/check-web` makes a page that runs the tests of `ferritin.any` in a browser, with the same pixels and numbers to come out as with Metal and Vulkan. It says which address to open, and then how it went. It needs `wasm-ld`.
 
 ## Versions
 
