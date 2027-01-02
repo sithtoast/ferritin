@@ -417,7 +417,7 @@ What's different there:
 - The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
 - There are no settings and no files, and Ferritin plays no sound anywhere.
 
-On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. That's also so with [smooth edges](#smooth-edges) and [kernels](#kernels), which weren't tried in Safari. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
 
 ## What it can't do yet
 

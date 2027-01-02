@@ -38,6 +38,8 @@ export async function run(url, name, canvas, say = console.log) {
     const text = (at, n) => new TextDecoder().decode(bytes(at, n))
     const give = (what, at, n) => new TextEncoder().encodeInto(what, bytes(at, n)).written
     const wrong = what => { trouble ||= what; return 0 }
+    // Each pipeline has a copy of its shaders. Safari 27 makes them longer for each that it makes of the same one, until it can't compile them.
+    const fresh = code => device.createShaderModule({ code })
     const write = (one, at, from) => device.queue.writeBuffer(all[one], at >>> 0, from)
     const put = size => (one, x, y, w, h, row, at, n) =>
         device.queue.writeTexture({ texture: all[one].one, origin: [x, y] }, bytes(at, n * size), { bytesPerRow: row }, [w, h])
@@ -191,13 +193,12 @@ export async function run(url, name, canvas, say = console.log) {
         },
 
         async shaders(at, n) {
-            const code = text(at, n), module = device.createShaderModule({ code })
-            const bad = (await module.getCompilationInfo()).messages.find(m => m.type == 'error')
+            const code = text(at, n), bad = (await fresh(code).getCompilationInfo()).messages.find(m => m.type == 'error')
             if (bad) { trouble = ''; return wrong(`the browser refuses line ${bad.lineNum} of the shaders: ${bad.message}`) }
-            return keep({ module, code })
+            return keep({ code })
         },
         async pipeline(shaders, v, vn, f, fn, format, mix, depth, smooth) {
-            const { module, code } = all[shaders]
+            const { code } = all[shaders], module = fresh(code)
             const find = (stage, name) => code.includes(`@${stage} fn main_${name}(`) ? { module, entryPoint: 'main_' + name } : wrong(`there is no ${stage} shader called ${name}`)
             const vertex = find('vertex', text(v, vn)), fragment = find('fragment', text(f, fn))
             if (!vertex || !fragment) return 0
@@ -224,10 +225,10 @@ export async function run(url, name, canvas, say = console.log) {
         read_words: async (one, from, at, n) => page.read_buffer(one, from, at, n * 4),
 
         async kernel(shaders, at, n, takes) {
-            const { module, code } = all[shaders], name = text(at, n)
+            const { code } = all[shaders], name = text(at, n)
             if (!code.includes(`@compute @workgroup_size(64) fn main_${name}(`)) return wrong('there is no kernel called ' + name)
             const { one, all: every } = places_for(GPUShaderStage.COMPUTE, takes >> 4)
-            try { return keep({ pipeline: await device.createComputePipelineAsync({ layout: every, compute: { module, entryPoint: 'main_' + name } }), layout: one, takes: takes & 15 }) } catch (e) { return wrong(e.message) }
+            try { return keep({ pipeline: await device.createComputePipelineAsync({ layout: every, compute: { module: fresh(code), entryPoint: 'main_' + name } }), layout: one, takes: takes & 15 }) } catch (e) { return wrong(e.message) }
         },
         begin_work() {
             if (trouble) return 0
