@@ -1,53 +1,7 @@
 /// Triangles that go round and glow, in a window. They're drawn small on a texture first, which is then blurred by drawing
 /// it on another and back. The window shows that, with the triangles over it. `FERRITIN_SECONDS=3` closes it after that long.
+/// Its shaders are in `examples/shared`, as they are the same everywhere.
 namespace ferritin.examples.glow
-
-pub const SHADERS: str = "
-#include <metal_stdlib>
-using namespace metal;
-struct Corner { float4 at [[position]]; float3 color; };
-// How far they have gone, how wide the picture is for its height, and which of the triangles this is.
-struct Look { float turn, wide, number; };
-
-vertex Corner corner(uint i [[vertex_id]], constant Look &look [[buffer(4)]]) {
-    float round = look.turn * 0.5 + look.number * 1.2566, own = look.turn * 1.5 + float(i) * 2.0944;
-    float2 at = 0.6 * float2(sin(round), cos(round)) + 0.17 * float2(sin(own), cos(own));
-    if (look.wide > 1) at.x /= look.wide; else at.y *= look.wide;
-    float3 color = 0.55 + 0.45 * cos(look.number * 1.2566 + float3(0, 2.1, 4.2));
-    return { float4(at, 0, 1), color };
-}
-
-fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
-
-// One triangle that covers everything.
-struct Spot { float4 at [[position]]; float2 on; };
-vertex Spot all_of_it(uint i [[vertex_id]]) {
-    float2 on = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);
-    return { float4(on.x * 2 - 1, 1 - on.y * 2, 0, 1), on };
-}
-
-constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-
-// The middle of a row or a column of pixels, those in the middle most. `apart` is from one to the next.
-fragment float4 blur(Spot in [[stage_in]], texture2d<float> from [[texture(0)]], constant float2 &apart [[buffer(4)]]) {
-    float3 sum = 0;
-    float all = 0;
-    for (int i = -8; i <= 8; i++) {
-        float part = exp(-float(i * i) / 32);
-        sum += from.sample(smooth, in.on + float(i) * apart).rgb * part;
-        all += part;
-    }
-    return float4(sum / all, 1);
-}
-
-fragment float4 shine(Spot in [[stage_in]], texture2d<float> from [[texture(0)]]) {
-    return float4(float3(0.05, 0.04, 0.07) + from.sample(smooth, in.on).rgb * 1.8, 1);
-}
-"
-
-/// The size of the textures. The window makes them larger, and that takes nothing from a blur.
-pub const WIDE: u32 = 320
-pub const HIGH: u32 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { ferritin.Mac } {
@@ -58,7 +12,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
 priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
     let device = ferritin.open()?
     defer device.close()
-    let shaders = device.compile(SHADERS)?
+    let shaders = device.compile(ferritin.examples.shared.glow.SHADERS)?
     defer shaders.close()
     let triangles = device.pipeline(shaders, "corner", "paint", .Bgra8)?
     defer triangles.close()
@@ -66,9 +20,9 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     defer blur.close()
     let shine = device.pipeline(shaders, "all_of_it", "shine", .Bgra8)?
     defer shine.close()
-    let glow = device.texture(WIDE, HIGH, .Bgra8)?
+    let glow = device.texture(ferritin.examples.shared.glow.WIDE, ferritin.examples.shared.glow.HIGH, .Bgra8)?
     defer glow.close()
-    let other = device.texture(WIDE, HIGH, .Bgra8)?
+    let other = device.texture(ferritin.examples.shared.glow.WIDE, ferritin.examples.shared.glow.HIGH, .Bgra8)?
     defer other.close()
     let surface = device.surface(.Bgra8)?
     defer surface.close()
@@ -111,8 +65,8 @@ priv fn make_glow(mut glow: ferritin.Texture, mut other: ferritin.Texture, trian
     }
     // Near first, and then further out from there.
     for apart in [1.0f32, 2.5f32] {
-        draw_blurred(mut other, glow, blur, apart / WIDE.to_f32(), 0.0f32)?
-        draw_blurred(mut glow, other, blur, 0.0f32, apart / HIGH.to_f32())?
+        draw_blurred(mut other, glow, blur, apart / ferritin.examples.shared.glow.WIDE.to_f32(), 0.0f32)?
+        draw_blurred(mut glow, other, blur, 0.0f32, apart / ferritin.examples.shared.glow.HIGH.to_f32())?
     }
 }
 

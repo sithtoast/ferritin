@@ -9,6 +9,6 @@ Package {
     }
     deps: [
         Dep { name: "ferritin", allow_ffi: true }
-        Dep { name: "ferritin.examples", allow_ffi: true, caps: [.Clock, .Env, .Stdio] }
+        Dep { name: "ferritin.examples.shared", allow_ffi: true, caps: [.Clock, .Env, .Stdio] }
     ]
 }

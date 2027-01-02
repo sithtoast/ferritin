@@ -3,58 +3,5 @@
 namespace ferritin.examples.any_swarm
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { ferritin.any.Chip } { run() }
-}
-
-/// All of it, which a page starts too.
-pub fn run() -> u8 needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_swarm: ${e.what}"); 1 } }
-}
-
-priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
-    let device = ferritin.any.open()?
-    defer device.close()
-    let shaders = device.compile_once(ferritin.examples.swarm.SHADERS)?
-    defer shaders.close()
-    let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth {}), smooth: true })?
-    defer pipeline.close()
-    let corners = device.buffer(ferritin.examples.swarm.CORNERS.len() * 4)?
-    defer corners.close()
-    corners.write_floats(0, ferritin.examples.swarm.CORNERS)?
-    let sides = device.buffer(ferritin.examples.swarm.SIDES.len() * 4)?
-    defer sides.close()
-    sides.write_indices(0, ferritin.examples.swarm.SIDES)?
-    let each = device.buffer(ferritin.examples.swarm.CUBES * 16)?
-    defer each.close()
-    each.write_floats(0, ferritin.examples.swarm.places())?
-    let window = device.window_with("Swarm", 640, 480, ferritin.Showing { depth: true, smooth: true })?
-    defer window.close()
-
-    let limit: f64 = seconds()
-    let start: u64 = std.sys.Clock.now()
-    let frames: u64 = 0
-    let passed: f64 = 0.0
-    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
-    while window.poll() && (limit <= 0.0 || passed < limit) {
-        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
-        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
-            let (w, h) = frame.size()
-            let wide: f32 = w.to_f32() / h.to_f32()
-            frame.use_pipeline(pipeline)
-            frame.set_buffer(0, corners)
-            frame.set_buffer(1, each)
-            frame.set_floats([passed.to_f32(), wide])
-            frame.draw_indexed_many(sides, 0, ferritin.examples.swarm.SIDES.len(), ferritin.examples.swarm.CUBES)
-            frame.finish()?
-            frames += 1
-        }
-    }
-    let (w, h) = window.size()
-    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
-}
-
-/// How long to stay open, or 0 for as long as nobody closes it.
-priv fn seconds() -> f64 needs { std.sys.Env } {
-    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
-    (std.text.parse_u64(text) ?? 0).to_f64()
+    provide { ferritin.any.Chip } { ferritin.examples.shared.swarm.run() }
 }

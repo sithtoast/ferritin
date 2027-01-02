@@ -303,7 +303,7 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.Ho
 
 ### macOS, Windows and Linux
 
-With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows, and [in a browser](#in-a-browser) with WebGPU. On Linux it does too, but only in a picture in memory or in a window that your program opened: [Linux](#linux) says how. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for all:
+With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows, and [in a browser](#in-a-browser) with WebGPU. On Linux it does too, but only in a picture in memory or in a window that your program opened: [Linux](#linux) says how. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/shared/src/cube.blood) is there once for all:
 
 ```blood
 let device = ferritin.any.open()?
@@ -373,9 +373,9 @@ blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib 
 python3 -m http.server 8000 --bind 127.0.0.1 -d web
 ```
 
-Then open `http://127.0.0.1:8000`. The smoke, for example, is [any_smoke](examples/src/any_smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
+Then open `http://127.0.0.1:8000`. The smoke, for example, is [this one](examples/shared/src/smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
 
-1. Blood lets nobody call a `main`, so put what it does in a function of its own, as the examples do with `run`.
+1. Blood lets nobody call a `main`, so put what it does in a function of its own, as the examples do with `run`. That goes in a package without a `main`, like [examples/shared](examples/shared/package.blood), which your program and the page both use: newer versions of Blood, such as 0.0.30, refuse a `main` in a package that another one uses.
 2. Make a package for the page, like [web/examples](web/examples/package.blood), with its `Link`, and what the page starts as an `@export`. `PageSystem` gives the program a clock, and a place for its lines of text:
 
    ```blood

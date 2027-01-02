@@ -1,0 +1,7 @@
+/// `ferritin.examples.shared`: the examples that run on a PC and in a page alike, and what the ones for the Mac alone have of them. It's
+/// a package of its own as Blood lets no package have a `main` if another one uses it.
+Package {
+    name: "ferritin.examples.shared"
+    caps: [.Clock, .Env, .Stdio]
+    deps: [Dep { name: "ferritin", allow_ffi: true }]
+}

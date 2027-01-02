@@ -1,0 +1,139 @@
+/// Two cubes that turn, one through the other, in a window on macOS or Windows: the example `cube`, once for both. Drag them or
+/// hold the arrow keys to look from elsewhere, turn the wheel to come nearer, and press space to stop them. M locks the mouse,
+/// to look around by moving it, and lets go of it again. Escape closes the window, and so does `FERRITIN_SECONDS=3` after that
+/// long.
+namespace ferritin.examples.shared.cube
+
+/// The shaders, once for all systems.
+pub const SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 at [[position]]; float3 color; };
+// How far they have turned, what to make the width and height smaller by, how big this one is, which way it turns, and from where
+// and how far away someone looks.
+struct Look { float turn, across, up, size, way, around, above, away; };
+
+// Turn something around the axis that goes up, and around the one that goes to the right.
+static float3x3 around(float a) { return float3x3(cos(a), 0, -sin(a), 0, 1, 0, sin(a), 0, cos(a)); }
+static float3x3 over(float a) { return float3x3(1, 0, 0, 0, cos(a), sin(a), 0, -sin(a), cos(a)); }
+
+vertex Corner corner(uint i [[vertex_id]], const device packed_float3 *corners [[buffer(0)]], constant Look &look [[buffer(4)]]) {
+    float3 p = float3(corners[i]);
+    float3 color = mix(float3(0.35, 0.03, 0.12), look.way > 0 ? float3(1.0, 0.6, 0.2) : float3(0.5, 0.75, 0.95), p * 0.5 + 0.5);
+    // What stands last goes first: the cube turns, and then who looks goes around it.
+    p = over(look.above) * around(look.around) * over(look.turn * 0.6) * around(look.turn * look.way) * p * look.size;
+    // Who looks sees what is from one to ten away.
+    p.z += look.away;
+    const float near = 1, far = 10, zoom = 2;
+    float2 at = p.xy * zoom * float2(look.across, look.up);
+    return { float4(at, (p.z - near) * far / (far - near), p.z), color };
+}
+
+fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
+"
+
+/// The eight corners. Bit 0 of the number of each is its x, bit 1 its y and bit 2 its z.
+pub const CORNERS: [f32; 24] = [
+    -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32,
+    -1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32,
+]
+/// Two triangles for each of the six sides.
+pub const SIDES: [u32; 36] = [
+    0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7,
+    0, 1, 4, 4, 1, 5, 2, 3, 6, 6, 3, 7,
+    0, 2, 4, 4, 2, 6, 1, 3, 5, 5, 3, 7,
+]
+
+/// All of it, which a page starts too.
+pub fn run() -> u8 needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_cube: ${e.what}"); 1 } }
+}
+
+priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
+    defer device.close()
+    let shaders = device.compile_once(SHADERS)?
+    defer shaders.close()
+    let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth {}), smooth: true })?
+    defer pipeline.close()
+    let corners = device.buffer(CORNERS.len() * 4)?
+    defer corners.close()
+    corners.write_floats(0, CORNERS)?
+    let sides = device.buffer(SIDES.len() * 4)?
+    defer sides.close()
+    sides.write_indices(0, SIDES)?
+    let window = device.window_with("Cube", 640, 480, ferritin.Showing { depth: true, smooth: true })?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let passed: f64 = 0.0
+    let view: View = View {}
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while window.poll() && !view.done && (limit <= 0.0 || passed < limit) {
+        let now: f64 = (std.sys.Clock.now() - start).to_f64() / 1e9
+        look_around(mut view, mut window, (now - passed).to_f32())
+        passed = now
+        if window.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 })? is .Some(frame) {
+            let (w, h) = frame.size()
+            let shape: f32 = w.to_f32() / h.to_f32()
+            let (across, up): (f32, f32) = if shape > 1.0 { (1.0f32 / shape, 1.0f32) } else { (1.0f32, shape) }
+            frame.use_pipeline(pipeline)
+            frame.set_buffer(0, corners)
+            for (size, way) in [(0.8f32, 1.0f32), (0.7f32, -1.0f32)] {
+                frame.set_floats([view.turn, across, up, size, way, view.around, view.above, view.away])
+                frame.draw_indexed(sides, 0, SIDES.len())
+            }
+            frame.finish()?
+            frames += 1
+        }
+    }
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms")
+}
+
+/// How far the cubes have turned, and from where and how far away someone looks at them.
+@derive(Copy)
+priv struct View {
+    turn: f32 = 0.0f32
+    around: f32 = 0.0f32
+    above: f32 = 0.0f32
+    away: f32 = 4.0f32
+    stopped: bool = false
+    locked: bool = false
+    done: bool = false
+    /// Where the mouse was.
+    x: f32 = 0.0f32
+    y: f32 = 0.0f32
+}
+
+/// Goes by what was done with the keys and the mouse, `passed` seconds after the last time.
+priv fn look_around(mut v: View, mut window: ferritin.any.Window, passed: f32) needs { ferritin.any.Chip } {
+    for event in window.take_events() {
+        match event {
+            .Key { key: .Escape, down: true, .. } => v.done = true,
+            .Key { key: .Space, down: true, again: false } => v.stopped = !v.stopped,
+            .Key { key: .M, down: true, again: false } => { v.locked = !v.locked; window.lock_mouse(v.locked) },
+            .MovedBy { x, y } => { v.around -= x * 0.002f32; v.above -= y * 0.002f32 },
+            .Button { x, y, .. } => { v.x = x; v.y = y },
+            .Moved { x, y } => {
+                if window.is_pressed(.Left) { v.around -= (x - v.x) * 0.005f32; v.above -= (y - v.y) * 0.005f32 }
+                v.x = x
+                v.y = y
+            },
+            .Wheel { y, .. } => v.away = std.num.min(std.num.max(v.away - y * 0.1f32, 3.0f32), 8.0f32),
+            _ => {}
+        }
+    }
+    if window.is_down(.Left) { v.around += passed }
+    if window.is_down(.Right) { v.around -= passed }
+    if window.is_down(.Up) { v.above += passed }
+    if window.is_down(.Down) { v.above -= passed }
+    if !v.stopped { v.turn += passed }
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}

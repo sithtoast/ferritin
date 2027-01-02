@@ -1,53 +1,6 @@
 /// Ten thousand small cubes that circle, in a window, all drawn at once. `FERRITIN_SECONDS=3` closes it after that long.
+/// Its shaders are in `examples/shared`, as they are the same everywhere.
 namespace ferritin.examples.swarm
-
-pub const SHADERS: str = "
-#include <metal_stdlib>
-using namespace metal;
-struct Corner { float4 at [[position]]; float3 color; };
-// How far they have gone, and how wide the picture is for its height.
-struct Look { float turn, wide; };
-
-// `each` has a place for each cube, from -1 to 1, and a number from 0 to 1 that tells it from others.
-vertex Corner corner(uint i [[vertex_id]], uint copy [[instance_id]], const device packed_float3 *corners [[buffer(0)]],
-    const device packed_float4 *each [[buffer(1)]], constant Look &look [[buffer(4)]])
-{
-    float4 me = float4(each[copy]);
-    float3 p = float3(corners[i]);
-    // It turns by itself, each at its own speed.
-    float a = look.turn * (1 + 2 * me.w) + me.w * 40;
-    p = float3(p.x * cos(a) + p.z * sin(a), p.y, p.z * cos(a) - p.x * sin(a));
-    p = float3(p.x, p.y * cos(a) - p.z * sin(a), p.y * sin(a) + p.z * cos(a));
-    float light = 0.65 + 0.35 * dot(normalize(p), normalize(float3(-0.4, 0.8, -0.5)));
-    // Those near the middle go round faster, and higher up and down.
-    float far = length(me.xz), round = look.turn * 0.35 / (0.25 + far);
-    float3 at = float3(me.x * cos(round) + me.z * sin(round), me.y * 0.5 * exp(-2 * far * far), me.z * cos(round) - me.x * sin(round));
-    p = at * 1.5 + p * (0.008 + 0.012 * me.w);
-    // Seen from a little above, and from three away.
-    p = float3(p.x, p.y * cos(0.45) + p.z * sin(0.45), p.z * cos(0.45) - p.y * sin(0.45));
-    p.z += 3;
-    const float near = 0.5, end = 8, zoom = 1.6;
-    float2 on = p.xy * zoom;
-    if (look.wide > 1) on.x /= look.wide; else on.y *= look.wide;
-    float3 color = mix(float3(1.0, 0.75, 0.45), float3(0.55, 0.12, 0.35), saturate(far + 0.3 * me.w - 0.15));
-    return { float4(on, (p.z - near) * end / (end - near), p.z), color * light };
-}
-
-fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
-"
-
-pub const CUBES: u64 = 10_000
-/// The eight corners of a cube. Bit 0 of the number of each is its x, bit 1 its y and bit 2 its z.
-pub const CORNERS: [f32; 24] = [
-    -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, -1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32,
-    -1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32,
-]
-/// Two triangles for each of the six sides.
-pub const SIDES: [u32; 36] = [
-    0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7,
-    0, 1, 4, 4, 1, 5, 2, 3, 6, 6, 3, 7,
-    0, 2, 4, 4, 2, 6, 1, 3, 5, 5, 3, 7,
-]
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { ferritin.Mac } {
@@ -58,19 +11,19 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
 priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
     let device = ferritin.open()?
     defer device.close()
-    let shaders = device.compile(SHADERS)?
+    let shaders = device.compile(ferritin.examples.shared.swarm.SHADERS)?
     defer shaders.close()
     let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth {}), smooth: true })?
     defer pipeline.close()
-    let corners = device.buffer(CORNERS.len() * 4)?
+    let corners = device.buffer(ferritin.examples.shared.swarm.CORNERS.len() * 4)?
     defer corners.close()
-    corners.write_floats(0, CORNERS)?
-    let sides = device.buffer(SIDES.len() * 4)?
+    corners.write_floats(0, ferritin.examples.shared.swarm.CORNERS)?
+    let sides = device.buffer(ferritin.examples.shared.swarm.SIDES.len() * 4)?
     defer sides.close()
-    sides.write_indices(0, SIDES)?
-    let each = device.buffer(CUBES * 16)?
+    sides.write_indices(0, ferritin.examples.shared.swarm.SIDES)?
+    let each = device.buffer(ferritin.examples.shared.swarm.CUBES * 16)?
     defer each.close()
-    each.write_floats(0, places())?
+    each.write_floats(0, ferritin.examples.shared.swarm.places())?
     let surface = device.surface_with(.Bgra8, ferritin.Extra { depth: true, smooth: true })?
     defer surface.close()
     let window = ferritin.open_window(surface, "Swarm", 640, 480)?
@@ -90,29 +43,13 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
             frame.set_buffer(0, corners, 0)
             frame.set_buffer(1, each, 0)
             frame.set_floats(4, [passed.to_f32(), w.to_f32() / h.to_f32()])
-            frame.draw_indexed_many(sides, 0, SIDES.len(), CUBES)
+            frame.draw_indexed_many(sides, 0, ferritin.examples.shared.swarm.SIDES.len(), ferritin.examples.shared.swarm.CUBES)
             frame.finish()?
             frames += 1
         }
     }
     let (w, h) = window.size()
     std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
-}
-
-/// Four numbers for each cube, the same every time: a place in a ball that's one wide each way, and what tells it apart.
-pub fn places() -> Vec<f32> {
-    let out: Vec<f32> = Vec.with_capacity(CUBES * 4)
-    let state: u64 = 1
-    while out.len() < CUBES * 4 {
-        let n: [f32; 4] = [0.0f32; 4]
-        for i in 0u64..4 {
-            state = state * 48271 % 2147483647
-            n[i] = state.to_f32() / 2147483647.0f32
-        }
-        let (x, y, z) = (n[0] * 2.0f32 - 1.0f32, n[1] * 2.0f32 - 1.0f32, n[2] * 2.0f32 - 1.0f32)
-        if x * x + y * y + z * z <= 1.0f32 { for v in [x, y, z, n[3]] { out.push(v) } }
-    }
-    out
 }
 
 /// How long to stay open, or 0 for as long as nobody closes it.
