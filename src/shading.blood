@@ -7,6 +7,8 @@ namespace ferritin.shading
 /// The types of the blocks that all buffers have, and what `set_floats` hands over. The second goes by how many words that is.
 priv const BUFFER_BLOCK: u32 = 97
 priv const PUSHED_BLOCK: u32 = 96
+/// The same for a buffer that can be written.
+priv const WRITTEN_BLOCK: u32 = 94
 /// Nothing but zeros, of a type.
 priv const ZEROS: u32 = 95
 
@@ -33,7 +35,7 @@ priv const FLOATS_AT: u64 = 4
 priv struct Value { t: u64, id: u32, place: u32 = ITSELF, pick: u32 = 0, locked: bool = false, row: bool = false, piece: bool = false, packed: bool = false, short: bool = false, space: u32 = THREAD, root: u32 = 0, more: u64 = 0, halves: bool = false }
 
 @derive(Copy, Eq)
-priv enum Stage { Helper, Vertex, Fragment }
+priv enum Stage { Helper, Vertex, Fragment, Kernel }
 
 /// `what` stands behind it in `[[ ]]`, and `how` in the ( ) there.
 priv struct Field { name: str, t: u64, what: str, how: str }
@@ -46,11 +48,12 @@ priv struct Called { name: str, t: u64 }
 priv struct Reader { name: str, at: u32, copies: u64, outside: bool }
 /// A number that all shaders share, or several, and at which word its value starts.
 priv struct Shared { name: str, t: u64, starts: u64 }
-/// What a function takes. `by` says if it's a value or a reference, and to what, or a buffer, which is in the memory `space`.
+/// What a function takes. `by` says if it's a value or a reference, and to what, or a buffer, which is in the memory `space`, and which it
+/// `writes` to or not.
 @derive(Copy, Eq)
 priv enum By { Value, Thread, ConstThread, Constant, Device, Buffer }
 @derive(Copy)
-priv struct Takes { t: u64, by: By, space: u32 = THREAD }
+priv struct Takes { t: u64, by: By, space: u32 = THREAD, writes: bool = false }
 /// Vulkan can't hand a buffer to a function. So one that takes some is made again for each buffers that it's called with, and is
 /// only handed where to start in them. It's read again for that, from the ( on, which is word `starts`, and it knows only the
 /// first `knows` of the types, as it did where it stands. `made` has what it was made for.
@@ -76,6 +79,8 @@ priv struct Maker {
     readers: Vec<Reader> = []
     helpers: Vec<Helper> = []
     shaders: Vec<str> = []
+    /// The kernels among them, and which buffers each takes: a bit for each. Four more say which of them it can write to.
+    kernels: Vec<(str, u32)> = []
     /// What goes from the corners to the pixels: by name, as in Metal.
     passed: Vec<str> = []
     /// Textures, by index, and samplers, by binding.
@@ -83,6 +88,9 @@ priv struct Maker {
     samplers: [u32; 5] = [0; 5]
     /// The variables of the buffers, by index.
     buffers: [u32; 4] = [0; 4]
+    /// The same for those that kernels write to, and what those are handed besides.
+    written: [u32; 4] = [0; 4]
+    work: u32 = 0
     // The rest is for the function that's being read.
     names: Vec<Named> = []
     /// Where in `names` those start that can't be there twice.
@@ -106,12 +114,19 @@ priv struct Maker {
 
 /// The SPIR-V of shaders in the part of Metal's language that `ferritin.any.Device.compile_once` describes. It needs no graphics
 /// chip, and works on every system.
-pub fn spirv(source: str) -> Vec<u32> fails { ferritin.Error } {
+pub fn spirv(source: str) -> Vec<u32> fails { ferritin.Error } { made_once(source)?.spirv }
+
+/// The SPIR-V, and what there is to know of its kernels: their names, a bit for each buffer that they take, and then one
+/// for each that they can write to.
+pub struct Once { pub spirv: Vec<u32>, pub kernels: Vec<(str, u32)> }
+
+/// The same, with more about it.
+pub fn made_once(source: str) -> Once fails { ferritin.Error } {
     let m: Maker = Maker { words: read_words(source)? }
     m.math = m.s.id()
     while !(m.words[m.at].kind is .End) { m.outside()? }
-    if m.shaders.is_empty() { fail ferritin.Error { what: "the shaders have no vertex or fragment function" } }
-    m.s.finish(m.math)
+    if m.shaders.is_empty() { fail ferritin.Error { what: "the shaders have no vertex, fragment or kernel function" } }
+    Once { spirv: m.s.finish(m.math), kernels: m.kernels.clone() }
 }
 
 // Reading words.
@@ -497,7 +512,8 @@ priv fn Maker.swizzle(mut m: Maker, v: Value, pick: u32) -> Value {
 
 priv fn Maker.store(mut m: Maker, to: Value, v: Value) fails { ferritin.Error } {
     if to.place == ITSELF || to.row { fail m.wrong("only a variable or a part of one can be written") }
-    if to.locked || to.place != LOCAL { fail m.wrong("this can't be written, only read") }
+    if to.locked || !(to.place == LOCAL || to.place == IN_BUFFER) { fail m.wrong("this can't be written, only read") }
+    if to.place == IN_BUFFER { m.store_in_buffer(to, v)?; return }
     let own: u64 = plain(to.t)
     let given: Value = m.as_type(v, if to.short { USHORT } else if to.pick == 0 { own } else { many(base_of(own), picked(to.pick).len()) })?
     if to.pick == 0 { put(mut m.code, 62, [to.id, given.id]); return }
@@ -513,6 +529,46 @@ priv fn Maker.store(mut m: Maker, to: Value, v: Value) fails { ferritin.Error } 
     }
     let after: Value = m.make(79, own, about)
     put(mut m.code, 62, [to.id, after.id])
+}
+
+/// The same in a buffer, where only the numbers that are meant are written: others of the same `float4` can belong to another thread.
+priv fn Maker.store_in_buffer(mut m: Maker, to: Value, v: Value) fails { ferritin.Error } {
+    let own: u64 = plain(to.t)
+    if m.has_short(to.t) { fail m.wrong("a ushort in a buffer can only be read with Vulkan, as it would have to write the one next to it too") }
+    if to.pick == 0 { m.spill(to, m.as_type(v, own)?); return }
+    let which: Vec<u32> = picked(to.pick)
+    let given: Value = m.as_type(v, many(base_of(own), which.len()))?
+    for i in 0..which.len() {
+        for k in 0..i { if which[i] == which[k] { fail m.wrong("the same part would be written twice") } }
+        let index: Value = m.count(which[i].to_u64())
+        let into: Value = m.part(Value { pick: 0, ..to }, index, base_of(own))
+        let one: Value = m.make(81, base_of(own), [given.id, i.to_u32()])
+        m.spill(into, one)
+    }
+}
+
+/// Writes `v` word by word, as `fetch` reads it.
+priv fn Maker.spill(mut m: Maker, to: Value, v: Value) {
+    if is_numbers(to.t) && count_of(to.t) == 1 {
+        let (word, inner): (u32, u32) = (m.start_of(to), m.s.simple(UINT))
+        let bits: u32 = if to.t == UINT { v.id } else { m.make(124, UINT, [v.id]).id }
+        let (shape, zero, id): (u32, u32, u32) = (m.s.place_of(to.place, UINT, inner), m.s.whole(0), m.s.id())
+        put(mut m.code, 65, [shape, id, to.root, zero, word])
+        put(mut m.code, 62, [id, bits])
+        return
+    }
+    for i in 0..m.parts(to.t) {
+        let (index, t): (Value, u64) = (m.count(i), m.part_type(to.t, i))
+        let one: Value = m.make(81, t, [v.id, i.to_u32()])
+        m.spill(m.part(to, index, t), one)
+    }
+}
+
+/// Is there a `ushort` in it?
+priv fn Maker.has_short(m: Maker, t: u64) -> bool {
+    if t < MADE { return t == USHORT }
+    for i in 0..m.parts(t) { if m.has_short(m.part_type(t, i)) { return true }; if !m.made[t - MADE].is_struct { break } }
+    false
 }
 
 /// The bits of `v` if it never changes and is one number.
@@ -848,12 +904,13 @@ priv fn Maker.one(mut m: Maker) -> Value fails { ferritin.Error } {
     // (const device float *)x
     if m.is("(") && m.sees_memory(1) {
         m.at += 1
-        let (t, space): (u64, u32) = m.buffer_type()?
+        let (t, space, locked): (u64, u32, bool) = m.buffer_type()?
         m.need(")")?
         let v: Value = m.one()?
-        if !v.row { fail m.wrong("only a buffer can be made ${m.buffer_name(t, space)}") }
+        if !v.row { fail m.wrong("only a buffer can be made ${m.buffer_name(t, space, locked)}") }
         if v.space != space { fail m.wrong("what's device can't be made constant, nor the other way around") }
-        return Value { t, ..v }
+        if v.locked && !locked { fail m.wrong("what's const can't be made something that can be written") }
+        return Value { t, locked, ..v }
     }
     // (float)x
     if m.is("(") && m.sees_type(1) && m.sees(2, ")") {
@@ -953,24 +1010,23 @@ priv fn Maker.sees_memory(m: Maker, ahead: u64) -> bool {
     m.sees(next, "device") || m.sees(next, "constant")
 }
 
-/// `const device float *`: what it has, and which kind of memory it is.
-priv fn Maker.buffer_type(mut m: Maker) -> (u64, u32) fails { ferritin.Error } {
+/// `const device float *`: what it has, which kind of memory it is, and whether it can only be read.
+priv fn Maker.buffer_type(mut m: Maker) -> (u64, u32, bool) fails { ferritin.Error } {
     let (locked, space): (bool, u32) = (false, THREAD)
     while m.is("const") || m.is("device") || m.is("constant") {
         if m.is("const") { locked = true } else if space != THREAD { fail m.wrong("this is either device or constant") } else { space = if m.is("device") { DEVICE } else { CONSTANT } }
         m.at += 1
     }
-    if space == DEVICE && !locked { fail m.wrong("with Vulkan, a buffer has to be const") }
     let t: u64 = m.type_here()?
     m.need("*")?
     if m.is("*") { fail m.wrong("there are no pointers to pointers with Vulkan") }
     m.can_be_read(t)?
-    (t, space)
+    (t, space, locked || space == CONSTANT)
 }
 priv fn Maker.can_be_read(m: Maker, t: u64) fails { ferritin.Error } {
     if !m.can_be_handed(t) { fail m.wrong("${m.type_name(t)} can't be in a buffer: a bool has no place there") }
 }
-priv fn Maker.buffer_name(m: Maker, t: u64, space: u32) -> str { "${if space == DEVICE { "const device" } else { "constant" }} ${m.type_name(t)} *" }
+priv fn Maker.buffer_name(m: Maker, t: u64, space: u32, locked: bool) -> str { "${if space != DEVICE { "constant" } else if locked { "const device" } else { "device" }} ${m.type_name(t)} *" }
 
 /// `build`, for a type as it's written.
 priv fn Maker.build_as(mut m: Maker, t: u64, from: [Value]) -> Value fails { ferritin.Error } {
@@ -1206,7 +1262,7 @@ priv fn Maker.call(mut m: Maker, i: u64) -> Value fails { ferritin.Error } {
                 v
             }
             .Buffer => {
-                if !v.row || v.t != takes.t || v.space != takes.space { fail m.wrong("there should be a buffer that is ${m.buffer_name(takes.t, takes.space)}") }
+                if !v.row || v.t != takes.t || v.space != takes.space || (takes.writes && v.locked) { fail m.wrong("there should be a buffer that is ${m.buffer_name(takes.t, takes.space, !takes.writes)}") }
                 v
             }
             .Value => m.as_type(v, takes.t)?
@@ -1226,6 +1282,8 @@ priv fn Maker.call(mut m: Maker, i: u64) -> Value fails { ferritin.Error } {
         let v: Value = given[k]
         if takes.by is .Value { ids.push(v.id); continue }
         if takes.by is .Buffer { ids.push(m.start_of(v)); continue }
+        // Nor would a copy of what's in a buffer notice what's written there.
+        if takes.by is .Device { for l in 0..n { if m.helpers[i].takes[l].writes && given[l].root == v.root { fail m.wrong("with Vulkan, a function can't be handed a reference to what's in a buffer, and that buffer to write to") } } }
         let now: Value = m.as_type(v, takes.t)?
         if !(takes.by is .Thread) { ids.push(now.id); continue }
         // Two copies wouldn't notice what's written to the other.
@@ -1299,7 +1357,7 @@ priv fn Maker.refers(mut m: Maker, v: Value, takes: Takes) fails { ferritin.Erro
 
 /// What only works for pixels.
 priv fn Maker.needs_fragment(mut m: Maker, what: str) -> () fails { ferritin.Error } {
-    if m.stage is .Vertex { fail m.wrong("$what only works in fragment shaders") }
+    if m.stage is .Vertex | .Kernel { fail m.wrong("$what only works in fragment shaders") }
     m.only_fragment = true
 }
 
@@ -1386,14 +1444,14 @@ priv fn Maker.statement(mut m: Maker) fails { ferritin.Error } {
 
 /// `const device float *name = buffer + 8;`: another name for a part of a buffer, which stays that part.
 priv fn Maker.declare_buffer(mut m: Maker) fails { ferritin.Error } {
-    let (t, space): (u64, u32) = m.buffer_type()?
+    let (t, space, locked): (u64, u32, bool) = m.buffer_type()?
     if m.take("const") {}
     let name: str = m.new_name()?
     if !m.is("=") { fail m.wrong("$name needs a value, as it can't get one later with Vulkan") }
     m.at += 1
     let v: Value = m.expression()?
-    if !v.row || v.t != t || v.space != space { fail m.wrong("there should be a buffer that is ${m.buffer_name(t, space)}") }
-    m.know(move name, v)?
+    if !v.row || v.t != t || v.space != space || (v.locked && !locked) { fail m.wrong("there should be a buffer that is ${m.buffer_name(t, space, locked)}") }
+    m.know(move name, Value { locked, ..v })?
     if m.is(",") { fail m.wrong("each buffer needs a line of its own with Vulkan") }
     m.need(";")?
 }
@@ -1546,7 +1604,11 @@ priv fn Maker.outside(mut m: Maker) fails { ferritin.Error } {
         m.shader()?
         return
     }
-    if m.is("kernel") { fail m.wrong("kernel functions don't work with Vulkan") }
+    if m.take("kernel") {
+        m.stage = .Kernel
+        m.kernel()?
+        return
+    }
     let (constant, expression): (bool, bool) = (false, false)
     while m.is("static") || m.is("inline") || m.is("constexpr") || m.is("constant") || m.is("const") {
         if m.is("constant") { constant = true }
@@ -1595,7 +1657,7 @@ priv fn Maker.said(mut m: Maker) -> Said fails { ferritin.Error } {
     let counted: bool = what == "buffer" || what == "texture" || what == "color"
     if counted || what == "depth" {
         if !m.is("(") { fail m.wrong("[[$what]] needs something in ( )") }
-    } else if m.is("(") && (what == "position" || what == "flat" || what == "vertex_id" || what == "instance_id" || what == "stage_in") { fail m.wrong("[[$what]] takes nothing in ( )") }
+    } else if m.is("(") && (what == "position" || what == "flat" || what == "vertex_id" || what == "instance_id" || what == "stage_in" || what == "thread_position_in_grid" || what == "threads_per_grid") { fail m.wrong("[[$what]] takes nothing in ( )") }
     if m.take("(") { if what == "depth" { how = m.name()? } else { n = m.whole()? }; m.need(")")? }
     m.need("]")?
     m.need("]")?
@@ -1710,9 +1772,10 @@ priv fn Maker.read_helper(mut m: Maker, name: str, gives: u64, id: u32, roots: [
             m.at += 1
         }
         if (device && (own || constant)) || (own && constant) { fail m.wrong("this is either thread, device or constant") }
-        if device && !locked { fail m.wrong("with Vulkan, a buffer has to be const") }
         let t: u64 = m.type_here()?
         if t == VOID { fail m.wrong("this should have a type") }
+        let writes: bool = device && !locked
+        if writes && !m.is("*") { fail m.wrong("with Vulkan, a reference to what's in a buffer has to be const. A pointer doesn't") }
         let shape: u32 = 0
         if m.is("*") {
             if !device && !constant { fail m.wrong("only pointers to buffers can be handed to a function with Vulkan") }
@@ -1720,13 +1783,13 @@ priv fn Maker.read_helper(mut m: Maker, name: str, gives: u64, id: u32, roots: [
             if m.take("const") {}
             m.can_be_read(t)?
             let (called, space): (str, u32) = (m.new_name()?, if device { DEVICE } else { CONSTANT })
-            takes.push(Takes { t, by: .Buffer, space })
+            takes.push(Takes { t, by: .Buffer, space, writes })
             shape = m.shape(UINT)
             about.push(shape)
             let given: u32 = m.s.id()
             put(mut declared, 55, [shape, given])
             let (_, align): (u64, u64) = m.room(t)
-            m.know(move called, Value { t, id: given, place: IN_BUFFER, locked: true, row: true, space, root: if roots.is_empty() { 0 } else { roots[buffers] }, halves: align < 4 })?
+            m.know(move called, Value { t, id: given, place: IN_BUFFER, locked: !writes, row: true, space, root: if roots.is_empty() { 0 } else { roots[buffers] }, halves: align < 4 })?
             buffers += 1
             continue
         }
@@ -1792,8 +1855,8 @@ priv fn Maker.texture_at(mut m: Maker, i: u64) -> u32 {
 }
 
 /// The type for where a block of words is: as many as a buffer has, or the `n` that `set_floats` hands over.
-priv fn Maker.block_of(mut m: Maker, place: u32, n: u64) -> u32 {
-    let key: u32 = if place == IN_BUFFER { BUFFER_BLOCK } else { PUSHED_BLOCK }
+priv fn Maker.block_of(mut m: Maker, place: u32, n: u64, writes: bool) -> u32 {
+    let key: u32 = if writes { WRITTEN_BLOCK } else if place == IN_BUFFER { BUFFER_BLOCK } else { PUSHED_BLOCK }
     let found: u32 = m.s.find(key, n)
     if found != 0 { return found }
     let word: u32 = m.s.simple(UINT)
@@ -1804,7 +1867,8 @@ priv fn Maker.block_of(mut m: Maker, place: u32, n: u64) -> u32 {
     put(mut m.s.shapes, 30, [block, row])
     put(mut m.s.marks, 71, [block, 2])
     put(mut m.s.marks, 72, [block, 0, 35, 0])
-    if place == IN_BUFFER { put(mut m.s.marks, 72, [block, 0, 24]) }
+    // A buffer that's only read says so.
+    if place == IN_BUFFER && !writes { put(mut m.s.marks, 72, [block, 0, 24]) }
     put(mut m.s.shapes, 32, [shape, place, block])
     m.s.known.push(Known { place: key, of: n, id: shape })
     shape
@@ -1813,10 +1877,26 @@ priv fn Maker.block_of(mut m: Maker, place: u32, n: u64) -> u32 {
 /// The variable of buffer `i`.
 priv fn Maker.buffer_at(mut m: Maker, i: u64) -> u32 {
     if m.buffers[i] == 0 {
-        let shape: u32 = m.block_of(IN_BUFFER, 0)
+        let shape: u32 = m.block_of(IN_BUFFER, 0, false)
         m.buffers[i] = m.outer(IN_BUFFER, shape, [(34, 4 + i.to_u32()), (33, 0)])
     }
     m.buffers[i]
+}
+/// The same for a kernel that writes to it.
+priv fn Maker.written_at(mut m: Maker, i: u64) -> u32 {
+    if m.written[i] == 0 {
+        let shape: u32 = m.block_of(IN_BUFFER, 0, true)
+        m.written[i] = m.outer(IN_BUFFER, shape, [(34, 4 + i.to_u32()), (33, 0)])
+    }
+    m.written[i]
+}
+/// The variable of what work hands over: all that there's room for, as Vulkan takes only one for each shader.
+priv fn Maker.work_words(mut m: Maker) -> u32 {
+    if m.work == 0 {
+        let shape: u32 = m.block_of(PUSHED, ferritin.any.MOST_FLOATS, false)
+        m.work = m.outer(PUSHED, shape, [])
+    }
+    m.work
 }
 
 /// Where what's called that goes from the corners to the pixels: in both by its name, as in Metal.
@@ -1880,7 +1960,7 @@ priv fn Maker.shader(mut m: Maker) fails { ferritin.Error } {
     while !m.take(")") {
         if !first { m.need(",")? }
         first = false
-        m.handed(vertex, mut outside, mut used)?
+        let _ = m.handed(vertex, mut outside, mut used, Value { t: VOID, id: 0 }, Value { t: VOID, id: 0 })?
     }
     m.body()?
     if m.live { fail m.wrong("$name can end without a return") }
@@ -1899,17 +1979,67 @@ priv fn Maker.shader(mut m: Maker) fails { ferritin.Error } {
     m.shaders.push(name)
 }
 
-/// One of the things that a shader is handed. `used` has the places that others before it are at.
-priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used: Vec<str>) fails { ferritin.Error } {
+/// A kernel function, after its `kernel`.
+///
+/// Vulkan only runs whole groups of it, `ferritin.GROUP_OF` at a time, in rows as chips don't take any number of groups in one. So each
+/// works out its number from both, and does nothing if that's too much. What work hands over has how many it should be after
+/// the numbers of `set_floats`, and then how many are in a row.
+priv fn Maker.kernel(mut m: Maker) fails { ferritin.Error } {
+    m.fresh()
+    if !m.take("void") { fail m.wrong("a kernel gives nothing, so it has to be void") }
+    let name: str = m.outer_name()?
+    m.gives = VOID
+    let three: u64 = many(UINT, 3)
+    let shape: u32 = m.pointer(COMES_IN, three)
+    let from: u32 = m.outer(COMES_IN, shape, [(11, 28)])
+    let outside: Vec<u32> = [from]
+    let place: Value = m.make(61, three, [from])
+    let (x, y): (Value, Value) = (m.make(81, UINT, [place.id, 0]), m.make(81, UINT, [place.id, 1]))
+    let said: Value = Value { t: UINT, id: 0, place: PUSHED, locked: true, space: CONSTANT, root: m.work_words(), more: ferritin.any.MOST_WORK_FLOATS * 4 }
+    let (count, wide): (Value, Value) = (m.fetch(said), m.fetch(Value { more: said.more + 4, ..said }))
+    let before: Value = m.make(132, UINT, [y.id, wide.id])
+    let number: Value = m.make(128, UINT, [before.id, x.id])
+    let over: Value = m.make(174, BOOL, [number.id, count.id])
+    let (out, on): (u32, u32) = (m.s.id(), m.s.id())
+    put(mut m.code, 247, [on, 0])
+    put(mut m.code, 250, [over.id, out, on])
+    m.begin(out)
+    put(mut m.code, 253, [])
+    m.begin(on)
+
+    m.need("(")?
+    let (used, takes): (Vec<str>, u32) = ([], 0)
+    while !m.take(")") {
+        if !used.is_empty() { m.need(",")? }
+        takes = takes | m.handed(false, mut outside, mut used, number, count)?
+    }
+    m.body()?
+    let nothing: u32 = m.shape(VOID)
+    let kind: u32 = m.function_type([nothing])
+    let id: u32 = m.s.id()
+    m.end_function(id, VOID, kind, [])
+    let about: Vec<u32> = [5, id]
+    for w in name_words(name) { about.push(w) }
+    for one in outside { about.push(one) }
+    put(mut m.s.names, 15, about)
+    put(mut m.s.modes, 16, [id, 17, ferritin.GROUP_OF, 1, 1])
+    m.kernels.push((name.clone(), takes))
+    m.shaders.push(name)
+}
+
+/// One of the things that a shader is handed. A kernel's `number` and `count` are only there for one.
+/// Gives the bits of `Maker.kernels` if it's a buffer. `used` has the places that others before it are at.
+priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used: Vec<str>, number: Value, count: Value) -> u32 fails { ferritin.Error } {
+    let kernel: bool = m.stage is .Kernel
     let (memory, writes, space): (bool, bool, u32) = (false, false, CONSTANT)
     while m.is("const") || m.is("constant") || m.is("device") {
         if m.is("device") { memory = true; space = DEVICE; writes = !m.sees(1, "const") && !(m.at > 0 && m.words[m.at - 1].text == "const") }
         if m.is("constant") { memory = true }
         m.at += 1
     }
-    if writes { fail m.wrong("with Vulkan, a buffer has to be const") }
+    if writes && !kernel { fail m.wrong("with Vulkan, a buffer has to be const, unless it's for a kernel") }
     let t: u64 = m.type_here()?
-    if m.take("const") {}
+    if m.take("const") { writes = false }
     let one: bool = m.take("&")
     let several: bool = !one && m.take("*")
     let name: str = m.new_name()?
@@ -1925,16 +2055,19 @@ priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used
             if said.n == FLOATS_AT {
                 if several { fail m.wrong("what set_floats hands over needs a & with Vulkan, not a *") }
                 let (size, _): (u64, u64) = m.room(t)
-                if size > ferritin.any.MOST_FLOATS * 4 { fail m.wrong("${m.type_name(t)} takes $size bytes, and set_floats has ${ferritin.any.MOST_FLOATS * 4}") }
-                let shape: u32 = m.block_of(PUSHED, (size + 3) / 4)
-                let root: u32 = m.outer(PUSHED, shape, [])
+                let most: u64 = (if kernel { ferritin.any.MOST_WORK_FLOATS } else { ferritin.any.MOST_FLOATS }) * 4
+                if size > most { fail m.wrong("${m.type_name(t)} takes $size bytes, and set_floats has $most") }
+                if writes { fail m.wrong("what set_floats hands over can only be read") }
+                let shape: u32 = if kernel { 0 } else { m.block_of(PUSHED, (size + 3) / 4, false) }
+                let root: u32 = if kernel { m.work_words() } else { m.outer(PUSHED, shape, []) }
                 m.know(move name, Value { t, id: 0, place: PUSHED, locked: true, packed: is_packed(t), short: t == USHORT, space, root })?
-                return
+                return 0
             }
             if said.n >= ferritin.any.MOST_BUFFERS { fail m.wrong("there are the buffers 0 to ${ferritin.any.MOST_BUFFERS - 1}, and ${FLOATS_AT} for set_floats") }
-            let root: u32 = m.buffer_at(said.n)
-            let v: Value = Value { t, id: 0, place: IN_BUFFER, locked: true, row: !one, packed: one && is_packed(t), short: one && t == USHORT, space, root }
+            let root: u32 = if writes { m.written_at(said.n) } else { m.buffer_at(said.n) }
+            let v: Value = Value { t, id: 0, place: IN_BUFFER, locked: !writes, row: !one, packed: one && is_packed(t), short: one && t == USHORT, space, root }
             m.know(move name, v)?
+            if said.n < ferritin.any.MOST_BUFFERS { return (if writes { 17u32 } else { 1 }) << said.n.to_u32() }
         }
         "texture" => {
             if !is_texture(t) { fail m.wrong("$name should be a texture2d<float>") }
@@ -1947,12 +2080,19 @@ priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used
             if t != UINT { fail m.wrong("$name should be a uint") }
             m.comes_in(move name, t, [(11, if said.what == "vertex_id" { 42 } else { 43 })], mut outside)?
         }
+        "thread_position_in_grid" | "threads_per_grid" => {
+            if !kernel { fail m.wrong("[[${said.what}]] only works in kernels") }
+            if t != UINT { fail m.wrong("$name should be a uint: with Vulkan, kernels only count in one direction") }
+            let to: Value = m.local(t)
+            m.store(to, if said.what == "threads_per_grid" { count } else { number })?
+            m.know(move name, to)?
+        }
         "position" => {
-            if vertex || t != FLOAT4 { fail m.wrong("[[position]] here is for a float4 in a fragment shader") }
+            if kernel || vertex || t != FLOAT4 { fail m.wrong("[[position]] here is for a float4 in a fragment shader") }
             m.comes_in(move name, t, [(11, 15)], mut outside)?
         }
         "stage_in" => {
-            if vertex || t < MADE { fail m.wrong("[[stage_in]] is for a struct in a fragment shader") }
+            if kernel || vertex || t < MADE { fail m.wrong("[[stage_in]] is for a struct in a fragment shader") }
             let to: Value = m.local(t)
             m.know(move name, to)?
             for i in 0..m.parts(t) {
@@ -1974,6 +2114,7 @@ priv fn Maker.handed(mut m: Maker, vertex: bool, mut outside: Vec<u32>, mut used
         }
         _ => { fail m.wrong(if said.what == "" { "$name needs [[ ]] to say where it comes from" } else { "[[${said.what}]] doesn't work with Vulkan here" }) }
     }
+    0
 }
 
 /// A variable with what Vulkan knows about this corner or pixel.

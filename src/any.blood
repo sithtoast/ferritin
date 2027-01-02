@@ -36,6 +36,16 @@ priv fn no_mac_window() -> MacWindow {
 }
 priv fn no_frame() -> Frame { Frame { commands: 0, encoder: 0, onto: Onto { texture: 0, format: 0, depth: 0 } } }
 priv fn no_vk_frame() -> VkFrame { VkFrame { base: VkBase {}, shown: VkShown {}, commands: 0, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false, shared: VkShared {} } }
+priv fn no_kernel() -> Kernel { Kernel { raw: 0, most: 0 } }
+priv fn no_vk_kernel() -> VkKernel { VkKernel { raw: 0, base: VkBase {} } }
+priv fn no_work() -> Work { Work { commands: 0, encoder: 0, line: Line {} } }
+priv fn no_vk_work() -> VkWork { VkWork { frame: no_vk_frame() } }
+priv fn drop_work(move w: Work) { let Work { .. } = move w }
+priv fn drop_vk_work(move w: VkWork) { let VkWork { frame, .. } = move w; drop_vk_frame(move frame) }
+/// What tells two buffers apart.
+priv fn mac_number(b: Buffer) -> u64 { b.raw }
+priv fn vk_number_of(b: VkBuffer) -> u64 { b.numbers.buffer }
+
 /// A frame ends with `finish`, which an empty one can't.
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
 priv fn drop_vk_frame(move f: VkFrame) { let VkFrame { .. } = move f }
@@ -97,6 +107,10 @@ pub const MOST_TEXTURES: u64 = 8
 pub const MOST_BUFFERS: u64 = 4
 /// The most numbers that `set_floats` takes.
 pub const MOST_FLOATS: u64 = 32
+/// The most numbers that `Work.set_floats` takes. Vulkan's kernels find two more behind them.
+pub const MOST_WORK_FLOATS: u64 = 28
+/// The most times that `Work.run` runs a kernel: a bit more than a billion.
+pub const MOST_RUN: u64 = 0x4000_0000
 /// The most bytes that a buffer can have: 128 MB.
 priv const MOST_BUFFER: u64 = 0x800_0000
 /// Where Metal's shaders find the numbers of `set_floats`: after the buffers.
@@ -106,10 +120,15 @@ priv const FLOATS_AT: u64 = 4
 /// for one thread at a time, which can be any. Only a `Window` is for the program's first.
 pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice, priv web: WebDevice = WebDevice {} }
 /// Shaders that have been read. Release them with `close`. Pipelines go on without them.
-pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [], priv web: u32 = 0 }
+pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [], priv kernels: Vec<(str, u32)> = [], priv web: u32 = 0 }
 /// How to draw: a vertex and a fragment shader, for one format, and for frames with depth and smooth edges or without. Release it with `close`.
 pub linear struct Pipeline { priv mac: ferritin.Pipeline, priv vk: ferritin.VkPipeline, priv web: WebPipeline = WebPipeline {} }
-/// Memory that shaders read. Release it with `close`, but not while a frame that uses it is unfinished.
+/// A kernel: a function that runs many times at once, and writes what it makes to buffers. Release it with `close`, but not while work that
+/// uses it is unfinished. `takes` has a bit for each buffer that it takes, and then one for each that it can
+/// write to, as far as that's known.
+pub linear struct Kernel { priv mac: ferritin.Kernel, priv vk: ferritin.VkKernel, priv web: WebKernel = WebKernel {}, priv takes: u32 = 0 }
+/// Memory that shaders read, and that kernels can write to. Release it with `close`, but not while a frame or work that uses it is
+/// unfinished.
 pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer, priv web: WebBuffer = WebBuffer {} }
 /// A picture that shaders read, and that can be drawn on first. Release it with `close`, but not while a frame that uses it is
 /// unfinished.
@@ -122,6 +141,10 @@ pub linear struct Surface { priv mac: ferritin.Surface, priv vk: ferritin.VkSurf
 pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWindow, priv web: WebWindow = WebWindow {} }
 /// One picture while it's being drawn. It has to end with `finish`.
 pub linear struct Frame { priv mac: ferritin.Frame, priv vk: ferritin.VkFrame, priv w: u32, priv h: u32, priv ready: bool, priv web: WebFrame = WebFrame {} }
+
+/// Work for kernels while it's being put together. It has to end with `finish`. `has` are the buffers that it was given, each by a number of
+/// its own, and `takes` is that of its kernel.
+pub linear struct Work { priv mac: ferritin.Work, priv vk: ferritin.VkWork, priv web: WebFrame = WebFrame {}, priv has: [u64; 4] = [0; 4], priv takes: u32 = 0, priv ready: bool = false }
 
 /// Opens the first graphics chip that `find_chips` gives, with Metal on macOS, with Vulkan on Windows and Linux, and with
 /// WebGPU in a browser.
@@ -186,6 +209,9 @@ pub fn Device.most_pixels(d: Device) -> u32 {
 ///
 /// - `set_floats`: `[[buffer(4)]]`, and the push constants.
 /// - `set_buffer(i, ...)`: `[[buffer(i)]]`, and set 4 + `i` at binding 0, which has to say that it's only read.
+/// - In a kernel, `Work.set_floats` comes to the same places with up to `MOST_WORK_FLOATS`, and buffers can also be written. In SPIR-V its
+///   groups are 64, 1 and 1, and two whole numbers follow at byte 112: how many times it should run, and how many are in a row. So its
+///   number is `gl_GlobalInvocationID.y * row + gl_GlobalInvocationID.x`, and if that isn't below the first, it has to do nothing.
 /// - `set_texture(i, ...)`: `[[texture(i)]]`. In SPIR-V, 0 to 3 are set `i` at binding 0, and 4 to 7 are set 11 - `i` at
 ///   binding 1, which is next to a buffer: 4 is in set 7, 5 in 6, 6 in 5, and 7 in 4.
 /// - The samplers in SPIR-V are at bindings 1 to 4 of sets 0 to 3, for the nearest pixel, a smooth one, and the same for a
@@ -217,16 +243,20 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 ///   with `greater` or `less` if it's never nearer or never farther than the triangle. Those take a pipeline with depth.
 /// - They can take `[[vertex_id]]` and `[[instance_id]]` as a `uint`, `[[stage_in]]`, `[[position]]`, buffers that are `const
 ///   device` or `constant`, and `texture2d<float>`, also with `access::read`.
+/// - `kernel` functions, which are `void`, and can take `[[thread_position_in_grid]]` and `[[threads_per_grid]]` as a `uint`, buffers, also
+///   those that are only `device`, without `const`, which they can write to, and textures. Of a `float4` in a buffer, they only
+///   write the parts that are meant. A `ushort` there can only be read.
 /// - `bool`, `int`, `uint`, `float`, two to four of them, `ushort`, `packed_float2` to `packed_float4`, `float2x2` to `float4x4`,
 ///   structs, several in a row, and other names for all of these with `typedef`.
 /// - Functions of your own, with `thread`, `constant` and `const device` references, `constant` numbers that all share, `if`, `for`,
 ///   `while`, `do`, `? :`, and the signs of C.
-/// - Pointers into buffers: `buffer + 8`, `(const device Thing *)(buffer + 8)`, `const device Thing *things = ...`, and functions
+/// - Pointers into buffers, in kernels also without the `const`: `buffer + 8`, `(const device Thing *)(buffer + 8)`, `const device Thing *things = ...`, and functions
 ///   that take one. For Vulkan, such a function is made once for each buffer that it's called with.
 /// - Most functions for numbers, `sample` with `level` or `bias`, `read`, `get_width`, `get_height`, `get_num_mip_levels`,
 ///   `transpose`, `determinant`, `dfdx`, `dfdy`, `fwidth`, `discard_fragment`, `select` and `as_type`.
 ///
-/// `half`, `switch`, `#define` and other pointers don't work, among others. A `ushort` has to be converted for Metal's functions,
+/// `half`, `switch`, `#define` and other pointers don't work, among others. Nor do `atomic_uint` and `threadgroup`, and kernels can't count in
+/// two directions or write to textures. A `ushort` has to be converted for Metal's functions,
 /// as in `max(int(a), 3)`. Nor can two functions share a name, or have one of Metal's own, such as `rotate`. What doesn't work is
 /// refused on every system, with the line that it's in, so a program that draws on macOS doesn't fail for that on another one.
 /// What Metal leaves open, such as what's past the end of a buffer or what a number divided by 0 is, can be something else with
@@ -236,14 +266,14 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 /// them out where all pixels come by: not in an `if` or a loop that only some enter, nor after a `return` that only some come to.
 /// Metal and Vulkan may give any number there, and Vulkan also after a `discard_fragment` that only some come to.
 pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Chip } fails { ferritin.Error } {
-    let spirv: Vec<u32> = ferritin.shading.spirv(source)?
+    let ferritin.shading.Once { spirv, kernels } = ferritin.shading.made_once(source)?
     let deep: Vec<Vec<u8>> = ferritin.deep_ones(spirv)
     if std.os.target() is .Wasm {
-        let web: u32 = d.web.compile(ferritin.shading.wgsl(source)?)?
-        return Shaders { mac: ferritin.no_shaders(), spirv: [], deep, web }
+        let web: u32 = d.web.compile(ferritin.shading.wgsl_from(move spirv)?)?
+        return Shaders { mac: ferritin.no_shaders(), spirv: [], deep, kernels, web }
     }
-    if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv, deep } }
-    Shaders { mac: d.mac.compile(source)?, spirv: [], deep }
+    if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv, deep, kernels } }
+    Shaders { mac: d.mac.compile(source)?, spirv: [], deep, kernels }
 }
 
 pub fn Shaders.close(move s: Shaders) needs { Chip } {
@@ -320,6 +350,111 @@ pub fn Buffer.write_floats(mut b: Buffer, at: u64, floats: [f32]) needs { Chip }
 pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Chip } fails { ferritin.Error } {
     if std.os.target() is .Wasm { b.web.write_indices(at, indices)?; return }
     if ferritin.with_vulkan() { b.vk.write_indices(at, indices)? } else { b.mac.write_indices(at, indices)? }
+}
+
+/// The bytes that are there from the byte `at` on, `size` of them. Both are multiples of 4.
+///
+/// It sees all that was written and all work that was finished before this, and waits until the chip has done that. So a program that
+/// draws should only read where it has to, as the chip has nothing to do in the meantime.
+pub fn Buffer.read(b: Buffer, at: u64, size: u64) -> Vec<u8> needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return b.web.read(at, size)? }
+    if ferritin.with_vulkan() { b.vk.read(at, size)? } else { b.mac.read(at, size)? }
+}
+
+/// The same with `count` numbers. `at` is still in bytes.
+pub fn Buffer.read_floats(b: Buffer, at: u64, count: u64) -> Vec<f32> needs { Chip } fails { ferritin.Error } requires count <= MOST_BUFFER / 4 {
+    if std.os.target() is .Wasm { return b.web.read_floats(at, count)? }
+    if ferritin.with_vulkan() { b.vk.read_floats(at, count)? } else { b.mac.read_floats(at, count)? }
+}
+
+/// The same with whole numbers.
+pub fn Buffer.read_indices(b: Buffer, at: u64, count: u64) -> Vec<u32> needs { Chip } fails { ferritin.Error } requires count <= MOST_BUFFER / 4 {
+    if std.os.target() is .Wasm { return b.web.read_indices(at, count)? }
+    if ferritin.with_vulkan() { b.vk.read_indices(at, count)? } else { b.mac.read_indices(at, count)? }
+}
+
+/// Gets the kernel called `name` ready.
+pub fn Device.kernel(d: Device, s: Shaders, name: str) -> Kernel needs { Chip } fails { ferritin.Error } {
+    let takes: u32 = 0
+    for (one, bits) in s.kernels { if one == name { takes = bits } }
+    if std.os.target() is .Wasm { return Kernel { mac: ferritin.no_kernel(), vk: ferritin.no_vk_kernel(), web: d.web.kernel(s.web, name, takes)?, takes } }
+    if ferritin.with_vulkan() { return Kernel { mac: ferritin.no_kernel(), vk: d.vk.kernel(s.spirv, name)?, takes } }
+    Kernel { mac: d.mac.kernel(s.mac, name)?, vk: ferritin.no_vk_kernel(), takes }
+}
+
+pub fn Kernel.close(move k: Kernel) needs { Chip } {
+    if std.os.target() is .Wasm { close_web(k.web.one) }
+    let Kernel { mac, vk, .. } = move k
+    mac.close()
+    vk.close()
+}
+
+/// Starts work for kernels. It goes in turn with writing and drawing, when it's finished: frames that were finished before still use what was
+/// in the buffers, and those that are finished after it what the kernels wrote, also if they had begun.
+pub fn Device.begin_work(d: Device) -> Work needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Work { mac: ferritin.no_work(), vk: ferritin.no_vk_work(), web: d.web.begin_work()? } }
+    if ferritin.with_vulkan() { return Work { mac: ferritin.no_work(), vk: d.vk.begin_work()? } }
+    Work { mac: d.mac.begin_work()?, vk: ferritin.no_vk_work() }
+}
+
+/// What follows runs this kernel.
+pub fn Work.use_kernel(mut w: Work, k: Kernel) needs { Chip } {
+    if std.os.target() is .Wasm { w.web.use_kernel(k.web) } else if ferritin.with_vulkan() { w.vk.use_kernel(k.vk) } else { w.mac.use_kernel(k.mac) }
+    w.takes = k.takes
+    w.ready = true
+}
+
+/// Hands numbers to the kernel, up to `MOST_WORK_FLOATS`. They are copied, so each `run` can have others. Metal's checks want as many as the
+/// kernel's struct takes, also what's only there to fill it: one with a `float2` takes a multiple of two, and one with a `float4` of four.
+pub fn Work.set_floats(mut w: Work, floats: [f32]) needs { Chip } requires floats.len() > 0 && floats.len() <= MOST_WORK_FLOATS {
+    if std.os.target() is .Wasm { w.web.set_floats(floats); return }
+    if ferritin.with_vulkan() { w.vk.set_floats(floats) } else { w.mac.set_floats(FLOATS_AT, floats) }
+}
+
+/// Hands a buffer to the kernel, at the places that `Device.compile` says. When it runs, it needs each that it can write to, and
+/// can't have one of those at another place too. What an earlier kernel had and this one doesn't take is no matter.
+pub fn Work.set_buffer(mut w: Work, index: u64, b: Buffer) needs { Chip } requires index < MOST_BUFFERS {
+    w.has[index] = if std.os.target() is .Wasm { b.web.one.to_u64() } else if ferritin.with_vulkan() { ferritin.vk_number_of(b.vk) } else { ferritin.mac_number(b.mac) }
+    if std.os.target() is .Wasm { w.web.set_buffer(index, b.web); return }
+    if ferritin.with_vulkan() { w.vk.set_buffer(index, b.vk) } else { w.mac.set_buffer(index, b.mac, 0) }
+}
+
+/// Hands a texture to the kernel, to be read.
+pub fn Work.set_texture(mut w: Work, index: u64, t: Texture) needs { Chip } requires index < MOST_TEXTURES {
+    if std.os.target() is .Wasm { w.web.set_texture(index, t.web); return }
+    if ferritin.with_vulkan() { w.vk.set_texture(index, t.vk) } else { w.mac.set_texture(index, t.mac) }
+}
+
+/// Runs the kernel `count` times, which gets the number of each, from 0 on, as its `[[thread_position_in_grid]]`. That can be up to
+/// `MOST_RUN` times. It needs a kernel, and the buffers that `set_buffer` says.
+///
+/// The chip does many of them at once, in any order, so none should read or write what another one writes: nobody can say what comes of
+/// that. Nor should one write past the end of a buffer. The next `run` starts when all are done, and sees what they wrote.
+///
+/// A display waits while the chip is busy with this, and Windows stops a program that keeps it for 2 seconds. So what takes long goes
+/// in several works.
+pub fn Work.run(mut w: Work, count: u64) needs { Chip } requires w.ready && count <= MOST_RUN && has_what_it_takes(w.has, w.takes) {
+    if std.os.target() is .Wasm { w.web.run(count); return }
+    if ferritin.with_vulkan() { w.vk.run(count) } else { w.mac.run(count) }
+}
+priv fn has_what_it_takes(has: [u64; 4], takes: u32) -> bool {
+    let (a, b, c, d): (u64, u64, u64, u64) = (has[0], has[1], has[2], has[3])
+    let all_there: bool = (takes & 16 == 0 || a != 0) && (takes & 32 == 0 || b != 0) && (takes & 64 == 0 || c != 0) && (takes & 128 == 0 || d != 0)
+    all_there && !(a == b && clash(takes, 3)) && !(a == c && clash(takes, 5)) && !(a == d && clash(takes, 9)) && !(b == c && clash(takes, 6)) && !(b == d && clash(takes, 10)) && !(c == d && clash(takes, 12))
+}
+/// Does it take both buffers of `pair`, and write to one of them?
+priv fn clash(takes: u32, pair: u32) -> bool { takes & pair == pair && takes & pair * 16 != 0 }
+
+/// Hands the work to the chip, and doesn't wait for it. `Buffer.read` does.
+pub fn Work.finish(move w: Work) needs { Chip } fails { ferritin.Error } {
+    let Work { mac, vk, web, .. } = move w
+    if std.os.target() is .Wasm {
+        ferritin.drop_work(move mac)
+        ferritin.drop_vk_work(move vk)
+        web.finish()?
+        return
+    }
+    if ferritin.with_vulkan() { ferritin.drop_work(move mac); vk.finish()? } else { ferritin.drop_vk_work(move vk); mac.finish() }
 }
 
 /// Makes a texture, up to `most_pixels` wide and high. What's in it is not defined until it's written or drawn on.

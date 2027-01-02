@@ -80,6 +80,14 @@ pub shareable extern service Mac {
     @target(os: "macos")
     priv fn copy_to_texture(to: u64, s: u64, from: u64, start: u64, row: u64, picture: u64, move size: Three, texture: u64, slice: u64, level: u64, move at: Three) = "objc_msgSend"
     @target(os: "macos")
+    priv fn run(to: u64, s: u64, move count: Three, move group: Three) = "objc_msgSend"
+    @target(os: "macos")
+    priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn get_floats(@ptr mut to: [f32], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn get_words(@ptr mut to: [u32], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "macos")
     priv fn get_text(to: u64, s: u64, mut out: [u8], encoding: u64) -> u8 = "objc_msgSend"
     @target(os: "macos")
     priv fn get_pixels(to: u64, s: u64, @ptr mut out: [u8], row: u64, move from: Region, level: u64) = "objc_msgSend"

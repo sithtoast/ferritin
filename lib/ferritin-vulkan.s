@@ -53,6 +53,7 @@ table:
     vk vkCmdCopyBuffer
     vk vkCmdCopyBufferToImage
     vk vkCmdCopyImageToBuffer
+    vk vkCmdDispatch
     vk vkCmdDraw
     vk vkCmdDrawIndexed
     vk vkCmdEndRenderPass
@@ -63,6 +64,7 @@ table:
     vk vkCmdSetViewport
     vk vkCreateBuffer
     vk vkCreateCommandPool
+    vk vkCreateComputePipelines
     vk vkCreateDescriptorPool
     vk vkCreateDescriptorSetLayout
     vk vkCreateDevice

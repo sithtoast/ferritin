@@ -1563,3 +1563,57 @@ test "only keys that write something go to macOS" {
     assert !makes_text("s", 1, COMMAND)
     assert !makes_text("", 1, CONTROL)
 }
+
+priv const KERNELS: str = "#include <metal_stdlib>
+using namespace metal;
+kernel void square(uint id [[thread_position_in_grid]], uint n [[threads_per_grid]], device float *out [[buffer(0)]], const device float *more [[buffer(1)]], constant float &by [[buffer(2)]]) {
+    out[id] = float(id) * float(id) * by + more[id % 4] + float(n);
+}
+kernel void twice(uint id [[thread_position_in_grid]], device float *out [[buffer(0)]]) { out[id] *= 2.0; }
+vertex float4 corner() { return float4(0); }"
+
+test "a kernel writes to a buffer, in turn with writing, and it can be read back" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(KERNELS)?
+        defer s.close()
+        let (square, twice) = (d.kernel(s, "square")?, d.kernel(s, "twice")?)
+        defer square.close()
+        defer twice.close()
+        let wrong: str = try { let k = d.kernel(s, "corner")?; k.close(); "" } catch { Error { what } => what }
+        assert wrong == "there is no kernel called corner"
+
+        let (out, more) = (d.buffer(4000)?, d.buffer(16)?)
+        defer out.close()
+        defer more.close()
+        more.write_floats(0, [1.0, 2.0, 3.0, 4.0])?
+        out.write_floats(0, Vec.filled(1000, 7.0f32))?
+        let w = d.begin_work()?
+        w.use_kernel(square)
+        w.set_buffer(0, out, 0)
+        w.set_buffer(1, more, 0)
+        w.set_floats(2, [0.5])
+        w.run(999)
+        w.use_kernel(twice)
+        w.run(10)
+        w.run(0)
+        // It sees what's written before it's finished.
+        let why: str = try { more.write_floats(0, [10.0])?; "" } catch { Error { what } => what }
+        w.finish()
+        assert why.is_empty()
+        let all: Vec<f32> = out.read_floats(0, 1000)?
+        for i in 0..1000u64 {
+            let x: f32 = i.to_f32()
+            let is: f32 = if i == 999 { 7.0 } else { x * x * 0.5 + (if i % 4 == 0 { 10.0 } else { (i % 4 + 1).to_f32() }) + 999.0 }
+            assert all[i] == (if i < 10 { is * 2.0 } else { is })
+        }
+        out.write_indices(8, [3, 0x01020304])?
+        assert out.read_indices(8, 2)? == [3, 0x01020304]
+        assert out.read(12, 4)? == [4, 3, 2, 1]
+        assert out.read(4000, 0)?.is_empty()
+        let past: str = try { let _ = out.read(3996, 8)?; "" } catch { Error { what } => what }
+        assert past.contains("don't fit")
+    }
+}

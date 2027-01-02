@@ -1,8 +1,8 @@
 /// Numbers that Vulkan's shaders read, on Windows, as part of the experiment: corners, places, and which corners make a
 /// triangle. It goes by the same rules as with Metal.
 ///
-/// A shader finds buffer `index` as set 4 + `index`, at binding 0. It has to say there that it only reads it: `readonly` in
-/// GLSL, and `NonWritable` in SPIR-V. At binding 1 there can be a texture, which `vulkan_shared.blood` is about.
+/// A shader finds buffer `index` as set 4 + `index`, at binding 0. Unless it's a kernel, it has to say there that it only reads it: `readonly`
+/// in GLSL, and `NonWritable` in SPIR-V. At binding 1 there can be a texture, which `vulkan_shared.blood` is about.
 namespace ferritin
 
 /// How many buffers a frame can have at a time, as every chip with Vulkan allows.
@@ -34,8 +34,8 @@ pub fn VkDevice.buffer(d: VkDevice, size: u64) -> VkBuffer needs { Vulkan } fail
 priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
     let device: u64 = b.rooms.base.device
-    // Shaders read it (0x20), it says which corners to draw (0x40), and it's copied to (2).
-    vk_check(Vulkan.create_buffer(device, VkBufferInfo { size: b.size, usage: 0x62 }, 0, mut b.numbers.buffer), "make a buffer")?
+    // Shaders read it (0x20), it says which corners to draw (0x40), and it's copied to (2) and from (1).
+    vk_check(Vulkan.create_buffer(device, VkBufferInfo { size: b.size, usage: 0x63 }, 0, mut b.numbers.buffer), "make a buffer")?
     let wants: VkNeeds = VkNeeds {}
     Vulkan.buffer_needs(device, b.numbers.buffer, mut wants)
     vk_memory(b.rooms.chip, device, wants, 1, mut b.numbers.memory)?
@@ -46,7 +46,7 @@ priv fn vk_buffer(d: VkDevice, mut b: VkBuffer) needs { Vulkan } fails { Error }
     let _ = vk_put(b, 0, 0, .None)?
 }
 
-/// Says what the set of a buffer has in it: one (7), and a picture (2), for both shaders.
+/// Says what the set of a buffer has in it: one (7), and a picture (2), for all shaders.
 priv fn vk_say_numbers(device: u64, room: u64, mut layout: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
     let all: u64 = Vulkan.put_words(room, [vk_two(0, 7), vk_two(1, VK_SHADERS), 0, vk_two(1, 2), vk_two(1, VK_SHADERS), 0], 48)
@@ -107,8 +107,8 @@ pub fn VkBuffer.write_indices(mut b: VkBuffer, at: u64, indices: [u32]) needs { 
     b.rooms.all[room].trip = vk_put(b, b.rooms.all[room].buffer, at, .Some(size))?
 }
 
-priv fn vk_fits(b: VkBuffer, at: u64, size: u64) fails { Error } {
-    if at % 4 != 0 || size % 4 != 0 { fail Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+priv fn vk_fits(b: VkBuffer, at: u64, size: u64, what: str = "written") fails { Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail Error { what: "$size bytes at $at can't be $what: both have to be multiples of 4" } }
     if at > b.size || size > b.size - at { fail Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
 }
 
@@ -117,15 +117,16 @@ priv fn vk_fits(b: VkBuffer, at: u64, size: u64) fails { Error } {
 priv fn vk_put(b: VkBuffer, from: u64, at: u64, size: Option<u64>) -> u64 needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return 0 }
     let commands: u64 = vk_begin_write(b.rooms.base)?
-    // Copying (0x1000, writing 0x1000) waits for what still reads the old bytes: what looks up corners (4), both shaders
-    // (0x88), and copies before it.
-    Vulkan.barrier(commands, 0x108c, 0x1000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x1000 }, 0, 0, 0, 0)
+    // Copying (0x1000, writing 0x1000) waits for what still reads the old bytes: what looks up corners (4), all shaders
+    // (0x888), and copies before it.
+    Vulkan.barrier(commands, 0x188c, 0x1000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x1000 }, 0, 0, 0, 0)
     match size {
         .Some(n) => Vulkan.copy_numbers(commands, from, b.numbers.buffer, 1, VkBufferCopy { to: at, size: n }),
         .None => Vulkan.fill_numbers(commands, b.numbers.buffer, 0, b.size, 0),
     }
-    // Those that come after it see them: as corners (4, reading 2) and in shaders (0x88, reading 0x20).
-    Vulkan.barrier(commands, 0x1000, 0x8c, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x22 }, 0, 0, 0, 0)
+    // Those that come after it see them: as corners (4, reading 2) and in shaders (0x888, reading 0x20), which
+    // can also write there (0x40).
+    Vulkan.barrier(commands, 0x1000, 0x88c, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x62 }, 0, 0, 0, 0)
     vk_end_write(b.rooms.base, size ?? 0)?
 }
 

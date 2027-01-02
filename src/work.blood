@@ -1,0 +1,101 @@
+/// Work for the chip that isn't drawing: one function, a kernel, that runs many times at once, and writes what it makes to buffers.
+namespace ferritin
+
+/// A kernel, ready to run. Release it with `close`. `most` is how many times of it Metal takes in one group.
+pub linear struct Kernel { priv raw: u64, priv most: u64 }
+/// Work while it's being put together. It has to end with `finish`.
+pub linear struct Work { priv commands: u64, priv encoder: u64, priv line: Line, priv most: u64 = 0 }
+
+/// The most times that Metal has in one group, if the kernel doesn't take less.
+priv const GROUP: u64 = 256
+
+/// How many times of a kernel are in one group with Vulkan and in a browser, where the kernel itself says so. All chips take that many.
+pub const GROUP_OF: u32 = 64
+/// How many groups all of those take in one direction.
+priv const MOST_GROUPS: u64 = 65535
+
+/// How many groups there have to be for `count` times, in a row and how many rows of them. The last ones may have nothing to do.
+priv fn groups_for(count: u64) -> (u32, u32) {
+    let all: u64 = (count + GROUP_OF.to_u64() - 1) / GROUP_OF.to_u64()
+    let rows: u64 = (all + MOST_GROUPS - 1) / MOST_GROUPS
+    if rows == 0 { (0, 0) } else { (((all + rows - 1) / rows).to_u32(), rows.to_u32()) }
+}
+
+/// Gets the kernel function called `name` ready.
+pub fn Device.kernel(d: Device, s: Shaders, name: str) -> Kernel needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "ferritin only draws on macOS so far" } }
+    let f: u64 = function(s, name)
+    // 3 is a kernel. Metal ends the program if it's given another.
+    if f == 0 || ask(f, c"functionType") != 3 { release(f); fail Error { what: "there is no kernel called $name" } }
+    let pool: u64 = open_pool()
+    let error: u64 = 0
+    let raw: u64 = Mac.send_error(d.raw, Mac.selector(c"newComputePipelineStateWithFunction:error:"), f, mut error)
+    let why: str = if raw == 0 { reason(error) } else { "" }
+    release(f)
+    close_pool(pool)
+    if raw == 0 { fail Error { what: "Metal refused the kernel: $why" } }
+    Kernel { raw, most: std.num.min(ask(raw, c"maxTotalThreadsPerThreadgroup"), GROUP) }
+}
+
+pub fn Kernel.close(move k: Kernel) needs { Mac } { let Kernel { raw, .. } = move k; release(raw) }
+
+/// Starts work. It goes in turn with writing and drawing, when it's finished: frames that were finished before still use what was in
+/// the buffers, and those that are finished after it what the kernels wrote, also if they had begun.
+pub fn Device.begin_work(d: Device) -> Work needs { Mac } fails { Error } {
+    let pool: u64 = open_pool()
+    let commands: u64 = retain(ask(d.line.queue, c"commandBuffer"))
+    let encoder: u64 = retain(ask(commands, c"computeCommandEncoder"))
+    close_pool(pool)
+    if encoder == 0 { release(commands); fail Error { what: "Metal didn't begin the work" } }
+    Work { commands, encoder, line: keep_line(d.line) }
+}
+
+/// What follows runs this kernel.
+pub fn Work.use_kernel(mut w: Work, k: Kernel) needs { Mac } {
+    let _ = tell(w.encoder, c"setComputePipelineState:", k.raw)
+    w.most = k.most
+}
+
+/// Hands `bytes` to the kernel, as `[[buffer(index)]]`. They are copied, and there can be `MOST_BYTES` of them.
+pub fn Work.set_bytes(mut w: Work, index: u64, bytes: [u8]) needs { Mac } requires bytes.len() > 0 && bytes.len() <= MOST_BYTES && index < 31 {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = Mac.send_bytes(w.encoder, Mac.selector(c"setBytes:length:atIndex:"), bytes, index)
+}
+
+/// The same with numbers.
+pub fn Work.set_floats(mut w: Work, index: u64, floats: [f32]) needs { Mac } requires floats.len() > 0 && floats.len() <= MOST_BYTES / 4 && index < 31 {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = Mac.send_floats(w.encoder, Mac.selector(c"setBytes:length:atIndex:"), floats, floats.len() * 4, index)
+}
+
+/// Hands a buffer to the kernel, as `[[buffer(index)]]`, from its byte `start` on. That's a multiple of 4. The kernel can write to it
+/// if it says `device` without `const`.
+pub fn Work.set_buffer(mut w: Work, index: u64, b: Buffer, start: u64) needs { Mac } requires index < 31 && start < b.size && start % 4 == 0 {
+    let _ = tell_4(w.encoder, c"setBuffer:offset:atIndex:", b.raw, start, index, 0)
+}
+
+/// Hands a texture to the kernel, as `[[texture(index)]]`, to be read.
+pub fn Work.set_texture(mut w: Work, index: u64, t: Texture) needs { Mac } requires index < 31 {
+    let _ = tell_4(w.encoder, c"setTexture:atIndex:", t.raw, index, 0, 0)
+}
+
+/// Runs the kernel `count` times, which gets the number of each, from 0 on, as its `[[thread_position_in_grid]]`. Needs a kernel. The
+/// chip does many of them at once, in any order, so none should read or write what another one writes. The next `run` starts when all
+/// are done, and sees what they wrote.
+pub fn Work.run(mut w: Work, count: u64) needs { Mac } requires w.most > 0 {
+    if !(std.os.target() is .MacOs) || count == 0 { return }
+    Mac.run(w.encoder, Mac.selector(c"dispatchThreads:threadsPerThreadgroup:"), Three { a: count, b: 1, c: 1 }, Three { a: w.most, b: 1, c: 1 })
+}
+
+/// Hands the work to the chip, and doesn't wait for it. `Buffer.read` does.
+pub fn Work.finish(move w: Work) needs { Mac } {
+    let Work { commands, encoder, line, .. } = move w
+    let pool: u64 = open_pool()
+    let _ = ask(encoder, c"endEncoding")
+    // It sees all that was written before this.
+    leave_line(line)
+    let _ = ask(commands, c"commit")
+    release(encoder)
+    release(commands)
+    close_pool(pool)
+}

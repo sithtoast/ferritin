@@ -81,6 +81,7 @@ none:
     to vkCmdCopyBuffer
     to vkCmdCopyBufferToImage
     to vkCmdCopyImageToBuffer
+    to vkCmdDispatch
     to vkCmdDraw
     to vkCmdDrawIndexed
     to vkCmdEndRenderPass
@@ -91,6 +92,7 @@ none:
     to vkCmdSetViewport
     to vkCreateBuffer
     to vkCreateCommandPool
+    to vkCreateComputePipelines
     to vkCreateDescriptorPool
     to vkCreateDescriptorSetLayout
     to vkCreateDevice

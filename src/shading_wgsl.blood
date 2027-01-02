@@ -18,6 +18,8 @@ priv struct Of {
     built_in: u32 = 99
     location: u32 = 99
     flat: bool = false
+    /// Does a buffer say that it's only read?
+    only_read: bool = false
 }
 
 /// An `if` or a loop that isn't over. `other` is where its `else` starts, or what a loop does after each time. A hidden one is in
@@ -25,8 +27,9 @@ priv struct Of {
 @derive(Copy)
 priv struct Inside { loops: bool, other: u32, after: u32, hidden: bool }
 
-/// A vertex or fragment function: its number, its name, and the variables that go in and out.
-priv struct Entry { vertex: bool, id: u32, name: str, outside: Vec<u32> }
+/// A shader: whether it's a vertex function (0), a fragment function (4) or a kernel (5), its number, its name, and the variables that go
+/// in and out.
+priv struct Entry { stage: u32, id: u32, name: str, outside: Vec<u32> }
 
 priv struct Writer {
     words: Vec<u32>
@@ -52,9 +55,11 @@ priv struct Writer {
 /// The WGSL of shaders in the part of Metal's language that `ferritin.any.Device.compile_once` describes, for WebGPU. It needs no
 /// graphics chip, and works on every system.
 ///
-/// A shader called `name` is `main_name` there. Everything is in group 0: buffer `i` at binding `i`, as words that are only read, what
+/// A shader called `name` is `main_name` there. Everything is in group 0: buffer `i` at binding `i`, as words that only a kernel can write, what
 /// `set_floats` hands over at 4, as 32 words that are uniform, texture `i` at 8 + `i`, and the four samplers that `compile` lists at 16 to 19.
 pub fn wgsl(source: str) -> str fails { ferritin.Error } { wgsl_of(spirv(source)?)? }
+/// The same of SPIR-V that `spirv` has made already.
+pub fn wgsl_from(move words: Vec<u32>) -> str fails { ferritin.Error } { wgsl_of(move words)? }
 
 priv fn not_known(what: str) -> ferritin.Error { ferritin.Error { what: "the shaders have something that has no WGSL yet: $what" } }
 
@@ -105,11 +110,12 @@ priv fn letter(c: u8) -> str {
 /// The types, what never changes, and what shaders are handed.
 priv fn Writer.before_functions(mut w: Writer, which: u32, at: u64, end: u64) fails { ferritin.Error } {
     match which {
-        // What the module needs, and ways to run that WGSL knows from the rest: how far a pixel is, and where its corner is.
+        // What the module needs, and ways to run that WGSL knows from the rest: how far a pixel is, where its corner is, and how many of a
+        // kernel are in a group, which is always the same.
         11 | 14 | 16 | 17 | 33 => { return }
         15 => {
             let (name, rest): (str, u64) = w.text_at(at + 2)
-            w.entries.push(Entry { vertex: w.words[at] == 0, id: w.words[at + 1], name, outside: w.words[rest..end].to_vec() })
+            w.entries.push(Entry { stage: w.words[at], id: w.words[at + 1], name, outside: w.words[rest..end].to_vec() })
             return
         }
         71 => {
@@ -126,7 +132,7 @@ priv fn Writer.before_functions(mut w: Writer, which: u32, at: u64, end: u64) fa
             }
             return
         }
-        72 => { return }
+        72 => { if w.words[at + 2] == 24 { w.of[w.id(at)].only_read = true }; return }
         _ => {}
     }
     // Types have their number first, and all others have their type before it.
@@ -187,7 +193,10 @@ priv fn Writer.handed_over(mut w: Writer, i: u64, place: u32) {
     w.names[i] = "v$i"
     let (set, binding): (u32, u32) = (w.of[i].set, w.of[i].binding)
     match place {
-        IN_BUFFER => w.outer.push("@group(0) @binding(${set - 4}) var<storage, read> v$i: array<u32>;\n")
+        IN_BUFFER => {
+            let how: str = if w.of[w.of[w.of[i].t.to_u64()].t.to_u64()].only_read { "read" } else { "read_write" }
+            w.outer.push("@group(0) @binding(${set - 4}) var<storage, $how> v$i: array<u32>;\n")
+        }
         PUSHED => w.outer.push("@group(0) @binding(4) var<uniform> v$i: array<vec4<u32>, 8>;\n")
         HANDED => {
             let what: u32 = w.of[w.of[w.of[i].t.to_u64()].t.to_u64()].which
@@ -204,7 +213,7 @@ priv fn Writer.handed_over(mut w: Writer, i: u64, place: u32) {
 priv fn Writer.same_between(mut w: Writer) fails { ferritin.Error } {
     let (flat, smooth): (Vec<u32>, Vec<u32>) = ([], [])
     for e in w.entries {
-        if e.vertex { continue }
+        if e.stage != 4 { continue }
         for one in e.outside {
             let o: Of = w.of[one.to_u64()]
             if o.place == COMES_IN && o.location != 99 { if o.flat { flat.push(o.location) } else { smooth.push(o.location) } }
@@ -212,7 +221,7 @@ priv fn Writer.same_between(mut w: Writer) fails { ferritin.Error } {
     }
     for l in flat { if smooth.contains(l) { fail ferritin.Error { what: "what goes from the corners to the pixels with one name has to be [[flat]] for all fragment functions or for none, in a browser" } } }
     for e in w.entries {
-        if !e.vertex { continue }
+        if e.stage != 0 { continue }
         for one in e.outside {
             let (i, l): (u64, u32) = (one.to_u64(), w.of[one.to_u64()].location)
             if w.of[i].place == GOES_OUT && l != 99 { w.of[i].flat = flat.contains(l) || !w.names[w.of[i].t.to_u64()].contains("f32") }
@@ -226,6 +235,7 @@ priv fn Writer.mark_of(w: Writer, i: u64) -> str {
     match o.built_in {
         0 | 15 => "@builtin(position)"
         22 => "@builtin(frag_depth)"
+        28 => "@builtin(global_invocation_id)"
         42 => "@builtin(vertex_index)"
         43 => "@builtin(instance_index)"
         _ => "@location(${o.location})${if o.flat { " @interpolate(flat)" } else { "" }}"
@@ -317,7 +327,7 @@ priv fn Writer.opened(mut w: Writer, text: str) {
 /// How a function starts. What's in its ( ) follows.
 priv fn Writer.head(mut w: Writer, id: u32) {
     let .Some(k) = w.entry else { w.code.push("fn f$id("); return }
-    let (stage, name): (str, str) = (if w.entries[k].vertex { "vertex" } else { "fragment" }, w.entries[k].name.clone())
+    let (stage, name): (str, str) = (match w.entries[k].stage { 0 => "vertex", 4 => "fragment", _ => "compute @workgroup_size(${ferritin.GROUP_OF})" }, w.entries[k].name.clone())
     let outs: Vec<str> = []
     let ins: Vec<str> = []
     for one in w.entries[k].outside.clone() {
@@ -328,7 +338,9 @@ priv fn Writer.head(mut w: Writer, id: u32) {
             w.say("var v$i: ${w.type_of(one)};")
         }
     }
-    w.code.push("struct O$id { ${listed(outs)} }\n@$stage fn main_$name(${listed(ins)}")
+    // A kernel gives nothing.
+    if !outs.is_empty() { w.code.push("struct O$id { ${listed(outs)} }\n") }
+    w.code.push("@$stage fn main_$name(${listed(ins)}")
 }
 
 priv fn listed(all: Vec<str>) -> str {
@@ -349,7 +361,7 @@ priv fn Writer.takes(mut w: Writer, t: u64, i: u64) {
 }
 
 priv fn Writer.end_of_function(mut w: Writer) {
-    let gives: str = if w.entry is .Some(k) { "O${w.entries[k].id}" } else { w.names[w.gives.to_u64()].clone() }
+    let gives: str = if w.entry is .Some(k) { if w.entries[k].stage == 5 { "" } else { "O${w.entries[k].id}" } } else { w.names[w.gives.to_u64()].clone() }
     w.code.push(if gives.is_empty() { ") {\n" } else { ") -> $gives {\n" })
     for id in w.fixed.clone() {
         let i: u64 = id.to_u64()
@@ -372,6 +384,7 @@ priv fn Writer.way_out(w: Writer) -> str {
     let .Some(k) = w.entry else { return "return;" }
     let outs: Vec<str> = []
     for one in w.entries[k].outside { if w.of[one.to_u64()].place == GOES_OUT { outs.push("v$one") } }
+    if outs.is_empty() { return "return;" }
     "return O${w.entries[k].id}(${listed(outs)});"
 }
 
