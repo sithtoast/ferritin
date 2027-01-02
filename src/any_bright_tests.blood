@@ -3,14 +3,14 @@
 namespace ferritin
 
 /// Draws a few bright pictures in a window, and says what went wrong.
-priv fn any_bright(d: any.Device, window: u64, inside: (u32, u32), depth: bool) -> str needs { any.Chip } {
+priv fn any_bright(d: any.Device, window: u64, inside: (u32, u32), depth: bool, smooth: bool) -> str needs { any.Chip } {
     try {
         let s = d.compile(ANY_MIX, VK_MIX_SHADERS)?
         defer s.close()
-        let how: How = How { depth: if depth { .Some(Depth {}) } else { .None } }
+        let how: How = How { depth: if depth { .Some(Depth {}) } else { .None }, smooth }
         let p = d.pipeline_with(s, "all", "paint", .Rgba16Float, how)?
         defer p.close()
-        let on = d.surface_with(window, Showing { depth, bright: true })?
+        let on = d.surface_with(window, Showing { depth, bright: true, smooth })?
         defer on.close()
         let white: f32 = on.white()
         // As far as Windows lets someone choose it, and a bit more.
@@ -39,8 +39,8 @@ test "with either chip, a window is brighter than white, or it says that it can'
         let its = vk_a_window(200, 150)?
         defer vk_test_close(its)
         let inside: (u32, u32) = if std.os.target() is .MacOs { (200, 150) } else { vk_test_inside(its) }
-        for depth in [false, true] {
-            let why: str = any_bright(d, its.raw, inside, depth)
+        for (depth, smooth) in [(false, false), (true, false), (false, true), (true, true)] {
+            let why: str = any_bright(d, its.raw, inside, depth, smooth)
             let cannot: bool = why == "the window can't show light that's brighter than white"
             match std.os.target() {
                 .MacOs => assert why == ""
@@ -48,7 +48,7 @@ test "with either chip, a window is brighter than white, or it says that it can'
                 _ => assert why == "" || cannot
             }
             // The window can still be drawn in as usual, where white is always 1.
-            let s = d.surface_with(its.raw, Showing { depth })?
+            let s = d.surface_with(its.raw, Showing { depth, smooth })?
             defer s.close()
             assert s.white() == 1.0
             s.resize(inside.0, inside.1)

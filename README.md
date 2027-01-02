@@ -272,6 +272,22 @@ let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, fe
 - `Depth { hide: false }` draws over everything, and `Depth { keep: false }` hides nothing that's drawn later.
 - Frames with depth only take pipelines with depth, and others only those without. `target_with_depth` is the same for pictures in memory, and `texture_with_depth` for textures that are drawn on.
 
+### Smooth edges
+
+Without more, a pixel at the edge of a triangle has all of its colour or nothing of it, and a slanted edge looks like stairs. With `smooth`, the pixel has as much of the colour as the triangle covers, in steps of a quarter:
+
+```blood
+let surface = device.surface_with(.Bgra8, ferritin.Extra { depth: true, smooth: true })?
+let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth {}), smooth: true })?
+```
+
+- Frames with smooth edges only take pipelines with them, and others only those without.
+- `target_with` is the same for pictures in memory, and `texture_with` for textures that are drawn on. With `ferritin.any`, windows and surfaces take `Showing { smooth: true }`.
+- It does nothing for what a shader draws inside of a triangle, such as the picture of a texture, or a circle that it leaves pixels out for.
+- The chip looks at four places in each pixel, and the shader still runs once for each triangle there. Other numbers aren't there, as browsers have none.
+- On an M5 Pro, ten thousand cubes in a picture of 3840 by 2160 take 0.38 ms instead of 0.33, and half a million about 11 ms instead of 9.
+- An edge between something much brighter than white and something dark can still look like stairs, as the average of the two is also brighter than white.
+
 ### See-through
 
 What's drawn takes the place of what was there, unless the pipeline mixes the two:
@@ -377,7 +393,7 @@ What's different there:
 - The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
 - There are no settings and no files, and Ferritin plays no sound anywhere.
 
-On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. That was before [smooth edges](#smooth-edges), which were only tried in Chromium on a Mac. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
 
 ## What it can't do yet
 
@@ -387,7 +403,7 @@ On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were 
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for experiments. The one for browsers is [above](#in-a-browser). A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. The other is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for experiments. The one for browsers is [above](#in-a-browser). A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. The other is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, smooth edges, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 

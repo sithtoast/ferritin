@@ -29,7 +29,7 @@ priv fn texture_number(f: TextureFormat) -> u64 {
 @derive(Copy, Eq, Show)
 pub struct Part { pub x: u32 = 0, pub y: u32 = 0, pub w: u32, pub h: u32 }
 
-/// What a texture has besides its pixels.
+/// What a texture has besides its pixels, or something else that's drawn on.
 @derive(Copy, Eq, Show)
 pub struct Extra {
     /// How near each pixel is, for what's drawn on it, as `surface_with_depth` has it. Shaders only read the colours.
@@ -39,14 +39,19 @@ pub struct Extra {
     ///
     /// They only change with `fill_smaller`.
     pub smaller: bool = false
+    /// Smooth edges for what's drawn on it, as `Showing` has them. It takes pipelines with `How { smooth: true }`. Shaders only read
+    /// the picture that comes of it.
+    pub smooth: bool = false
 }
 
 /// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
 ///
-/// `depth` is only there if it was made with that, to be drawn on, and `smaller` says whether it has smaller copies.
+/// `depth` is only there if it was made with that, to be drawn on, and so is `many`, for smooth edges. `smaller` says whether it has
+/// smaller copies.
 pub linear struct Texture {
     priv raw: u64
     priv depth: u64
+    priv many: u64 = 0
     priv w: u32
     priv h: u32
     priv format: TextureFormat
@@ -70,24 +75,29 @@ pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: TextureForma
 /// The same, with all that can be chosen, such as smaller copies for where it's drawn small. What's in those is not defined
 /// until the first `fill_smaller`.
 pub fn Device.texture_with(d: Device, w: u32, h: u32, format: TextureFormat, extra: Extra) -> Texture needs { Mac } fails { Error } {
-    if extra.depth && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
     // Shaders read it, some can be drawn on too, and it's in the chip's own memory.
     let raw: u64 = new_texture(d.raw, texture_number(format), w, h, extra.smaller, if format.is_drawable() { 5 } else { 1 }, 2)
     if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
     let t: Texture = Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d), smaller: extra.smaller }
     if extra.depth {
-        t.depth = new_depth(d.raw, w, h)
+        t.depth = new_depth(d.raw, w, h, extra.smooth)
         if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }
+    }
+    if extra.smooth {
+        t.many = new_many(d.raw, texture_number(format), w, h)
+        if t.many == 0 { t.close(); fail Error { what: "there was no memory for smooth edges on $w by $h pixels" } }
     }
     move t
 }
 
 pub fn Texture.close(move t: Texture) needs { Mac } {
-    let Texture { raw, depth, rooms, .. } = move t
+    let Texture { raw, depth, many, rooms, .. } = move t
     close_rooms(move rooms)
     release(raw)
     release(depth)
+    release(many)
 }
 
 pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
@@ -99,7 +109,7 @@ pub fn Texture.size(t: Texture) -> (u32, u32) { (t.w, t.h) }
 /// finished after it the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`.
 pub fn Texture.begin(mut t: Texture, clear: Color) -> Option<Frame> needs { Mac } requires t.format.is_drawable() {
     let pool: u64 = open_pool()
-    let frame: Option<Frame> = start(t.rooms.line, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth }, clear)
+    let frame: Option<Frame> = start(t.rooms.line, Onto { texture: t.raw, format: texture_number(t.format), depth: t.depth, many: t.many }, clear)
     close_pool(pool)
     move frame
 }
@@ -236,12 +246,14 @@ pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Mac } req
 }
 
 /// Memory for a picture, and for smaller copies of it if it says so, with Metal's own numbers for its format, what it's for and
-/// where it is. 0 if there is none.
-priv fn new_texture(device: u64, format: u64, w: u32, h: u32, smaller: bool, usage: u64, storage: u64) -> u64 needs { Mac } {
+/// where it is. With more than one of `samples`, each pixel has that many colours. 0 if there is none.
+priv fn new_texture(device: u64, format: u64, w: u32, h: u32, smaller: bool, usage: u64, storage: u64, samples: u64 = 1) -> u64 needs { Mac } {
     let pool: u64 = open_pool()
     let about: u64 = tell_4(class(c"MTLTextureDescriptor"), c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:", format, w.to_u64(), h.to_u64(), if smaller { 1 } else { 0 })
     let _ = tell(about, c"setUsage:", usage)
     let _ = tell(about, c"setStorageMode:", storage)
+    // 4 is a picture in two directions with several colours for each pixel.
+    if samples > 1 { let _ = tell(about, c"setTextureType:", 4); let _ = tell(about, c"setSampleCount:", samples) }
     let raw: u64 = tell(device, c"newTextureWithDescriptor:", about)
     close_pool(pool)
     raw

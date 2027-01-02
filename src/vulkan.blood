@@ -479,15 +479,15 @@ priv struct VkBase { device: u64 = 0, queue: u64 = 0, pool: u64 = 0, layout: u64
 /// `most` is what `most_pixels` says. `passes` are how pictures begin and end, by `vk_pass`. `sets` and `numbers` are what
 /// the first four sets and the other four hand to shaders, and `samplers` the ways to read a texture. `blank` and `nothing`
 /// are what frames have where they weren't given one: drivers crash on what isn't there.
-pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 10], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
+pub linear struct VkDevice { priv instance: u64, priv chip: u64, priv family: u32, priv most: u32, priv passes: [u64; 20], priv sets: u64, priv numbers: u64, priv samplers: [u64; 4], priv blank: VkPicture, priv nothing: VkNumbers, priv base: VkBase }
 /// How to draw: a vertex and a fragment shader, for one format, which is Vulkan's number, and for
-/// frames with depth or without. Release it with `close`, but not while a frame that uses it is unfinished.
-pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool }
+/// frames with depth and smooth edges or without. Release it with `close`, but not while a frame that uses it is unfinished.
+pub linear struct VkPipeline { priv raw: u64, priv base: VkBase, priv format: u32, priv deep: bool, priv smooth: bool = false }
 /// A picture in memory, which can be read back. Release it with `close`.
 ///
 /// The chip draws on `image`, which it keeps as it likes, and `finish` copies that to `buffer`, which is at `at`.
-/// `deep` is only there if it was made with depth.
-pub linear struct VkTarget { priv base: VkBase, priv pass: u64, priv deep: VkPicture, priv image: u64, priv image_memory: u64, priv view: u64, priv framebuffer: u64, priv buffer: u64, priv buffer_memory: u64, priv at: u64, priv w: u32, priv h: u32 }
+/// `deep` is only there if it was made with depth, and `many` if it was made with smooth edges.
+pub linear struct VkTarget { priv base: VkBase, priv pass: u64, priv deep: VkPicture, priv many: VkPicture = VkPicture {}, priv image: u64, priv image_memory: u64, priv view: u64, priv framebuffer: u64, priv buffer: u64, priv buffer_memory: u64, priv at: u64, priv w: u32, priv h: u32 }
 /// What a frame for a window needs to be shown: picture `index` of `chain`. The chip waits for `there` before it draws on it,
 /// and tells the display with `drawn`. Other frames have none of this.
 @derive(Copy)
@@ -496,7 +496,7 @@ priv struct VkShown { chain: u64 = 0, index: u32 = 0, there: u64 = 0, drawn: u64
 ///
 /// One in memory has an `image` and a `buffer`, one for a window has a `chain`, and one for a texture only an `image`. `shared` is what
 /// `vulkan_shared.blood` knows of the sets that a buffer and a texture share.
-pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv deep: bool, priv w: u32, priv h: u32, priv ready: bool, priv shared: VkShared }
+pub linear struct VkFrame { priv base: VkBase, priv shown: VkShown, priv commands: u64, priv image: u64, priv buffer: u64, priv format: u32, priv deep: bool, priv smooth: bool = false, priv w: u32, priv h: u32, priv ready: bool, priv shared: VkShared }
 
 /// Finds Vulkan's functions, and tells the library in `lib` where they are. Doing it again changes nothing.
 priv fn vk_find_all() needs { Vulkan } fails { Error } {
@@ -571,7 +571,7 @@ priv fn vk_open_one(wish: Option<ChipInfo>) -> VkDevice needs { Vulkan } fails {
     let room: u64 = Vulkan.room(VK_ROOM + VK_LINE + 8)
     if room == 0 { fail Error { what: "there was no memory" } }
     let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 197], VK_LINE + 8)
-    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 10], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
+    let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 20], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d, wish)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
     move d
@@ -677,11 +677,11 @@ priv fn vk_open(mut d: VkDevice, wish: Option<ChipInfo>) needs { Vulkan } fails 
     let sets: u64 = Vulkan.put_words(room + 64, [d.sets, d.sets, d.sets, d.sets, d.numbers, d.numbers, d.numbers, d.numbers], 64)
     vk_check(Vulkan.create_layout(device, VkLayoutInfo { set_count: 8, sets, pushes }, 0, mut d.base.layout), "say what shaders are handed")?
 
-    for depth in [false, true] {
+    for (depth, smooth) in [(false, false), (true, false), (false, true), (true, true)] {
         for (kind, format, end) in [(VK_MEMORY, VK_BGRA8, 6u32), (VK_WINDOW, VK_BGRA8, 1000001002), (VK_LIGHT, VK_BGRA8_SRGB, 6), (VK_BRIGHT, VK_RGBA16_FLOAT, 6), (VK_BRIGHT_WINDOW, VK_RGBA16_FLOAT, 1000001002)] {
             let one: u64 = 0
-            vk_say_pass(d.base, format, end, depth, mut one)?
-            d.passes[vk_pass(kind, depth)] = one
+            vk_say_pass(d.base, format, end, depth, smooth, mut one)?
+            d.passes[vk_pass(kind, depth, smooth)] = one
         }
     }
 
@@ -702,31 +702,39 @@ priv const VK_BRIGHT: u64 = 3
 priv const VK_BRIGHT_WINDOW: u64 = 4
 
 /// Where a pass is in `VkDevice.passes`. The first two take the same pipelines, and so do the last two.
-priv fn vk_pass(kind: u64, depth: bool) -> u64 { if depth { kind + 5 } else { kind } }
+priv fn vk_pass(kind: u64, depth: bool, smooth: bool) -> u64 { kind + (if depth { 5 } else { 0 }) + (if smooth { 10 } else { 0 }) }
 
 /// Vulkan's number for what a pipeline draws on, and the kind of pass that takes it.
 priv fn vk_drawn_on(format: Format) -> (u32, u64) {
     match format { .Bgra8 => (VK_BGRA8, VK_MEMORY), .Bgra8Srgb => (VK_BGRA8_SRGB, VK_LIGHT), .Rgba16Float => (VK_RGBA16_FLOAT, VK_BRIGHT) }
 }
 
-/// Says how a picture of `format` begins and ends: ready to be copied (6), or to be shown (1000001002).
-priv fn vk_say_pass(base: VkBase, format: u32, end: u32, depth: bool, mut pass: u64) needs { Vulkan } fails { Error } {
+/// Says how a picture of `format` begins and ends: ready to be copied (6), or to be shown (1000001002). With `smooth`, it's drawn on
+/// another with several colours for each pixel, and gets their averages at the end.
+priv fn vk_say_pass(base: VkBase, format: u32, end: u32, depth: bool, smooth: bool, mut pass: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
     let room: u64 = base.room
     // The picture is cleared first (1) and kept (0), and has no stencil (2 and 1). Depth is cleared too, but not kept (1).
-    let pictures: u64 = Vulkan.put_ints(room, [0u32, format, 1, 1, 0, 2, 1, 0, end, 0, VK_DEPTH, 1, 1, 1, 2, 1, 0, 3], 72)
+    // The one with several colours isn't kept (1) either, and stays as it's best to draw on (2).
+    let samples: u32 = if smooth { SAMPLES.to_u32() } else { 1 }
+    let (kept, stays): (u32, u32) = if smooth { (1, 2) } else { (0, end) }
+    let pictures: u64 = Vulkan.put_ints(room, [0u32, format, samples, 1, kept, 2, 1, 0, stays, 0, VK_DEPTH, samples, 1, 1, 2, 1, 0, 3], 72)
+    // The averages go in the last picture, whatever was there (2), and it's kept.
+    let last: u32 = if depth { 2 } else { 1 }
+    if smooth { let _ = Vulkan.put_ints(room + 36 * last.to_u64(), [0u32, format, 1, 2, 0, 2, 1, 0, end], 36) }
     // It's the first picture, in the way that is best to draw on (2), and depth the second, in its own best way (3).
-    let drawn: u64 = Vulkan.put_ints(room + 128, [0u32, 2, 1, 3], 16)
+    let drawn: u64 = Vulkan.put_ints(room + 128, [0u32, 2, 1, 3, last, 2], 24)
     // One part, that draws on one picture.
-    let parts: u64 = Vulkan.put_words(room + 192, [0u64, 0, 0, 1, drawn, 0, if depth { drawn + 8 } else { 0 }, 0, 0], 72)
+    let parts: u64 = Vulkan.put_words(room + 192, [0u64, 0, 0, 1, drawn, if smooth { drawn + 16 } else { 0 }, if depth { drawn + 8 } else { 0 }, 0, 0], 72)
     // What copies it (0x1000, reading 0x800) waits until it's drawn (0x400, writing 0x100).
     // Before that, drawing waits until a window's picture is there, which is when it may draw (0x400) too. For a texture,
     // that also waits for shaders that still read it, as those come before drawing.
     // Drawing writes (0x100), and what mixes reads too (0x80).
     // Depth is looked at (0x100) and kept (0x200, writing 0x400), and the frame before can still be at that.
     let (after, wrote, before, uses) = if depth { (0x600u32, 0x400u32, 0x700u32, 0x780u32) } else { (0x400u32, 0u32, 0x400u32, 0x180u32) }
-    let orders: u64 = Vulkan.put_ints(room + 320, [0xffffffff, 0, after, before, wrote, uses, 0, 0, 0xffffffff, 0x400, 0x1000, 0x100, 0x800, 0], 56)
-    vk_check(Vulkan.create_pass(base.device, VkPassInfo { count: if depth { 2 } else { 1 }, pictures, parts, orders }, 0, mut pass), "say how pictures are drawn")?
+    // All frames of a window share the one with several colours too, and the one before may still write it (0x100).
+    let orders: u64 = Vulkan.put_ints(room + 320, [0xffffffff, 0, after, before, if smooth { wrote | 0x100 } else { wrote }, uses, 0, 0, 0xffffffff, 0x400, 0x1000, 0x100, 0x800, 0], 56)
+    vk_check(Vulkan.create_pass(base.device, VkPassInfo { count: if smooth { last + 1 } else { last }, pictures, parts, orders }, 0, mut pass), "say how pictures are drawn")?
 }
 
 pub fn VkDevice.close(move d: VkDevice) needs { Vulkan } {
@@ -804,20 +812,22 @@ priv fn vk_memory(chip: u64, device: u64, wants: VkNeeds, like: u32, mut memory:
 }
 
 /// A picture in memory of `w` by `h` pixels, each blue, green, red and alpha.
-pub fn VkDevice.target(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { vk_make_target(d, w, h, false)? }
+pub fn VkDevice.target(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { d.target_with(w, h, Extra {})? }
 
 /// The same with depth, as `window_with_depth` has it. Only the colours can be read back.
-pub fn VkDevice.target_with_depth(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { vk_make_target(d, w, h, true)? }
+pub fn VkDevice.target_with_depth(d: VkDevice, w: u32, h: u32) -> VkTarget needs { Vulkan } fails { Error } { d.target_with(w, h, Extra { depth: true })? }
 
-priv fn vk_make_target(d: VkDevice, w: u32, h: u32, depth: bool) -> VkTarget needs { Vulkan } fails { Error } {
+/// The same, with all that can be chosen, such as smooth edges. It can't have smaller copies, as no shader reads it.
+pub fn VkDevice.target_with(d: VkDevice, w: u32, h: u32, extra: Extra) -> VkTarget needs { Vulkan } fails { Error } {
+    if extra.smaller { fail Error { what: "only a texture can have smaller copies" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a picture can't be $w by $h pixels" } }
-    let t: VkTarget = VkTarget { base: d.base, pass: d.passes[vk_pass(VK_MEMORY, depth)], deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
-    let why: str = try { vk_target(d.chip, mut t, depth)?; "" } catch { Error { what } => what }
+    let t: VkTarget = VkTarget { base: d.base, pass: d.passes[vk_pass(VK_MEMORY, extra.depth, extra.smooth)], deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
+    let why: str = try { vk_target(d.chip, mut t, extra)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }
     move t
 }
 
-priv fn vk_target(chip: u64, mut t: VkTarget, depth: bool) needs { Vulkan } fails { Error } {
+priv fn vk_target(chip: u64, mut t: VkTarget, extra: Extra) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
     let device: u64 = t.base.device
     let (w, h) = (t.w, t.h)
@@ -828,9 +838,8 @@ priv fn vk_target(chip: u64, mut t: VkTarget, depth: bool) needs { Vulkan } fail
     vk_memory(chip, device, wants, 1, mut t.image_memory)?
     vk_check(Vulkan.bind_image(device, t.image, t.image_memory, 0), "put a picture in memory")?
     vk_check(Vulkan.create_view(device, VkViewInfo { image: t.image }, 0, mut t.view), "look at a picture")?
-    if depth { vk_new_depth(chip, device, w, h, mut t.deep)? }
-    let views: u64 = Vulkan.put_words(t.base.room, [t.view, t.deep.view], 16)
-    vk_check(Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: t.pass, count: if depth { 2 } else { 1 }, views, w, h }, 0, mut t.framebuffer), "get a picture ready to draw on")?
+    vk_new_scratch(chip, device, VK_BGRA8, w, h, extra, mut t.deep, mut t.many)?
+    vk_check(vk_new_framebuffer(t.base, t.pass, t.view, t.deep.view, t.many.view, w, h, mut t.framebuffer), "get a picture ready to draw on")?
 
     let size: u64 = w.to_u64() * h.to_u64() * 4
     vk_check(Vulkan.create_buffer(device, VkBufferInfo { size }, 0, mut t.buffer), "make a buffer")?
@@ -841,23 +850,39 @@ priv fn vk_target(chip: u64, mut t: VkTarget, depth: bool) needs { Vulkan } fail
     vk_check(Vulkan.map(device, t.buffer_memory, 0, size, 0, mut t.at), "read a buffer")?
 }
 
-/// Memory for how far away each pixel is.
-priv fn vk_new_depth(chip: u64, device: u64, w: u32, h: u32, mut deep: VkPicture) needs { Vulkan } fails { Error } {
+/// What's only there while the chip draws: how far away each pixel is, and several colours for each, if `extra` wants them.
+priv fn vk_new_scratch(chip: u64, device: u64, format: u32, w: u32, h: u32, extra: Extra, mut deep: VkPicture, mut many: VkPicture) needs { Vulkan } fails { Error } {
+    // Only drawing uses them, and the first is looked at as depth (2), and the other as colours (1).
+    if extra.depth { vk_new_scratch_one(chip, device, VkImageInfo { format: VK_DEPTH, w, h, samples: if extra.smooth { SAMPLES.to_u32() } else { 1 }, usage: 0x20 }, 2, mut deep)? }
+    if extra.smooth { vk_new_scratch_one(chip, device, VkImageInfo { format, w, h, samples: SAMPLES.to_u32(), usage: 0x10 }, 1, mut many)? }
+}
+
+priv fn vk_new_scratch_one(chip: u64, device: u64, about: VkImageInfo, aspect: u32, mut one: VkPicture) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
-    // Only drawing uses it (0x20), and it's looked at as depth (2).
-    vk_check(Vulkan.create_image(device, VkImageInfo { format: VK_DEPTH, w, h, usage: 0x20 }, 0, mut deep.image), "make depth")?
+    vk_check(Vulkan.create_image(device, about, 0, mut one.image), "make what it takes to draw")?
     let wants: VkNeeds = VkNeeds {}
-    Vulkan.image_needs(device, deep.image, mut wants)
-    vk_memory(chip, device, wants, 1, mut deep.memory)?
-    vk_check(Vulkan.bind_image(device, deep.image, deep.memory, 0), "put depth in memory")?
-    vk_check(Vulkan.create_view(device, VkViewInfo { image: deep.image, format: VK_DEPTH, aspect: 2 }, 0, mut deep.view), "look at depth")?
+    Vulkan.image_needs(device, one.image, mut wants)
+    vk_memory(chip, device, wants, 1, mut one.memory)?
+    vk_check(Vulkan.bind_image(device, one.image, one.memory, 0), "put that in memory")?
+    vk_check(Vulkan.create_view(device, VkViewInfo { image: one.image, format: about.format, aspect }, 0, mut one.view), "look at that")?
+}
+
+/// Puts the views together that a pass draws on, in the order that `vk_say_pass` has them. `deep` and `many` are 0 where there are none.
+priv fn vk_new_framebuffer(base: VkBase, pass: u64, view: u64, deep: u64, many: u64, w: u32, h: u32, mut framebuffer: u64) -> i32 needs { Vulkan } {
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
+    let all: [u64; 3] = [if many != 0 { many } else { view }, 0, 0]
+    let count: u64 = 1
+    if deep != 0 { all[count] = deep; count += 1 }
+    if many != 0 { all[count] = view; count += 1 }
+    Vulkan.create_framebuffer(base.device, VkFramebufferInfo { pass, count: count.to_u32(), views: Vulkan.put_words(base.room, all, 24), w, h }, 0, mut framebuffer)
 }
 
 pub fn VkTarget.close(move t: VkTarget) needs { Vulkan } {
-    let VkTarget { base, deep, image, image_memory, view, framebuffer, buffer, buffer_memory, .. } = move t
+    let VkTarget { base, deep, many, image, image_memory, view, framebuffer, buffer, buffer_memory, .. } = move t
     if !(std.os.target() is .Linux | .Windows) { return }
     Vulkan.destroy_framebuffer(base.device, framebuffer, 0)
     vk_drop_picture(base.device, deep)
+    vk_drop_picture(base.device, many)
     Vulkan.destroy_view(base.device, view, 0)
     Vulkan.destroy_image(base.device, image, 0)
     Vulkan.free_memory(base.device, image_memory, 0)
@@ -945,7 +970,7 @@ pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: 
     let view: u64 = Vulkan.put_ints(room + 256, [22u32, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0], 48)
     // Filled, from both sides, with lines 1 wide, which has to be said also without lines.
     let fill: u64 = Vulkan.put_ints(room + 320, [23u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3f800000, 0], 64)
-    let samples: u64 = Vulkan.put_ints(room + 384, [24u32, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], 48)
+    let samples: u64 = Vulkan.put_ints(room + 384, [24u32, 0, 0, 0, 0, if how.smooth { SAMPLES.to_u32() } else { 1 }, 0, 0, 0, 0, 0, 0], 48)
     // How much of the new colour and of the old one is taken, and then the same for their alpha, which are added (0). All four
     // are drawn (15). 0 is nothing, 1 is all, 6 is as much as the new alpha says, and 7 is the rest.
     let (mixes, new, old, new_alpha, old_alpha): (u32, u32, u32, u32, u32) = match how.mix {
@@ -968,12 +993,12 @@ pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: 
     let deep: bool = how.depth is .Some(_)
     let depth: u64 = if deep { Vulkan.put_ints(room + 704, look, 104) } else { 0 }
     let (number, kind) = vk_drawn_on(format)
-    let pass: u64 = d.passes[vk_pass(kind, deep)]
+    let pass: u64 = d.passes[vk_pass(kind, deep, how.smooth)]
     let raw: u64 = 0
     let result: i32 = Vulkan.create_pipeline(device, 0, 1, VkPipelineInfo { stages, corners, shapes, view, fill, samples, depth, blend, changes, layout: d.base.layout, pass }, 0, mut raw)
     Vulkan.destroy_module(device, module, 0)
     vk_check(result, "compile the shaders")?
-    VkPipeline { raw, base: d.base, format: number, deep }
+    VkPipeline { raw, base: d.base, format: number, deep, smooth: how.smooth }
 }
 
 /// Puts `name` at `to`, with a 0 after it.
@@ -1001,7 +1026,7 @@ pub fn VkTarget.begin(mut t: VkTarget, clear: Color) -> VkFrame needs { Vulkan }
     let begun: i32 = vk_start(base, commands, t.pass, t.framebuffer, t.w, t.h, clear)
     if begun < 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]) }
     vk_check(begun, "begin a picture")?
-    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, format: VK_BGRA8, deep: t.deep.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared {} }
+    VkFrame { base, shown: VkShown {}, commands, image: t.image, buffer: t.buffer, format: VK_BGRA8, deep: t.deep.image != 0, smooth: t.many.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared {} }
 }
 
 /// Starts `commands` with a cleared picture. Below 0 if that didn't work.
@@ -1023,8 +1048,9 @@ priv fn vk_start(base: VkBase, commands: u64, pass: u64, framebuffer: u64, w: u3
 /// How many pixels the picture has. That is what to draw for: a window's `size` can have changed since `begin`.
 pub fn VkFrame.size(f: VkFrame) -> (u32, u32) { (f.w, f.h) }
 
-/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth if that has it.
-pub fn VkFrame.use_pipeline(mut f: VkFrame, p: VkPipeline) needs { Vulkan } requires p.format == f.format && p.deep == f.deep {
+/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth and smooth edges if that has
+/// them.
+pub fn VkFrame.use_pipeline(mut f: VkFrame, p: VkPipeline) needs { Vulkan } requires p.format == f.format && p.deep == f.deep && p.smooth == f.smooth {
     if !(std.os.target() is .Linux | .Windows) { return }
     Vulkan.use_pipeline(f.commands, 0, p.raw)
     f.ready = true

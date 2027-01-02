@@ -46,8 +46,8 @@ priv struct VkPicture { image: u64 = 0, memory: u64 = 0, view: u64 = 0, whole: u
 
 /// A picture that shaders read, and that can be drawn on first, as `pass` says. Release it with `close`, before its device,
 /// but not while a frame that uses it is unfinished. `deep` is only there if it was made with depth, to be drawn on, and
-/// `smaller` says whether it has smaller copies.
-pub linear struct VkTexture { priv pass: u64, priv picture: VkPicture, priv deep: VkPicture, priv rooms: VkRooms, priv w: u32, priv h: u32, priv format: TextureFormat, priv smaller: bool = false }
+/// so is `many`, for smooth edges. `smaller` says whether it has smaller copies.
+pub linear struct VkTexture { priv pass: u64, priv picture: VkPicture, priv deep: VkPicture, priv many: VkPicture = VkPicture {}, priv rooms: VkRooms, priv w: u32, priv h: u32, priv format: TextureFormat, priv smaller: bool = false }
 
 /// How many pictures a texture has: itself, and its smaller copies down to a single pixel.
 priv fn vk_levels(t: VkTexture) -> u32 {
@@ -109,18 +109,18 @@ pub fn VkDevice.texture_with_depth(d: VkDevice, w: u32, h: u32, format: TextureF
 /// The same, with all that can be chosen, such as smaller copies for where it's drawn small. Those are all 0 until the first
 /// `fill_smaller`.
 pub fn VkDevice.texture_with(d: VkDevice, w: u32, h: u32, format: TextureFormat, extra: Extra) -> VkTexture needs { Vulkan } fails { Error } {
-    if extra.depth && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a texture can't be $w by $h pixels" } }
     if std.os.target() is .Linux | .Windows && !vk_takes(d.chip, format, extra.smaller) { fail Error { what: "the graphics chip has no textures of ${texture_name(format)}" } }
     let kind: u64 = match format { .Bgra8Srgb => VK_LIGHT, .Rgba16Float => VK_BRIGHT, _ => VK_MEMORY }
-    let pass: u64 = d.passes[vk_pass(kind, extra.depth)]
+    let pass: u64 = d.passes[vk_pass(kind, extra.depth, extra.smooth)]
     let t: VkTexture = VkTexture { pass, picture: VkPicture {}, deep: VkPicture {}, rooms: vk_new_rooms(d), w, h, format, smaller: extra.smaller }
-    let why: str = try { vk_texture(d, mut t, extra.depth)?; "" } catch { Error { what } => what }
+    let why: str = try { vk_texture(d, mut t, extra)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }
     move t
 }
 
-priv fn vk_texture(d: VkDevice, mut t: VkTexture, depth: bool) needs { Vulkan } fails { Error } {
+priv fn vk_texture(d: VkDevice, mut t: VkTexture, extra: Extra) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
     let (device, room) = (t.rooms.base.device, t.rooms.base.room)
     let format: u32 = vk_format(t.format)
@@ -135,10 +135,10 @@ priv fn vk_texture(d: VkDevice, mut t: VkTexture, depth: bool) needs { Vulkan } 
     vk_check(Vulkan.bind_image(device, t.picture.image, t.picture.memory, 0), "put a texture in memory")?
     vk_check(Vulkan.create_view(device, VkViewInfo { image: t.picture.image, format, levels }, 0, mut t.picture.view), "look at a texture")?
     if t.format.is_drawable() {
-        if depth { vk_new_depth(t.rooms.chip, device, t.w, t.h, mut t.deep)? }
+        vk_new_scratch(t.rooms.chip, device, format, t.w, t.h, extra, mut t.deep, mut t.many)?
         if levels > 1 { vk_check(Vulkan.create_view(device, VkViewInfo { image: t.picture.image, format }, 0, mut t.picture.whole), "look at a texture")? }
-        let views: u64 = Vulkan.put_words(room, [if levels > 1 { t.picture.whole } else { t.picture.view }, t.deep.view], 16)
-        vk_check(Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: t.pass, count: if depth { 2 } else { 1 }, views, w: t.w, h: t.h }, 0, mut t.picture.framebuffer), "get a texture ready to draw on")?
+        let view: u64 = if levels > 1 { t.picture.whole } else { t.picture.view }
+        vk_check(vk_new_framebuffer(t.rooms.base, t.pass, view, t.deep.view, t.many.view, t.w, t.h, mut t.picture.framebuffer), "get a texture ready to draw on")?
     }
 
     // The picture and four ways to read for one set, and the picture and a buffer for the other.
@@ -157,12 +157,13 @@ priv fn vk_texture(d: VkDevice, mut t: VkTexture, depth: bool) needs { Vulkan } 
 }
 
 pub fn VkTexture.close(move t: VkTexture) needs { Vulkan } {
-    let (device, deep) = (t.rooms.base.device, t.deep)
+    let (device, deep, many) = (t.rooms.base.device, t.deep, t.many)
     vk_drop_picture(device, vk_only_picture(move t))
     vk_drop_picture(device, deep)
+    vk_drop_picture(device, many)
 }
 
-/// Waits until the chip is done, and lets go of all but the picture and its depth.
+/// Waits until the chip is done, and lets go of all but the picture and what it takes to draw on it.
 priv fn vk_only_picture(move t: VkTexture) -> VkPicture needs { Vulkan } {
     let VkTexture { picture, rooms, .. } = move t
     vk_close_rooms(rooms)
@@ -201,7 +202,7 @@ pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan
     vk_check(vk_start(base, room.commands, t.pass, t.picture.framebuffer, t.w, t.h, clear), "begin a picture")?
     // From here on the room is taken, until the chip has drawn this.
     vk_set_word(vk_trip_at(room.pools), VK_LATER)
-    VkFrame { base, shown: VkShown {}, commands: room.commands, image: t.picture.image, buffer: 0, format: vk_format(t.format), deep: t.deep.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared { pools: room.pools } }
+    VkFrame { base, shown: VkShown {}, commands: room.commands, image: t.picture.image, buffer: 0, format: vk_format(t.format), deep: t.deep.image != 0, smooth: t.many.image != 0, w: t.w, h: t.h, ready: false, shared: VkShared { pools: room.pools } }
 }
 
 /// Has the chip draw on a texture, in turn with what reads it. `pools` are those of the frame.

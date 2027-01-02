@@ -18,7 +18,7 @@ priv linear struct MacWindow { surface: Surface, window: Window }
 priv fn no_rooms() -> Rooms { Rooms { device: 0, line: Line {}, raw: [0; 3], sizes: [0; 3], users: [0; 3] } }
 priv fn no_vk_rooms() -> VkRooms { VkRooms { base: VkBase {}, chip: 0, all: [] } }
 priv fn no_device() -> Device { Device { raw: 0, line: Line {} } }
-priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 10], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
+priv fn no_vk_device() -> VkDevice { VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 20], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase {} } }
 priv fn no_shaders() -> Shaders { Shaders { raw: 0 } }
 priv fn no_pipeline() -> Pipeline { Pipeline { raw: 0, depth: 0, format: 0 } }
 priv fn no_vk_pipeline() -> VkPipeline { VkPipeline { raw: 0, base: VkBase {}, format: 0, deep: false } }
@@ -72,7 +72,7 @@ priv fn is_deep(deep: Vec<Vec<u8>>, name: str) -> bool {
 
 priv fn open_mac_surface(d: Device, showing: Showing) -> Surface needs { Mac } fails { Error } {
     let format: Format = if showing.bright { .Rgba16Float } else { .Bgra8 }
-    if showing.depth { d.surface_with_depth(format)? } else { d.surface(format)? }
+    d.surface_with(format, Extra { depth: showing.depth, smooth: showing.smooth })?
 }
 priv fn open_mac_window(d: Device, title: str, w: u32, h: u32, showing: Showing) -> MacWindow needs { Mac } fails { Error } {
     let surface = open_mac_surface(d, showing)?
@@ -107,7 +107,7 @@ priv const FLOATS_AT: u64 = 4
 pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice, priv web: WebDevice = WebDevice {} }
 /// Shaders that have been read. Release them with `close`. Pipelines go on without them.
 pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [], priv web: u32 = 0 }
-/// How to draw: a vertex and a fragment shader, for one format, and for frames with depth or without. Release it with `close`.
+/// How to draw: a vertex and a fragment shader, for one format, and for frames with depth and smooth edges or without. Release it with `close`.
 pub linear struct Pipeline { priv mac: ferritin.Pipeline, priv vk: ferritin.VkPipeline, priv web: WebPipeline = WebPipeline {} }
 /// Memory that shaders read. Release it with `close`, but not while a frame that uses it is unfinished.
 pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer, priv web: WebBuffer = WebBuffer {} }
@@ -433,16 +433,19 @@ pub fn Texture.fill_smaller(mut t: Texture) needs { Chip } fails { ferritin.Erro
 
 /// Makes a picture in memory to draw on, up to `most_pixels` wide and high, of the format `Bgra8`.
 pub fn Device.target(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
-    if std.os.target() is .Wasm { return Target { mac: ferritin.no_target(), vk: ferritin.no_vk_target(), w, h, web: d.web.target(w, h, false)? } }
-    if ferritin.with_vulkan() { return Target { mac: ferritin.no_target(), vk: d.vk.target(w, h)?, w, h } }
-    Target { mac: d.mac.target(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
+    d.target_with(w, h, ferritin.Extra {})?
 }
 
 /// The same with depth, as `window_with_depth` has it. Only the colours can be read back.
 pub fn Device.target_with_depth(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
-    if std.os.target() is .Wasm { return Target { mac: ferritin.no_target(), vk: ferritin.no_vk_target(), w, h, web: d.web.target(w, h, true)? } }
-    if ferritin.with_vulkan() { return Target { mac: ferritin.no_target(), vk: d.vk.target_with_depth(w, h)?, w, h } }
-    Target { mac: d.mac.target_with_depth(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
+    d.target_with(w, h, ferritin.Extra { depth: true })?
+}
+
+/// The same, with all that can be chosen, such as smooth edges. It can't have smaller copies, as no shader reads it.
+pub fn Device.target_with(d: Device, w: u32, h: u32, extra: ferritin.Extra) -> Target needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Target { mac: ferritin.no_target(), vk: ferritin.no_vk_target(), w, h, web: d.web.target(w, h, extra)? } }
+    if ferritin.with_vulkan() { return Target { mac: ferritin.no_target(), vk: d.vk.target_with(w, h, extra)?, w, h } }
+    Target { mac: d.mac.target_with(w, h, .Bgra8, extra)?, vk: ferritin.no_vk_target(), w, h }
 }
 
 pub fn Target.close(move t: Target) needs { Chip } {
@@ -676,7 +679,8 @@ priv fn on_web(web: WebFrame) -> Frame { Frame { mac: ferritin.no_frame(), vk: f
 /// How many pixels the picture has.
 pub fn Frame.size(f: Frame) -> (u32, u32) { (f.w, f.h) }
 
-/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth if that has it.
+/// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth and smooth edges if that has
+/// them.
 pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Chip } {
     if std.os.target() is .Wasm { f.web.use_pipeline(p.web) } else if ferritin.with_vulkan() { f.vk.use_pipeline(p.vk) } else { f.mac.use_pipeline(p.mac) }
     f.ready = true

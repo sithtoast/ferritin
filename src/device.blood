@@ -44,7 +44,12 @@ pub struct How {
     pub mix: Mix = .Replace
     /// With this it's for frames with depth, and without it for others.
     pub depth: Option<Depth> = .None
+    /// With this it's for frames with smooth edges, and without it for others. `Extra` and `Showing` say what those are.
+    pub smooth: bool = false
 }
+
+/// How many places of each pixel are looked at for smooth edges. Every chip has that many, and browsers have no other.
+priv const SAMPLES: u64 = 4
 
 /// What draws, for choosing among several. macOS has one that is `Shared`.
 @derive(Copy, Eq, Show)
@@ -80,7 +85,7 @@ pub linear struct Shaders { priv raw: u64 }
 /// How to draw: a vertex and a fragment shader, for one format. Release it with `close`.
 ///
 /// `depth` is Metal's object for that, or 0 if it's for frames without depth.
-pub linear struct Pipeline { priv raw: u64, priv depth: u64, priv format: u64 }
+pub linear struct Pipeline { priv raw: u64, priv depth: u64, priv format: u64, priv smooth: bool = false }
 
 /// Finds the graphics chip.
 pub fn open() -> Device needs { Mac } fails { Error } {
@@ -149,6 +154,7 @@ pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, f
     let _ = tell(color, c"setPixelFormat:", format_number(format))
     set_mix(color, how.mix)
     if how.depth is .Some(_) { let _ = tell(about, c"setDepthAttachmentPixelFormat:", DEPTH_FORMAT) }
+    if how.smooth { let _ = tell(about, c"setRasterSampleCount:", SAMPLES) }
     let error: u64 = 0
     let raw: u64 = Mac.send_error(d.raw, Mac.selector(c"newRenderPipelineStateWithDescriptor:error:"), about, mut error)
     let why: str = if raw == 0 { reason(error) } else { "" }
@@ -159,7 +165,7 @@ pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, f
     if raw == 0 { fail Error { what: "Metal refused the pipeline: $why" } }
     let state: u64 = if how.depth is .Some(by) { depth_state(d, by) } else { 0 }
     if how.depth is .Some(_) && state == 0 { release(raw); fail Error { what: "Metal didn't take how to go by depth" } }
-    Pipeline { raw, depth: state, format: format_number(format) }
+    Pipeline { raw, depth: state, format: format_number(format), smooth: how.smooth }
 }
 
 pub fn Pipeline.close(move p: Pipeline) needs { Mac } { let Pipeline { raw, depth, .. } = move p; release(raw); release(depth) }

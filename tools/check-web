@@ -10,7 +10,7 @@ and this ends with what came of it. It needs LLVM's wasm-ld, and a browser with 
 import http.server, json, pathlib, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
-FILES = ['any_tests', 'any_deep_tests', 'any_smaller_tests', 'any_shading_tests']
+FILES = ['any_tests', 'any_deep_tests', 'any_smaller_tests', 'any_shading_tests', 'any_smooth_tests']
 # What those tests use of others.
 HELPERS = {'vulkan_tests': ['vk_pixel'], 'vulkan_buffer_tests': ['vk_block'], 'ferritin_tests': ['close_to', 'dots', 'is_near']}
 # What a page can't have, and why.
