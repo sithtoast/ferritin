@@ -261,7 +261,7 @@ frame.draw_indexed_many(sides, 0, 36, 10_000)
 
 ### Kernels
 
-The chip can also compute without drawing. A kernel is a function that runs as many times as you say, many at once, and writes to buffers:
+The chip can also compute without drawing. A kernel is a function that runs as many times as you say, many at once, and writes to buffers and textures:
 
 ```blood
 let kernel = device.kernel(shaders, "fall")?
@@ -275,11 +275,14 @@ work.finish()
 ```
 
 - The kernel gets the number of each run, from 0 on, as its `[[thread_position_in_grid]]`. Here it's a `uint`: `kernel void fall(uint id [[thread_position_in_grid]], device Grain *all [[buffer(0)]])`.
+- `work.run_over(960, 720)` runs it once for each pixel of a picture of that size, say. Then the number is a `uint2`, and says where that is.
+- It can write to a texture that was made with `texture_with` and `Extra { kernels: true }`, and that it takes as `texture2d<float, access::write>`. `out.write(color, id)` does so. It can't read that one at the same time, so a blur goes from one texture to another and back: [the blur](examples/shared/src/blur.blood) is two runs, along the rows and along the columns. `blood build ferritin.examples.any_blur.main -o blur` builds it.
 - Nobody knows which comes first, so none should read or write what another one writes. The next `run` starts when all are done, and sees what they wrote.
 - Work goes in turn with writing and drawing, when it's finished. A frame that's finished after it draws what the kernel made, and nothing has to go through the processor in between.
 - `buffer.read_floats(at, count)`, `read_indices` and `read` bring back what's in a buffer. They wait until the chip is done, so a program that draws should seldom do that.
 - With [`ferritin.any`](#macos-windows-and-linux), the same kernel runs with Metal, Vulkan and WebGPU. [The dust](examples/shared/src/dust.blood) is a million grains that fall towards the mouse: `blood build ferritin.examples.any_dust.main -o dust`.
-- On Windows, kernels pass their tests on an AMD Radeon RX 7900 XTX and on Intel's graphics, where the dust keeps up with a screen of 120 Hz. NVIDIA wasn't tried.
+- On Windows, kernels pass their tests on an AMD Radeon RX 7900 XTX and on Intel's graphics, where the dust and the blur keep up with a screen of 120 Hz. NVIDIA wasn't tried, and on Linux only Vulkan that draws with the processor.
+- With `ferritin.any`, Vulkan and browsers, kernels only write to textures of `Rgba16Float`, which is what all of them have to take, at places 0 to 3. With Metal alone they write to all but `Bgra8Srgb`.
 
 ### Depth
 
@@ -417,12 +420,12 @@ What's different there:
 - The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
 - There are no settings and no files, and Ferritin plays no sound anywhere.
 
-On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. Linux and phones weren't tried. On Linux, Chrome only has WebGPU turned on with some Intel and NVIDIA chips, and Firefox only in Nightly: [the page](web/index.html) says how to turn it on with others. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+On a Mac, the tests pass in Chromium, Firefox 162 and Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. So does the blur in Chromium, and in Edge and Firefox on Windows. Firefox on Windows refused three tests of kernels that write to textures. That was fixed, and they pass in Firefox on a Mac, but weren't run again on Windows. Linux and phones weren't tried. On Linux, Chrome only has WebGPU turned on with some Intel and NVIDIA chips, and Firefox only in Nightly: [the page](web/index.html) says how to turn it on with others. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
 
 ## What it can't do yet
 
 - Read the depth back.
-- Write to textures in a kernel that `compile_once` takes, or count in two directions there. With Metal alone, a kernel can do all that Metal does, but always gets one number, and `set_texture` only hands it textures to read.
+- Count in three directions, or read and write the same texture in a kernel that `compile_once` takes. Nor do those have `atomic_uint` or `threadgroup`.
 - Fill smaller copies with pictures of your own. `fill_smaller` always makes them from the whole picture, as averages, and real ones only with sides that are powers of two.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.

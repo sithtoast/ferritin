@@ -7,3 +7,4 @@ namespace ferritin.web.examples
 @export("smoke") pub fn smoke() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.smoke.run() } }
 @export("glow") pub fn glow() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.glow.run() } }
 @export("dust") pub fn dust() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.dust.run() } }
+@export("blur") pub fn blur() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.blur.run() } }

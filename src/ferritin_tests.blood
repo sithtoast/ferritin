@@ -1617,3 +1617,38 @@ test "a kernel writes to a buffer, in turn with writing, and it can be read back
         assert past.contains("don't fit")
     }
 }
+
+test "a kernel counts in two directions, and writes to a texture of a format that only Metal takes for this" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile("#include <metal_stdlib>
+using namespace metal;
+kernel void fill(uint2 id [[thread_position_in_grid]], uint2 n [[threads_per_grid]], texture2d<float, access::write> to [[texture(0)]]) { to.write(float4(float2(id), float2(n)) / 255, id); }
+kernel void look(uint2 id [[thread_position_in_grid]], texture2d<float> from [[texture(0)]], device uint *out [[buffer(0)]]) { out[id.y * 9 + id.x] = pack_float_to_unorm4x8(from.read(id)); }")?
+        defer s.close()
+        let (fill, look) = (d.kernel(s, "fill")?, d.kernel(s, "look")?)
+        defer fill.close()
+        defer look.close()
+        let t = d.texture_with(9, 10, .Bgra8, Extra { kernels: true })?
+        defer t.close()
+        let out = d.buffer(360)?
+        defer out.close()
+        t.write_colors(Vec.filled(90, 0xffff_ffffu32))?
+        let w = d.begin_work()?
+        w.use_kernel(fill)
+        w.set_texture(0, t)
+        w.run_over(9, 9)
+        w.run_over(0, 9)
+        w.run_over(9, 0)
+        w.use_kernel(look)
+        w.set_buffer(0, out, 0)
+        w.run_over(9, 10)
+        w.finish()
+        let all: Vec<u32> = out.read_indices(0, 90)?
+        for y in 0u32..10 { for x in 0u32..9 { assert all[(y * 9 + x).to_u64()] == (if y == 9 { 0xffff_ffffu32 } else { x | y << 8 | 0x0909_0000 }) } }
+        let why: str = try { d.texture_with(4, 4, .Bgra8Srgb, Extra { kernels: true })?.close(); "" } catch { e => e.what }
+        assert why.starts_with("kernels can't write to a texture of ")
+    }
+}

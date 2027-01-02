@@ -830,6 +830,7 @@ pub fn VkDevice.target_with_depth(d: VkDevice, w: u32, h: u32) -> VkTarget needs
 /// The same, with all that can be chosen, such as smooth edges. It can't have smaller copies, as no shader reads it.
 pub fn VkDevice.target_with(d: VkDevice, w: u32, h: u32, extra: Extra) -> VkTarget needs { Vulkan } fails { Error } {
     if extra.smaller { fail Error { what: "only a texture can have smaller copies" } }
+    if extra.kernels { fail Error { what: "kernels can only write to a texture" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a picture can't be $w by $h pixels" } }
     let t: VkTarget = VkTarget { base: d.base, pass: d.passes[vk_pass(VK_MEMORY, extra.depth, extra.smooth)], deep: VkPicture {}, image: 0, image_memory: 0, view: 0, framebuffer: 0, buffer: 0, buffer_memory: 0, at: 0, w, h }
     let why: str = try { vk_target(d.chip, mut t, extra)?; "" } catch { Error { what } => what }

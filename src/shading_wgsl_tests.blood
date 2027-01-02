@@ -61,3 +61,41 @@ fragment float4 other(Flat in [[stage_in]]) { return in.x; }
     let why: str = try { wgsl(source)? } catch { e => e.what }
     assert why == "what goes from the corners to the pixels with one name has to be [[flat]] for all fragment functions or for none, in a browser"
 }
+
+test "kernels that write to textures and count in two directions become WGSL" {
+    let code: str = wgsl("
+        static void put(texture2d<float, access::write> to, uint2 at) { to.write(float4(1), at); }
+        kernel void fill(uint2 id [[thread_position_in_grid]], texture2d<float> from [[texture(0)]], texture2d<float, access::write> to [[texture(3)]]) { if (id.x < to.get_width()) put(to, id); }
+        kernel void row(uint id [[thread_position_in_grid]], texture2d<float, access::write> to [[texture(0)]]) { to.write(float4(1), uint2(id, 0)); }
+    ")?
+    let missing: str = ""
+    for part in [
+        "@binding(8) var ", ": texture_2d<f32>;", "@binding(11) var ", ": texture_storage_2d<rgba16float, write>", "textureStore(v", "textureDimensions(v",
+        "@compute @workgroup_size(8, 8) fn main_fill(", "@compute @workgroup_size(64) fn main_row(",
+    ] { if !code.contains(part) { missing.push("$part; ") } }
+    assert missing == ""
+}
+
+test "no function is handed a texture to write to, which Firefox refuses" {
+    let code: str = wgsl("
+        typedef texture2d<float, access::write> Sheet;
+        static uint wide(Sheet to) { return to.get_width(); }
+        static void put(Sheet to, device uint *notes, Sheet other, uint2 at) { notes[0] = wide(other); to.write(float4(1), at); }
+        static void unused(Sheet to) { to.write(float4(1), uint2(0)); }
+        kernel void a(Sheet one [[texture(0)]], Sheet other [[texture(1)]], device uint *notes [[buffer(0)]]) { put(one, notes, other, uint2(0)); put(other, notes, one, uint2(1)); put(one, notes, other, uint2(2)); }
+        kernel void b(Sheet one [[texture(0)]]) { one.write(float4(wide(one)), uint2(3)); }
+    ")?
+    // Each texture is there once, where it's declared.
+    assert code.split("texture_storage_2d<").len() == 3
+    // `put` and `wide` are there twice each, and `unused` isn't.
+    assert code.split("\nfn f").len() == 5
+}
+
+test "what kernels take is known" {
+    let Once { kernels, .. } = made_once("
+        kernel void every(uint2 id [[thread_position_in_grid]], device float *a [[buffer(0)]], const device float *b [[buffer(3)]], texture2d<float> c [[texture(7)]], texture2d<float, access::write> d [[texture(2)]]) {}
+        kernel void none() {}
+        kernel void row(uint n [[threads_per_grid]], texture2d<float, access::read> c [[texture(0)]]) {}
+    ")?
+    assert kernels == [("every", IS_KNOWN | COUNTS_IN_TWO | 0x4_8019), ("none", IS_KNOWN), ("row", IS_KNOWN | 0x100)]
+}

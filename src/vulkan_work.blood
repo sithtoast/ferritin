@@ -4,6 +4,8 @@
 /// those, at byte 112, are two whole numbers: how many times it should run, and how many of those are in a row. Vulkan only
 /// runs whole groups, which are `GROUP_OF` times here, and takes no more than `MOST_GROUPS` in one direction. So a kernel works out its own
 /// number, as `gl_GlobalInvocationID.y * row + gl_GlobalInvocationID.x`, and does nothing if that isn't below the first.
+///
+/// With `run_over` they are how wide and high all of it is, groups are `GROUP_SIDE` both ways, and a kernel does nothing if it's outside.
 namespace ferritin
 
 /// The most numbers that `VkWork.set_floats` takes.
@@ -16,15 +18,18 @@ priv const VK_MOST_WORKS: u64 = 8
 priv struct VkKernelInfo { s: u32 = 29, next: u64 = 0, flags: u32 = 0, gap: u32 = 0, stage_s: u32 = 18, stage_next: u64 = 0, stage_flags: u32 = 0, stage: u32 = 32, module: u64, name: u64, special: u64 = 0, layout: u64, base: u64 = 0, index: i32 = -1 }
 
 /// A kernel, ready to run. Release it with `close`, but not while work that uses it is unfinished.
-pub linear struct VkKernel { priv raw: u64, priv base: VkBase }
+/// `writes` has a bit for each texture that it writes to.
+pub linear struct VkKernel { priv raw: u64, priv base: VkBase, priv writes: u32 = 0 }
 /// Work while it's being put together. It has to end with `finish`.
 ///
 /// `frame` draws nothing: it only has what shaders are handed. `ran` is whether a kernel has run already, and the next has to wait for it.
-pub linear struct VkWork { priv frame: VkFrame, priv ran: bool = false }
+/// `writes` is that of its kernel, and `images` are the textures at those places that kernels can write to.
+pub linear struct VkWork { priv frame: VkFrame, priv ran: bool = false, priv writes: u32 = 0, priv images: [u64; 4] = [0; 4] }
 
 /// Gets the kernel function called `name` of this SPIR-V ready. It has to be valid, as with `pipeline`, and to have groups of `GROUP_OF`, 1
-/// and 1.
-pub fn VkDevice.kernel(d: VkDevice, spirv: [u32], name: str) -> VkKernel needs { Vulkan } fails { Error } {
+/// and 1, or for `run_over` of `GROUP_SIDE`, `GROUP_SIDE` and 1. If it writes to textures, `writes` says to which: 1 for texture 0, 2 for texture 1, 4
+/// for texture 2, 8 for texture 3, or the sum of several.
+pub fn VkDevice.kernel(d: VkDevice, spirv: [u32], name: str, writes: u32 = 0) -> VkKernel needs { Vulkan } fails { Error } requires writes < 16 {
     if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
     if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
     if !vk_has(spirv, 5, name) { fail Error { what: "there is no kernel called $name" } }
@@ -35,11 +40,11 @@ pub fn VkDevice.kernel(d: VkDevice, spirv: [u32], name: str) -> VkKernel needs {
     let result: i32 = Vulkan.create_kernel(base.device, 0, 1, VkKernelInfo { module, name: vk_name(base.room, name), layout: base.layout }, 0, mut raw)
     Vulkan.destroy_module(base.device, module, 0)
     vk_check(result, "compile the kernel")?
-    VkKernel { raw, base }
+    VkKernel { raw, base, writes }
 }
 
 pub fn VkKernel.close(move k: VkKernel) needs { Vulkan } {
-    let VkKernel { raw, base } = move k
+    let VkKernel { raw, base, .. } = move k
     if !(std.os.target() is .Linux | .Windows) { return }
     // The chip can still be running it.
     let _ = Vulkan.wait(base.queue)
@@ -90,6 +95,7 @@ pub fn VkWork.use_kernel(mut w: VkWork, k: VkKernel) needs { Vulkan } {
     if !(std.os.target() is .Linux | .Windows) { return }
     Vulkan.use_pipeline(w.frame.commands, 1, k.raw)
     w.frame.ready = true
+    w.writes = k.writes
 }
 
 /// Hands `floats` to the kernel, as its push constants. They are copied, and there can be `VK_MOST_WORK_FLOATS` of them.
@@ -99,18 +105,50 @@ pub fn VkWork.set_floats(mut w: VkWork, floats: [f32]) needs { Vulkan } requires
 /// and can't be given the same at two places.
 pub fn VkWork.set_buffer(mut w: VkWork, index: u64, b: VkBuffer) needs { Vulkan } requires index < VK_MOST_BUFFERS { w.frame.set_buffer(index, b) }
 
-/// Hands a texture to the kernel, to be read, where the shaders of a frame find it.
-pub fn VkWork.set_texture(mut w: VkWork, index: u64, t: VkTexture) needs { Vulkan } requires index < VK_MOST_TEXTURES { w.frame.set_texture(index, t) }
+/// Hands a texture to the kernel, to be read, where the shaders of a frame find it, or to be written, as the start of `vulkan_texture.blood`
+/// says. For that it has to be made with `Extra { kernels: true }`, and can't be at two places.
+pub fn VkWork.set_texture(mut w: VkWork, index: u64, t: VkTexture) needs { Vulkan } requires index < VK_MOST_TEXTURES {
+    if index < 4 { w.images[index] = if t.kernels { t.picture.image } else { 0 } }
+    w.frame.set_texture(index, t)
+}
 
-/// Runs the kernel `count` times. Needs a kernel. The chip does many of them at once, in any order, so none should read or write what
+/// Is there a texture wherever the kernel writes to one?
+priv fn has_its_images(writes: u32, all: [u64; 4]) -> bool {
+    (writes & 1 == 0 || all[0] != 0) && (writes & 2 == 0 || all[1] != 0) && (writes & 4 == 0 || all[2] != 0) && (writes & 8 == 0 || all[3] != 0)
+}
+
+/// Runs the kernel `count` times. Needs a kernel, and the textures that it writes to. The chip does many of them at once, in any order, so none should read or write what
 /// another one writes. The next `run` starts when all are done, and sees what they wrote.
-pub fn VkWork.run(mut w: VkWork, count: u64) needs { Vulkan } requires w.frame.ready && count <= ferritin.any.MOST_RUN {
-    if !(std.os.target() is .Linux | .Windows) || count == 0 || !vk_share(mut w.frame) { return }
+pub fn VkWork.run(mut w: VkWork, count: u64) needs { Vulkan } requires w.frame.ready && count <= ferritin.any.MOST_RUN && has_its_images(w.writes, w.images) {
+    if count == 0 { return }
+    let (wide, rows) = groups_for(count)
+    w.run_groups(count.to_u32(), wide * GROUP_OF, wide, rows)
+}
+
+/// The same in two directions: once for each pixel of a picture that is `wide` by `high`, say. Both are up to `ferritin.any.MOST_SIDE`, and it's up
+/// to `ferritin.any.MOST_RUN` times.
+pub fn VkWork.run_over(mut w: VkWork, wide: u64, high: u64) needs { Vulkan }
+    requires w.frame.ready && wide <= ferritin.any.MOST_SIDE && high <= ferritin.any.MOST_SIDE && wide * high <= ferritin.any.MOST_RUN && has_its_images(w.writes, w.images)
+{
+    if wide == 0 || high == 0 { return }
+    w.run_groups(wide.to_u32(), high.to_u32(), groups_along(wide), groups_along(high))
+}
+
+/// Runs so many groups of it, which find the numbers `a` and `b`.
+priv fn VkWork.run_groups(mut w: VkWork, a: u32, b: u32, wide: u32, rows: u32) needs { Vulkan } {
+    if !(std.os.target() is .Linux | .Windows) || !vk_share(mut w.frame) { return }
     let commands: u64 = w.frame.commands
     if w.ran { Vulkan.barrier(commands, 0x800, 0x800, 0, 1, VkBarrier { wrote: 0x40, reads: 0x60 }, 0, 0, 0, 0) }
-    let (wide, rows) = groups_for(count)
-    Vulkan.push_ints(commands, w.frame.base.layout, VK_SHADERS, (VK_MOST_WORK_FLOATS * 4).to_u32(), 8, [count.to_u32(), wide * GROUP_OF])
+    // What it writes to goes from the way that's best to read (5) to the one that's fit for everything (1), once nobody (0x888) reads it any more, and
+    // back for all that read it later (0x20).
+    for i in 0..4u64 {
+        if w.writes >> i.to_u32() & 1 != 0 { Vulkan.turn_image(commands, 0x888, 0x800, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x40, from: 5, to: 1, image: w.images[i] }) }
+    }
+    Vulkan.push_ints(commands, w.frame.base.layout, VK_SHADERS, (VK_MOST_WORK_FLOATS * 4).to_u32(), 8, [a, b])
     Vulkan.run(commands, wide, rows, 1)
+    for i in 0..4u64 {
+        if w.writes >> i.to_u32() & 1 != 0 { Vulkan.turn_image(commands, 0x800, 0x888, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x40, reads: 0x20, from: 1, to: 5, image: w.images[i] }) }
+    }
     w.ran = true
 }
 

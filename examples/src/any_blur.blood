@@ -1,0 +1,8 @@
+/// Lights at night that are only sharp around the mouse, blurred by a kernel that writes to a texture, once for macOS, Windows and browsers,
+/// with the same shaders. Turn the wheel for more or less of it. Escape closes the window, and so does `FERRITIN_SECONDS=3` after that
+/// long.
+namespace ferritin.examples.any_blur
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { ferritin.any.Chip } { ferritin.examples.shared.blur.run() }
+}

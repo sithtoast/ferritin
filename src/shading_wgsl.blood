@@ -29,7 +29,8 @@ priv struct Inside { loops: bool, other: u32, after: u32, hidden: bool }
 
 /// A shader: whether it's a vertex function (0), a fragment function (4) or a kernel (5), its number, its name, and the variables that go
 /// in and out.
-priv struct Entry { stage: u32, id: u32, name: str, outside: Vec<u32> }
+/// `two` is that a kernel counts in two directions.
+priv struct Entry { stage: u32, id: u32, name: str, outside: Vec<u32>, two: bool = false }
 
 priv struct Writer {
     words: Vec<u32>
@@ -56,7 +57,7 @@ priv struct Writer {
 /// graphics chip, and works on every system.
 ///
 /// A shader called `name` is `main_name` there. Everything is in group 0: buffer `i` at binding `i`, as words that only a kernel can write, what
-/// `set_floats` hands over at 4, as 32 words that are uniform, texture `i` at 8 + `i`, and the four samplers that `compile` lists at 16 to 19.
+/// `set_floats` hands over at 4, as 32 words that are uniform, texture `i` at 8 + `i`, also if a kernel writes to it, and the four samplers that `compile` lists at 16 to 19.
 pub fn wgsl(source: str) -> str fails { ferritin.Error } { wgsl_of(spirv(source)?)? }
 /// The same of SPIR-V that `spirv` has made already.
 pub fn wgsl_from(move words: Vec<u32>) -> str fails { ferritin.Error } { wgsl_of(move words)? }
@@ -110,9 +111,13 @@ priv fn letter(c: u8) -> str {
 /// The types, what never changes, and what shaders are handed.
 priv fn Writer.before_functions(mut w: Writer, which: u32, at: u64, end: u64) fails { ferritin.Error } {
     match which {
-        // What the module needs, and ways to run that WGSL knows from the rest: how far a pixel is, where its corner is, and how many of a
-        // kernel are in a group, which is always the same.
-        11 | 14 | 16 | 17 | 33 => { return }
+        // What the module needs, and ways to run that WGSL knows from the rest: how far a pixel is, and where its corner is.
+        11 | 14 | 17 | 33 => { return }
+        // How many of a kernel are in a group: one of two ways.
+        16 => {
+            if w.words[at + 1] == 17 { for k in 0..w.entries.len() { if w.entries[k].id == w.words[at] { w.entries[k].two = w.words[at + 3] > 1 } } }
+            return
+        }
         15 => {
             let (name, rest): (str, u64) = w.text_at(at + 2)
             w.entries.push(Entry { stage: w.words[at], id: w.words[at + 1], name, outside: w.words[rest..end].to_vec() })
@@ -122,7 +127,8 @@ priv fn Writer.before_functions(mut w: Writer, which: u32, at: u64, end: u64) fa
             let (i, n): (u64, u32) = (w.id(at), if end > at + 2 { w.words[at + 2] } else { 0 })
             match w.words[at + 1] {
                 // Blocks, and how far what's in them is apart, which is always a word.
-                2 | 6 => {}
+                // Nor does it matter that a texture is never read, as its type says so.
+                2 | 6 | 25 => {}
                 11 => w.of[i].built_in = n
                 14 => w.of[i].flat = true
                 30 => w.of[i].location = n
@@ -166,7 +172,7 @@ priv fn Writer.type_text(mut w: Writer, i: u64, at: u64, end: u64) -> str fails 
         22 => "f32"
         23 => "vec$n<${w.names[t]}>"
         24 => "mat${n}x${w.of[t].n}<f32>"
-        25 => "texture_2d<f32>"
+        25 => if w.words[at + 6] == 2 { "texture_storage_2d<rgba16float, write>" } else { "texture_2d<f32>" }
         28 => { w.of[i].n = w.of[n.to_u64()].bits; "array<${w.names[t]}, ${w.of[i].n}u>" }
         30 => {
             w.parts[i] = w.words[at + 1..end].to_vec()
@@ -199,10 +205,11 @@ priv fn Writer.handed_over(mut w: Writer, i: u64, place: u32) {
         }
         PUSHED => w.outer.push("@group(0) @binding(4) var<uniform> v$i: array<vec4<u32>, 8>;\n")
         HANDED => {
-            let what: u32 = w.of[w.of[w.of[i].t.to_u64()].t.to_u64()].which
+            let of: u64 = w.of[w.of[i].t.to_u64()].t.to_u64()
+            let what: u32 = w.of[of].which
             if what == 26 { w.outer.push("@group(0) @binding(${binding + 15}) var v$i: sampler;\n") } else {
-                // As `Maker.texture_at` has it.
-                w.outer.push("@group(0) @binding(${8 + (if binding == 0 { set } else { 11 - set })}) var v$i: texture_2d<f32>;\n")
+                // As `Maker.texture_at` and `Maker.painted_at` have it.
+                w.outer.push("@group(0) @binding(${8 + (if binding == 1 { 11 - set } else { set })}) var v$i: ${w.names[of]};\n")
             }
         }
         _ => {}
@@ -295,6 +302,10 @@ priv fn Writer.in_function(mut w: Writer, which: u32, at: u64, end: u64) fails {
             let v: str = w.value(w.words[at + 1])
             w.say("${w.names[w.id(at)]} = $v;")
         }
+        99 => {
+            let (place, color): (str, str) = (w.value(w.words[at + 1]), w.value(w.words[at + 2]))
+            w.say("textureStore(${w.names[w.id(at)]}, $place, $color);")
+        }
         246 => {
             w.around.push(Inside { loops: true, other: w.words[at + 1], after: w.words[at], hidden: w.dead })
             w.opened("loop {")
@@ -327,7 +338,7 @@ priv fn Writer.opened(mut w: Writer, text: str) {
 /// How a function starts. What's in its ( ) follows.
 priv fn Writer.head(mut w: Writer, id: u32) {
     let .Some(k) = w.entry else { w.code.push("fn f$id("); return }
-    let (stage, name): (str, str) = (match w.entries[k].stage { 0 => "vertex", 4 => "fragment", _ => "compute @workgroup_size(${ferritin.GROUP_OF})" }, w.entries[k].name.clone())
+    let (stage, name): (str, str) = (match w.entries[k].stage { 0 => "vertex", 4 => "fragment", _ => if w.entries[k].two { "compute @workgroup_size(${ferritin.GROUP_SIDE}, ${ferritin.GROUP_SIDE})" } else { "compute @workgroup_size(${ferritin.GROUP_OF})" } }, w.entries[k].name.clone())
     let outs: Vec<str> = []
     let ins: Vec<str> = []
     for one in w.entries[k].outside.clone() {
@@ -461,7 +472,7 @@ priv fn Writer.makes(mut w: Writer, which: u32, at: u64, end: u64) fails { ferri
         87 => if args.len() == 2 { "textureSample(${listed(args)})" } else { "textureSampleBias(${args[0]}, ${args[1]}, ${args[3]})" }
         88 => "textureSampleLevel(${args[0]}, ${args[1]}, ${args[3]})"
         95 => "textureLoad(${args[0]}, ${args[1]}, ${args[3]})"
-        103 => "textureDimensions(${listed(args)})"
+        103 | 104 => "textureDimensions(${listed(args)})"
         106 => "textureNumLevels(${args[0]})"
         124 => "bitcast<$to>(${args[0]})"
         126 | 127 => "-${args[0]}"
@@ -513,6 +524,7 @@ priv fn sign_of(which: u32) -> str {
         134 | 135 | 136 => "/"
         137 | 140 => "%"
         164 | 170 | 180 => "=="
+        166 => "||"
         165 | 171 | 183 => "!="
         172 | 173 | 186 => ">"
         174 | 175 | 190 => ">="

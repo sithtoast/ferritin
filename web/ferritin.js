@@ -9,7 +9,7 @@ const MIXES = [undefined, blend('src-alpha', 'one-minus-src-alpha', 'one', 'one-
     blend('one', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'), blend('src-alpha', 'one', 'zero', 'one')]
 // The numbers of `set_floats` have a place of their own for each draw, and for each run of a kernel. WebGPU wants those 256 bytes apart.
 const PLACE = 256, PLACES = 256
-// Where a kernel finds how many times it should run, and how many are in a row: behind the 28 numbers of `Work.set_floats`.
+// Where a kernel finds how many times it should run, and how many are in a row, or how wide and high that is: behind the 28 numbers of `Work.set_floats`.
 const RUNS = 28
 // Draws a texture half as large, which WebGPU can't do by itself.
 const HALVE = `@group(0) @binding(0) var whole: texture_2d<f32>;
@@ -58,13 +58,15 @@ export async function run(url, name, canvas, say = console.log) {
     // A frame, or work, which is handed things in the same way.
     const started = (coder, pass, layout) => {
         open++
-        return keep({ coder, pass, layout, takes: 15, buffers: Array(4).fill(nothing.buffer), textures: Array(8).fill(nothing.view), here: [], used: 0, last: null, changed: true })
+        return keep({ coder, pass, layout, takes: 0xff0f, buffers: Array(4).fill(nothing.buffer), textures: Array(8).fill(nothing), here: [], used: 0, last: null, changed: true })
     }
-    // Where `ferritin.shading.wgsl` has everything, for shaders of these stages. `writes` has a bit for each buffer that they write to.
-    const places_for = (visibility, writes = 0) => {
-        const entries = [0, 1, 2, 3].map(binding => ({ binding, visibility, buffer: { type: writes >> binding & 1 ? 'storage' : 'read-only-storage' } }))
+    // Where `ferritin.shading.wgsl` has everything, for shaders of these stages. `takes` says what a kernel writes to: a bit for each buffer from 4 on,
+    // and for each of the first four textures from 16 on.
+    const paints = (takes, i) => takes >> 16 & 15 & 1 << i
+    const places_for = (visibility, takes = 0) => {
+        const entries = [0, 1, 2, 3].map(binding => ({ binding, visibility, buffer: { type: takes >> 4 + binding & 1 ? 'storage' : 'read-only-storage' } }))
         entries.push({ binding: 4, visibility, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 128 } })
-        for (let i = 0; i < 8; i++) entries.push({ binding: 8 + i, visibility, texture: {} })
+        for (let i = 0; i < 8; i++) entries.push({ binding: 8 + i, visibility, ...paints(takes, i) ? { storageTexture: { format: 'rgba16float' } } : { texture: {} } })
         for (let i = 0; i < 4; i++) entries.push({ binding: 16 + i, visibility, sampler: {} })
         const one = device.createBindGroupLayout({ entries })
         return { one, all: device.createPipelineLayout({ bindGroupLayouts: [one] }) }
@@ -84,7 +86,7 @@ export async function run(url, name, canvas, say = console.log) {
             // A kernel isn't given what it doesn't take, as it may be another one that it writes to.
             const entries = f.buffers.map((buffer, binding) => ({ binding, resource: { buffer: f.takes >> binding & 1 ? buffer : nothing.buffer } }))
             entries.push({ binding: 4, resource: { buffer: places[Math.floor((f.used - 1) / PLACES)], size: 128 } })
-            f.textures.forEach((resource, i) => entries.push({ binding: 8 + i, resource }))
+            f.textures.forEach(({ view, whole }, i) => entries.push({ binding: 8 + i, resource: paints(f.takes, i) ? whole : f.takes >> 8 + i & 1 ? view : nothing.view }))
             f.group = device.createBindGroup({ layout: f.layout, entries: entries.concat(samplers) })
             f.changed = false
         }
@@ -226,9 +228,9 @@ export async function run(url, name, canvas, say = console.log) {
 
         async kernel(shaders, at, n, takes) {
             const { code } = all[shaders], name = text(at, n)
-            if (!code.includes(`@compute @workgroup_size(64) fn main_${name}(`)) return wrong('there is no kernel called ' + name)
-            const { one, all: every } = places_for(GPUShaderStage.COMPUTE, takes >> 4)
-            try { return keep({ pipeline: await device.createComputePipelineAsync({ layout: every, compute: { module: fresh(code), entryPoint: 'main_' + name } }), layout: one, takes: takes & 15 }) } catch (e) { return wrong(e.message) }
+            if (!['64', '8, 8'].some(group => code.includes(`@compute @workgroup_size(${group}) fn main_${name}(`))) return wrong('there is no kernel called ' + name)
+            const { one, all: every } = places_for(GPUShaderStage.COMPUTE, takes)
+            try { return keep({ pipeline: await device.createComputePipelineAsync({ layout: every, compute: { module: fresh(code), entryPoint: 'main_' + name } }), layout: one, takes }) } catch (e) { return wrong(e.message) }
         },
         begin_work() {
             if (trouble) return 0
@@ -240,22 +242,23 @@ export async function run(url, name, canvas, say = console.log) {
             all[w].pass.setPipeline(pipeline)
             Object.assign(all[w], { layout, takes, changed: true })
         },
-        run(i, count, group, wide, rows) {
+        run(i, a, b, wide, rows) {
             // Each has a place of its own, with the numbers that were handed over last.
             const w = all[i]
             w.numbers = w.last ?? w.numbers
             w.last = w.numbers ?? []
             const pass = ready(w), from = (w.used - 1) % PLACES * PLACE / 4 + RUNS
-            new Uint32Array(w.here[w.here.length - 1].buffer).set([count, wide * group], from)
+            new Uint32Array(w.here[w.here.length - 1].buffer).set([a, b], from)
             pass.dispatchWorkgroups(wide, rows)
         },
 
-        texture(w, h, kind, depth, smaller, smooth, read) {
-            const format = FORMATS[kind], { TEXTURE_BINDING, COPY_DST, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage
-            const usage = TEXTURE_BINDING | COPY_DST | (kind < 3 || smaller ? RENDER_ATTACHMENT : 0) | (read ? COPY_SRC : 0)
+        texture(w, h, kind, depth, smaller, smooth, read, kernels) {
+            const format = FORMATS[kind], { TEXTURE_BINDING, COPY_DST, COPY_SRC, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
+            const usage = TEXTURE_BINDING | COPY_DST | (kind < 3 || smaller ? RENDER_ATTACHMENT : 0) | (read ? COPY_SRC : 0) | (kernels ? STORAGE_BINDING : 0)
             const mipLevelCount = smaller ? 32 - Math.clz32(Math.max(w, h)) : 1
             const one = device.createTexture({ size: [w, h], format, usage, mipLevelCount })
-            return keep({ one, view: one.createView(), deep: depth ? scratch(w, h, DEPTH, smooth) : undefined, many: smooth ? scratch(w, h, format, true) : undefined })
+            // A kernel writes to the whole picture, and not to its smaller copies.
+            return keep({ one, view: one.createView(), whole: kernels ? one.createView({ mipLevelCount: 1 }) : undefined, deep: depth ? scratch(w, h, DEPTH, smooth) : undefined, many: smooth ? scratch(w, h, format, true) : undefined })
         },
         put_bytes: put(1),
         put_shorts: put(2),
@@ -325,7 +328,7 @@ export async function run(url, name, canvas, say = console.log) {
         // A copy, as the program goes on with its memory.
         set_floats(f, at, n) { all[f].last = floats(at, n).slice() },
         set_buffer(f, index, one) { all[f].buffers[index] = all[one]; all[f].changed = true },
-        set_texture(f, index, one) { all[f].textures[index] = all[one].view; all[f].changed = true },
+        set_texture(f, index, one) { all[f].textures[index] = all[one]; all[f].changed = true },
         draw: (f, first, count, copies) => ready(all[f]).draw(count, copies, first),
         draw_indexed(f, indices, first, count, copies) {
             const pass = ready(all[f])
