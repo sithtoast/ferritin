@@ -1,7 +1,7 @@
 /// A triangle that turns, in a window. `FERRITIN_SECONDS=3` closes it after that long.
 namespace ferritin.examples.triangle
 
-pub const SHADERS: str = "
+priv const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float3 color; };

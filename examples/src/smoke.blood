@@ -1,58 +1,6 @@
 /// Smoke that can be seen through, and sparks that light it up, in a window. `FERRITIN_SECONDS=3` closes it after that long.
+/// Its shaders are in `examples/shared`, as they are the same everywhere.
 namespace ferritin.examples.smoke
-
-pub const SHADERS: str = "
-#include <metal_stdlib>
-using namespace metal;
-struct Corner { float4 at [[position]]; float2 on; float4 color; };
-// The number of the oldest, which begins again at 4096, how far the next one is on its way, how many there are, and how wide the picture is for its height.
-struct Look { float first, part, many, wide; };
-
-// Always the same number from 0 to 1 for the same two.
-static float chance(float n, float which) { return fract(sin(n * 12.9898 + which * 78.233) * 43758.5453); }
-
-// A square around `p`, for one that has a number of its own.
-static Corner square(uint i, float2 p, float size, float turn, float4 color, float wide) {
-    float2 on = float2(i == 1 || i == 3 || i == 4 ? 1 : -1, i == 2 || i == 3 || i == 5 ? 1 : -1);
-    float2 q = p + size * float2(on.x * cos(turn) - on.y * sin(turn), on.x * sin(turn) + on.y * cos(turn));
-    if (wide > 1) q.x /= wide; else q.y *= wide;
-    return { float4(q, 0, 1), on, color };
-}
-
-// The oldest is drawn first, so that newer smoke goes over it.
-vertex Corner puff(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(4)]]) {
-    float n = fmod(look.first + copy, 4096), age = (look.many - 1 - copy + look.part) / look.many;
-    float side = chance(n, 1) - 0.5;
-    float2 p = float2(side * (0.15 + 1.1 * age) + 0.12 * sin(age * 7 + n), -0.85 + 1.9 * age);
-    float3 color = mix(float3(0.75, 0.33, 0.16), float3(0.34, 0.36, 0.42), saturate(age * 3)) * (0.7 + 0.5 * chance(n, 2));
-    // It comes and goes slowly, so that none appears at once.
-    float alpha = 0.5 * smoothstep(0, 0.08, age) * (1 - smoothstep(0.35, 1, age));
-    return square(i, p, 0.12 + 0.42 * age, n + age * 3 * side, float4(color, alpha), look.wide);
-}
-
-// Soft towards the edge, and not quite round.
-fragment float4 soft(Corner in [[stage_in]]) {
-    float a = atan2(in.on.y, in.on.x), edge = 0.85 + 0.1 * sin(a * 3) + 0.05 * sin(a * 7 + 1);
-    return float4(in.color.rgb, in.color.a * (1 - smoothstep(0, edge, length(in.on))));
-}
-
-vertex Corner spark(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(4)]]) {
-    float n = fmod(look.first + copy, 4096), age = (look.many - 1 - copy + look.part) / look.many;
-    float side = chance(n, 3) - 0.5, fast = 0.6 + 1.2 * chance(n, 4);
-    float2 p = float2(side * (0.2 + 1.8 * age) + 0.05 * sin(age * 20 + n), -0.9 + 1.7 * fast * age - 0.5 * age * age);
-    float light = (1 - age) * (0.6 + 0.4 * sin(age * 60 + n));
-    return square(i, p, 0.012 + 0.03 * chance(n, 5), 0, float4(1, 0.35 + 0.4 * (1 - age), 0.12, light), look.wide);
-}
-
-// Bright in the middle, with light around it.
-fragment float4 glow(Corner in [[stage_in]]) {
-    float near = saturate(1 - length(in.on));
-    return float4(in.color.rgb, in.color.a * (near * near + smoothstep(0.7, 0.9, near)));
-}
-"
-
-pub const PUFFS: u64 = 160
-pub const SPARKS: u64 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { ferritin.Mac } {
@@ -63,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
 priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
     let device = ferritin.open()?
     defer device.close()
-    let shaders = device.compile(SHADERS)?
+    let shaders = device.compile(ferritin.examples.shared.smoke.SHADERS)?
     defer shaders.close()
     let smoke = device.pipeline_with(shaders, "puff", "soft", .Bgra8, ferritin.How { mix: .Over })?
     defer smoke.close()
@@ -86,24 +34,17 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
         if surface.begin(ferritin.Color { r: 0.05, g: 0.05, b: 0.08 }) is .Some(frame) {
             let wide: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(smoke)
-            frame.set_floats(4, look(passed, 28.0, PUFFS, wide))
-            frame.draw_many(0, 6, PUFFS)
+            frame.set_floats(4, ferritin.examples.shared.smoke.look(passed, 28.0, ferritin.examples.shared.smoke.PUFFS, wide))
+            frame.draw_many(0, 6, ferritin.examples.shared.smoke.PUFFS)
             frame.use_pipeline(sparks)
-            frame.set_floats(4, look(passed, 90.0, SPARKS, wide))
-            frame.draw_many(0, 6, SPARKS)
+            frame.set_floats(4, ferritin.examples.shared.smoke.look(passed, 90.0, ferritin.examples.shared.smoke.SPARKS, wide))
+            frame.draw_many(0, 6, ferritin.examples.shared.smoke.SPARKS)
             frame.finish()?
             frames += 1
         }
     }
     let (w, h) = window.size()
     std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
-}
-
-/// What the shaders are told, when `rate` new ones come each second. The numbers begin again at 4096, to stay exact.
-pub fn look(passed: f64, rate: f64, many: u64, wide: f32) -> [f32; 4] {
-    let come: f64 = passed * rate
-    let whole: u64 = come.to_u64()
-    [(whole % 4096).to_f32(), (come - whole.to_f64()).to_f32(), many.to_f32(), wide]
 }
 
 /// How long to stay open, or 0 for as long as nobody closes it.

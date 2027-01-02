@@ -1,8 +1,8 @@
 /// What `web/index.html` starts: the examples themselves, with what they need of a page.
 namespace ferritin.web.examples
 
-@export("triangle") pub fn triangle() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_triangle.run() } }
-@export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_cube.run() } }
-@export("swarm") pub fn swarm() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_swarm.run() } }
-@export("smoke") pub fn smoke() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_smoke.run() } }
-@export("glow") pub fn glow() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_glow.run() } }
+@export("triangle") pub fn triangle() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.triangle.run() } }
+@export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.cube.run() } }
+@export("swarm") pub fn swarm() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.swarm.run() } }
+@export("smoke") pub fn smoke() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.smoke.run() } }
+@export("glow") pub fn glow() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.glow.run() } }

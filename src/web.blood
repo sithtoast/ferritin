@@ -195,9 +195,10 @@ pub shareable extern service Page {
 
 /// What a program that was written for a PC needs of a page, besides `Chip`: the time, and where text goes. A
 /// page has no settings for it, and nothing to read. It goes next to `Chip`, in what the page starts. Blood lets
-/// nobody call a `main`, so the program has what that does in a function of its own:
+/// nobody call a `main`, so the program has what that does in a function of its own, in a package
+/// that has no `main`:
 ///
-///     @export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.any_cube.run() } }
+///     @export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = ferritin.examples.shared.cube.run() } }
 pub bundle PageSystem = { PageClock, PageStdio, PageEnv }
 
 pub layer PageClock: std.sys.Clock needs { Page } {
