@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kernels: functions that compute on the graphics chip without drawing, and write to buffers that shaders can read after that. `Device.kernel` gets one ready, and `begin_work`, `use_kernel`, `run` and `finish` run it, with Metal, Vulkan and in browsers. `compile_once` takes `kernel` functions too, so one that's written once runs with all three. The example `any_dust` moves a million grains that way, and is on the page in `web`.
+- What's in a buffer can be read back, with `Buffer.read`, `read_floats` and `read_indices`.
 - Smooth edges: with `smooth: true` in `How`, and in `Showing` or `Extra` for what's drawn on, a pixel at the edge of a triangle has as much of its colour as the triangle covers, and not all or nothing. It works with Metal, Vulkan and in browsers, in windows, on textures and in pictures in memory, with depth or without. `surface_with` and `target_with` are new for it. The cubes and the swarm have it.
 - Programs that use `ferritin.any` can run in browsers, with WebGPU: the same program, with the same shaders and loop as on macOS and Windows. It's an experiment, and has textures, pictures in memory, depth, colours that mix, the keys, the mouse and what's typed. `ferritin.any.PageSystem` gives a program the time and a place for text there. Nothing changes for programs on other systems.
 - The examples `any_triangle`, `any_swarm`, `any_smoke` and `any_glow` are those four once for all systems. The page in `web` shows them and the cube.

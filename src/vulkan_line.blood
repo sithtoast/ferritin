@@ -9,6 +9,7 @@
 /// - the number of the last trip that went, and of the last one that's known to be done
 /// - the place in the list, from 1 on, of the trip that writes wait in, or 0 if none do
 /// - how many there are in the list, and then the list: for each a number, a fence and commands
+/// - what `vulkan_work.blood` has for each work that can be under way: commands and pools
 namespace ferritin
 
 priv const VK_SENT: u64 = 0
@@ -19,8 +20,10 @@ priv const VK_LIST: u64 = 4
 /// How many trips can be on their way at a time. The next one waits until the first of them is done. Each is only made once
 /// it's needed, and most programs need three.
 priv const VK_TRIPS: u64 = 64
-/// How much memory that takes, in bytes.
-priv const VK_LINE: u64 = 1568
+/// Where the works are, after that list.
+priv const VK_WORKS: u64 = 196
+/// How much memory all of that takes, in bytes.
+priv const VK_LINE: u64 = 1696
 /// The number of what hasn't been sent, and doesn't know yet when it will be.
 priv const VK_LATER: u64 = 0xffff_ffff_ffff_ffff
 
@@ -37,10 +40,11 @@ priv fn vk_set_word(at: u64, n: u64) needs { Vulkan } { if std.os.target() is .L
 priv fn vk_line(base: VkBase, which: u64) -> u64 needs { Vulkan } { vk_word(base.room + VK_ROOM + which * 8) }
 priv fn vk_set_line(base: VkBase, which: u64, n: u64) needs { Vulkan } { vk_set_word(base.room + VK_ROOM + which * 8, n) }
 
-/// Lets go of the fences. The commands go with their pool.
+/// Lets go of the fences, and of the pools for work. The commands go with their pool.
 priv fn vk_drop_line(base: VkBase) needs { Vulkan } {
     if !(std.os.target() is .Linux | .Windows) { return }
     for i in 0..vk_line(base, VK_MADE) { Vulkan.destroy_fence(base.device, vk_line(base, VK_LIST + i * 3 + 1), 0) }
+    for i in 0..VK_MOST_WORKS { vk_drop_pools(base.device, vk_line(base, VK_WORKS + i * 2 + 1)) }
 }
 
 /// The fence that says that `trip` is done, and the number that it's for: the first one from `trip` on that's in the list. If

@@ -259,6 +259,28 @@ frame.draw_indexed_many(sides, 0, 36, 10_000)
 - The vertex shader gets the number of each copy, from 0 on, as its `[[instance_id]]`. With that it finds where the copy goes, such as in a buffer that has a place for each.
 - On an M5 Pro, handing over ten thousand cubes this way takes a microsecond, and with a `draw_indexed` for each more than a thousand.
 
+### Kernels
+
+The chip can also compute without drawing. A kernel is a function that runs as many times as you say, many at once, and writes to buffers:
+
+```blood
+let kernel = device.kernel(shaders, "fall")?
+defer kernel.close()
+// ... and whenever there's something to do:
+let work = device.begin_work()?
+work.use_kernel(kernel)
+work.set_buffer(0, grains, 0)
+work.run(1_000_000)
+work.finish()
+```
+
+- The kernel gets the number of each run, from 0 on, as its `[[thread_position_in_grid]]`. Here it's a `uint`: `kernel void fall(uint id [[thread_position_in_grid]], device Grain *all [[buffer(0)]])`.
+- Nobody knows which comes first, so none should read or write what another one writes. The next `run` starts when all are done, and sees what they wrote.
+- Work goes in turn with writing and drawing, when it's finished. A frame that's finished after it draws what the kernel made, and nothing has to go through the processor in between.
+- `buffer.read_floats(at, count)`, `read_indices` and `read` bring back what's in a buffer. They wait until the chip is done, so a program that draws should seldom do that.
+- With [`ferritin.any`](#macos-windows-and-linux), the same kernel runs with Metal, Vulkan and WebGPU. [The dust](examples/shared/src/dust.blood) is a million grains that fall towards the mouse: `blood build ferritin.examples.any_dust.main -o dust`.
+- On Windows, kernels pass their tests on an AMD Radeon RX 7900 XTX and on Intel's graphics, where the dust keeps up with a screen of 120 Hz. NVIDIA wasn't tried.
+
 ### Depth
 
 With depth, what's behind something else stays hidden, whichever is drawn first:
@@ -286,6 +308,7 @@ let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin
 - It does nothing for what a shader draws inside of a triangle, such as the picture of a texture, or a circle that it leaves pixels out for.
 - The chip looks at four places in each pixel, and the shader still runs once for each triangle there. Other numbers aren't there, as browsers have none.
 - On an M5 Pro, ten thousand cubes in a picture of 3840 by 2160 take 0.38 ms instead of 0.33, and half a million about 11 ms instead of 9.
+- On Windows, it passes its tests on an AMD Radeon RX 7900 XTX and on Intel's graphics, with nothing wrong by Vulkan's validation layer. NVIDIA wasn't tried.
 - An edge between something much brighter than white and something dark can still look like stairs, as the average of the two is also brighter than white.
 
 ### See-through
@@ -339,6 +362,7 @@ while window.poll() {
 - On Windows, give that a child window if your program may want to go back to drawing without the graphics chip, and hide it then. In a window that Vulkan has drawn in, `SetDIBitsToDevice` and the like can stop showing anything.
 - `open` takes the first graphics chip. A PC can have several, such as a card and what's in the processor: `ferritin.any.find_chips()` gives them all, with the name, the kind and the maker of each, and `ferritin.any.open_on(chip)` opens the one you choose. `device.info()` says which one it is. macOS has one.
 - Any thread can draw, but only one at a time with the same device and what's made from it. Blood doesn't lend them to a `fork`: make them in there, send them through a `std.sync.Channel`, or keep them in a `std.sync.Mutex`. Only `device.window` is for the program's first.
+- [Kernels](#kernels) work with all three. `compile_once` takes them too, with a `uint` as their number, buffers and textures, but not with `atomic_uint`, `threadgroup` or textures that they write to. `work.set_buffer(0, grains)` and `work.set_floats(numbers)` go to the same places as in a frame, with 28 numbers in place of 32. `run` stops the program if a buffer is missing that the kernel writes to, or if it has that one at a second place too. No more than eight works can have begun without being finished.
 - There's no `set_bytes` or `write_at`. For those, use `ferritin.Device` on macOS.
 
 ### Linux
@@ -366,7 +390,7 @@ blood build ferritin.examples.guest.main -o guest
 
 ### In a browser
 
-A program that uses `ferritin.any` can also run in a page, where it draws with WebGPU. This is an experiment. The program is WebAssembly, and its shaders, its loop, its keys and its mouse stay as they are on a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. The examples whose names start with `any_` run in both, except for `any_light`, which needs more than white. This builds a page with all five:
+A program that uses `ferritin.any` can also run in a page, where it draws with WebGPU. This is an experiment. The program is WebAssembly, and its shaders, its loop, its keys and its mouse stay as they are on a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. The examples whose names start with `any_` run in both, except for `any_light`, which needs more than white. This builds a page with all six:
 
 ```sh
 blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
@@ -393,17 +417,18 @@ What's different there:
 - The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
 - There are no settings and no files, and Ferritin plays no sound anywhere.
 
-On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. That was before [smooth edges](#smooth-edges), which were only tried in Chromium on a Mac. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
 
 ## What it can't do yet
 
-- Read a buffer or the depth back.
+- Read the depth back.
+- Write to textures in a kernel that `compile_once` takes, or count in two directions there. With Metal alone, a kernel can do all that Metal does, but always gets one number, and `set_texture` only hands it textures to read.
 - Fill smaller copies with pictures of your own. `fill_smaller` always makes them from the whole picture, as averages, and real ones only with sides that are powers of two.
 - The accents that macOS shows for a key that's held: that key repeats instead. Accents that take two keys work.
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for experiments. The one for browsers is [above](#in-a-browser). A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. The other is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, smooth edges, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for experiments. The one for browsers is [above](#in-a-browser). A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. The other is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, smooth edges, colours that mix, many copies at once, kernels, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 
@@ -421,6 +446,8 @@ On Linux, only the tests for Vulkan and `ferritin.any` can pass, as the others n
 ```sh
 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation xvfb-run blood test src/any*_tests.blood src/vulkan*_tests.blood --show-output
 ```
+
+The layer only looks at what shaders do in buffers if `khronos_validation.validate_sync` and `khronos_validation.syncval_shader_accesses_heuristic` are `true` in its settings. Without the second it doesn't notice a kernel that doesn't wait for another. Older layers, like the 1.3.285 that comes with Steam, don't have it and say nothing about that.
 
 GitHub does that with each push, on x86-64, where Mesa's Vulkan draws with the processor.
 

@@ -1,0 +1,200 @@
+/// Work that isn't drawing, with Vulkan: what `work.blood` is for Metal, and it goes by the same rules.
+///
+/// A kernel finds textures and buffers where the shaders that draw do, and what `set_floats` hands over as push constants too. Behind
+/// those, at byte 112, are two whole numbers: how many times it should run, and how many of those are in a row. Vulkan only
+/// runs whole groups, which are `GROUP_OF` times here, and takes no more than `MOST_GROUPS` in one direction. So a kernel works out its own
+/// number, as `gl_GlobalInvocationID.y * row + gl_GlobalInvocationID.x`, and does nothing if that isn't below the first.
+namespace ferritin
+
+/// The most numbers that `VkWork.set_floats` takes.
+pub const VK_MOST_WORK_FLOATS: u64 = 28
+/// How many works can be under way at a time. The next one waits until the first of them is done.
+priv const VK_MOST_WORKS: u64 = 8
+
+/// What Vulkan reads. The shader is part of it, from `stage_s` on, and has to start at a multiple of 8.
+@repr(C)
+priv struct VkKernelInfo { s: u32 = 29, next: u64 = 0, flags: u32 = 0, gap: u32 = 0, stage_s: u32 = 18, stage_next: u64 = 0, stage_flags: u32 = 0, stage: u32 = 32, module: u64, name: u64, special: u64 = 0, layout: u64, base: u64 = 0, index: i32 = -1 }
+
+/// A kernel, ready to run. Release it with `close`, but not while work that uses it is unfinished.
+pub linear struct VkKernel { priv raw: u64, priv base: VkBase }
+/// Work while it's being put together. It has to end with `finish`.
+///
+/// `frame` draws nothing: it only has what shaders are handed. `ran` is whether a kernel has run already, and the next has to wait for it.
+pub linear struct VkWork { priv frame: VkFrame, priv ran: bool = false }
+
+/// Gets the kernel function called `name` of this SPIR-V ready. It has to be valid, as with `pipeline`, and to have groups of `GROUP_OF`, 1
+/// and 1.
+pub fn VkDevice.kernel(d: VkDevice, spirv: [u32], name: str) -> VkKernel needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
+    if spirv.len() < 5 || spirv[0] != 0x07230203 { fail Error { what: "that isn't SPIR-V" } }
+    if !vk_has(spirv, 5, name) { fail Error { what: "there is no kernel called $name" } }
+    if name.len() > 255 { fail Error { what: "a shader's name can't have more than 255 letters" } }
+    let base: VkBase = d.base
+    let module: u64 = vk_module(base, spirv)?
+    let raw: u64 = 0
+    let result: i32 = Vulkan.create_kernel(base.device, 0, 1, VkKernelInfo { module, name: vk_name(base.room, name), layout: base.layout }, 0, mut raw)
+    Vulkan.destroy_module(base.device, module, 0)
+    vk_check(result, "compile the kernel")?
+    VkKernel { raw, base }
+}
+
+pub fn VkKernel.close(move k: VkKernel) needs { Vulkan } {
+    let VkKernel { raw, base } = move k
+    if !(std.os.target() is .Linux | .Windows) { return }
+    // The chip can still be running it.
+    let _ = Vulkan.wait(base.queue)
+    Vulkan.destroy_pipeline(base.device, raw, 0)
+}
+
+/// Starts work. It goes in turn with writing and drawing, when it's finished: frames that were finished before still use what was in
+/// the buffers, and those that are finished after it what the kernels wrote, also if they had begun.
+pub fn VkDevice.begin_work(d: VkDevice) -> VkWork needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { fail Error { what: "ferritin only uses Vulkan on Windows and Linux so far" } }
+    let base: VkBase = d.base
+    let (commands, pools) = vk_find_work(base)?
+    vk_check(Vulkan.begin(commands, VkBeginInfo {}), "begin the work")?
+    vk_set_word(vk_trip_at(pools), VK_LATER)
+    // Kernels (0x800) wait for what still reads what they write: what looks up corners (4), both shaders (0x88), and copies (0x1000).
+    Vulkan.barrier(commands, 0x108c, 0x800, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x60 }, 0, 0, 0, 0)
+    Vulkan.use_sets(commands, 1, base.layout, 0, 8, [base.blank, base.blank, base.blank, base.blank, base.nothing, base.nothing, base.nothing, base.nothing], 0, 0)
+    VkWork { frame: VkFrame { base, shown: VkShown {}, commands, image: 0, buffer: 0, format: 0, deep: false, w: 0, h: 0, ready: false, shared: VkShared { kind: 1, pools } } }
+}
+
+/// Finds commands and pools that the chip is done with, or makes them.
+priv fn vk_find_work(base: VkBase) -> (u64, u64) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return (0, 0) }
+    let (oldest, first): (u64, u64) = (VK_LATER, 0)
+    for i in 0..VK_MOST_WORKS {
+        let at: u64 = VK_WORKS + i * 2
+        let pools: u64 = vk_line(base, at + 1)
+        if pools == 0 {
+            let commands: u64 = 0
+            vk_check(Vulkan.create_commands(base.device, VkCommandsInfo { pool: base.pool }, mut commands), "make commands")?
+            pools = try { vk_new_pools()? } catch { Error { .. } => 0 }
+            if pools == 0 { Vulkan.free_commands(base.device, base.pool, 1, [commands]); fail Error { what: "there was no memory" } }
+            vk_set_line(base, at, commands)
+            vk_set_line(base, at + 1, pools)
+            return (commands, pools)
+        }
+        let trip: u64 = vk_word(vk_trip_at(pools))
+        if vk_is_done(base, trip) { return (vk_line(base, at), pools) }
+        if trip < oldest { oldest = trip; first = at }
+    }
+    if oldest == VK_LATER { fail Error { what: "$VK_MOST_WORKS works have begun, and none of them is finished" } }
+    vk_check(vk_wait_trip(base, oldest, VK_LATER), "wait for earlier work")?
+    (vk_line(base, first), vk_line(base, first + 1))
+}
+
+/// What follows runs this kernel.
+pub fn VkWork.use_kernel(mut w: VkWork, k: VkKernel) needs { Vulkan } {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    Vulkan.use_pipeline(w.frame.commands, 1, k.raw)
+    w.frame.ready = true
+}
+
+/// Hands `floats` to the kernel, as its push constants. They are copied, and there can be `VK_MOST_WORK_FLOATS` of them.
+pub fn VkWork.set_floats(mut w: VkWork, floats: [f32]) needs { Vulkan } requires floats.len() > 0 && floats.len() <= VK_MOST_WORK_FLOATS { w.frame.set_floats(floats) }
+
+/// Hands a buffer to the kernel, as set 4 + `index`. It can write to it, if it doesn't say `readonly`. Then it has to be given one,
+/// and can't be given the same at two places.
+pub fn VkWork.set_buffer(mut w: VkWork, index: u64, b: VkBuffer) needs { Vulkan } requires index < VK_MOST_BUFFERS { w.frame.set_buffer(index, b) }
+
+/// Hands a texture to the kernel, to be read, where the shaders of a frame find it.
+pub fn VkWork.set_texture(mut w: VkWork, index: u64, t: VkTexture) needs { Vulkan } requires index < VK_MOST_TEXTURES { w.frame.set_texture(index, t) }
+
+/// Runs the kernel `count` times. Needs a kernel. The chip does many of them at once, in any order, so none should read or write what
+/// another one writes. The next `run` starts when all are done, and sees what they wrote.
+pub fn VkWork.run(mut w: VkWork, count: u64) needs { Vulkan } requires w.frame.ready && count <= ferritin.any.MOST_RUN {
+    if !(std.os.target() is .Linux | .Windows) || count == 0 || !vk_share(mut w.frame) { return }
+    let commands: u64 = w.frame.commands
+    if w.ran { Vulkan.barrier(commands, 0x800, 0x800, 0, 1, VkBarrier { wrote: 0x40, reads: 0x60 }, 0, 0, 0, 0) }
+    let (wide, rows) = groups_for(count)
+    Vulkan.push_ints(commands, w.frame.base.layout, VK_SHADERS, (VK_MOST_WORK_FLOATS * 4).to_u32(), 8, [count.to_u32(), wide * GROUP_OF])
+    Vulkan.run(commands, wide, rows, 1)
+    w.ran = true
+}
+
+/// Hands the work to the chip, and doesn't wait for it. `VkBuffer.read` does.
+pub fn VkWork.finish(move w: VkWork) needs { Vulkan } fails { Error } {
+    let VkWork { frame, .. } = move w
+    let VkFrame { base, commands, shared, .. } = move frame
+    if !(std.os.target() is .Linux | .Windows) { return }
+    // What comes after it sees what it wrote (0x40): as corners (4, reading 2), in all shaders (0x888, reading 0x20 and writing 0x40), and
+    // in copies (0x1000, 0x1800). What draws on a texture (0x400) waits until no kernel reads that any more.
+    Vulkan.barrier(commands, 0x800, 0x1c8c, 0, 1, VkBarrier { wrote: 0x40, reads: 0x1862 }, 0, 0, 0, 0)
+    // Nothing uses them if this goes wrong.
+    vk_set_word(vk_trip_at(shared.pools), 0)
+    vk_check(Vulkan.end(commands), "end the work")?
+    vk_set_word(vk_trip_at(shared.pools), vk_send(base, commands, VkShown {}, "do the work")?)
+    vk_check(shared.result, VK_SHARING)?
+}
+
+/// The bytes that are there from the byte `at` on, `size` of them. Both are multiples of 4.
+///
+/// It sees all that was written and all work that was finished before this, and waits until the chip has done that. So a program that
+/// draws should only read where it has to, as the chip has nothing to do in the meantime.
+pub fn VkBuffer.read(b: VkBuffer, at: u64, size: u64) -> Vec<u8> needs { Vulkan } fails { Error } {
+    vk_fits(b, at, size, "read")?
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    if !(std.os.target() is .Linux | .Windows) || size == 0 { return out }
+    let copy: VkRoom = vk_bring(b, at, size)?
+    let _ = Vulkan.get_bytes(mut out, copy.at, size)
+    vk_drop_buffer(b.rooms.base.device, copy.buffer, copy.memory)
+    out
+}
+
+/// The same with `count` numbers. `at` is still in bytes.
+pub fn VkBuffer.read_floats(b: VkBuffer, at: u64, count: u64) -> Vec<f32> needs { Vulkan } fails { Error } requires count <= b.size / 4 {
+    vk_fits(b, at, count * 4, "read")?
+    let out: Vec<f32> = Vec.filled(count, 0.0f32)
+    if !(std.os.target() is .Linux | .Windows) || count == 0 { return out }
+    let copy: VkRoom = vk_bring(b, at, count * 4)?
+    let _ = Vulkan.get_floats(mut out, copy.at, count * 4)
+    vk_drop_buffer(b.rooms.base.device, copy.buffer, copy.memory)
+    out
+}
+
+/// The same with whole numbers.
+pub fn VkBuffer.read_indices(b: VkBuffer, at: u64, count: u64) -> Vec<u32> needs { Vulkan } fails { Error } requires count <= b.size / 4 {
+    vk_fits(b, at, count * 4, "read")?
+    let out: Vec<u32> = Vec.filled(count, 0u32)
+    if !(std.os.target() is .Linux | .Windows) || count == 0 { return out }
+    let copy: VkRoom = vk_bring(b, at, count * 4)?
+    let _ = Vulkan.get_ints(mut out, copy.at, count * 4)
+    vk_drop_buffer(b.rooms.base.device, copy.buffer, copy.memory)
+    out
+}
+
+/// Copies that part to memory that the processor can read, and waits for it. Whoever calls this lets go of that memory.
+priv fn vk_bring(b: VkBuffer, at: u64, size: u64) -> VkRoom needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return VkRoom {} }
+    let base: VkBase = b.rooms.base
+    let copy: VkRoom = VkRoom {}
+    let why: str = try { vk_bring_to(b, at, size, mut copy)?; "" } catch { Error { what } => what }
+    if !why.is_empty() { vk_drop_buffer(base.device, copy.buffer, copy.memory); fail Error { what: why } }
+    copy
+}
+
+priv fn vk_bring_to(b: VkBuffer, at: u64, size: u64, mut copy: VkRoom) needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return }
+    let base: VkBase = b.rooms.base
+    // To copy to (2).
+    vk_check(Vulkan.create_buffer(base.device, VkBufferInfo { size, usage: 2 }, 0, mut copy.buffer), "make a buffer")?
+    let wants: VkNeeds = VkNeeds {}
+    Vulkan.buffer_needs(base.device, copy.buffer, mut wants)
+    // Memory that the processor sees (6), and if there is some, keeps what it has read of it (8). Without that, reading takes far longer.
+    let memory: u64 = 0
+    try { vk_memory(b.rooms.chip, base.device, wants, 14, mut memory)? } catch { Error { .. } => { vk_memory(b.rooms.chip, base.device, wants, 6, mut memory)? } }
+    copy.memory = memory
+    vk_check(Vulkan.bind_buffer(base.device, copy.buffer, copy.memory, 0), "put a buffer in memory")?
+    vk_check(Vulkan.map(base.device, copy.memory, 0, size, 0, mut copy.at), "read a buffer")?
+    let commands: u64 = vk_begin_write(base)?
+    // It sees what was copied there before (0x1000, writing 0x1000), and work says by itself that it's seen here.
+    Vulkan.barrier(commands, 0x1000, 0x1000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x800 }, 0, 0, 0, 0)
+    Vulkan.copy_numbers(commands, b.numbers.buffer, copy.buffer, 1, VkBufferCopy { from: at, to: 0, size })
+    // The processor (0x4000, reading 0x2000) sees what was copied.
+    Vulkan.barrier(commands, 0x1000, 0x4000, 0, 1, VkBarrier { wrote: 0x1000, reads: 0x2000 }, 0, 0, 0, 0)
+    // It goes at once, with all that waits. If that goes wrong, the chip may still be at it.
+    let _ = vk_end_write(base, WORTH_A_TRIP)?
+    vk_check(vk_wait_all(base), "read a buffer")?
+}

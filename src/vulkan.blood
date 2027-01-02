@@ -142,6 +142,10 @@ pub shareable extern service Vulkan {
     @target(os: "linux", os: "windows")
     priv fn get_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
     @target(os: "linux", os: "windows")
+    priv fn get_floats(@ptr mut to: [f32], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "linux", os: "windows")
+    priv fn get_ints(@ptr mut to: [u32], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "linux", os: "windows")
     priv fn get_words(@ptr mut to: [u64], from: u64, size: u64) -> u64 = "memcpy"
 
     @target(os: "linux", os: "windows")
@@ -238,6 +242,12 @@ pub shareable extern service Vulkan {
     priv fn use_pipeline(commands: u64, kind: u32, pipeline: u64) = "ferritin_vkCmdBindPipeline"
     @target(os: "linux", os: "windows")
     priv fn push(commands: u64, layout: u64, stages: u32, offset: u32, size: u32, @ptr floats: [f32]) = "ferritin_vkCmdPushConstants"
+    @target(os: "linux", os: "windows")
+    priv fn push_ints(commands: u64, layout: u64, stages: u32, offset: u32, size: u32, @ptr ints: [u32]) = "ferritin_vkCmdPushConstants"
+    @target(os: "linux", os: "windows")
+    priv fn create_kernel(device: u64, cache: u64, count: u32, info: VkKernelInfo, none: u64, mut kernel: u64) -> i32 = "ferritin_vkCreateComputePipelines"
+    @target(os: "linux", os: "windows")
+    priv fn run(commands: u64, wide: u32, high: u32, deep: u32) = "ferritin_vkCmdDispatch"
     @target(os: "linux", os: "windows")
     priv fn draw(commands: u64, count: u32, times: u32, first: u32, first_time: u32) = "ferritin_vkCmdDraw"
     @target(os: "linux", os: "windows")
@@ -570,7 +580,7 @@ priv fn vk_open_one(wish: Option<ChipInfo>) -> VkDevice needs { Vulkan } fails {
     vk_find_all()?
     let room: u64 = Vulkan.room(VK_ROOM + VK_LINE + 8)
     if room == 0 { fail Error { what: "there was no memory" } }
-    let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 197], VK_LINE + 8)
+    let _ = Vulkan.put_words(room + VK_ROOM, [0u64; 213], VK_LINE + 8)
     let d: VkDevice = VkDevice { instance: 0, chip: 0, family: 0, most: 0, passes: [0; 20], sets: 0, numbers: 0, samplers: [0; 4], blank: VkPicture {}, nothing: VkNumbers {}, base: VkBase { room } }
     let why: str = try { vk_open(mut d, wish)?; "" } catch { Error { what } => what }
     if !why.is_empty() { d.close(); fail Error { what: why } }
@@ -630,13 +640,13 @@ priv fn vk_lack(chip: u64) -> str needs { Vulkan } {
     ""
 }
 
-/// The first family of queues that draws.
+/// The first family of queues that draws (1) and runs kernels (2). Each chip that draws has one that does both.
 priv fn vk_family(chip: u64) -> Option<u32> needs { Vulkan } {
     if !(std.os.target() is .Linux | .Windows) { return .None }
     let families: [u32; 96] = [0; 96]
     let count: u32 = 16
     Vulkan.families(chip, mut count, mut families)
-    for i in 0..count { if families[i.to_u64() * 6] & 1 != 0 { return .Some(i) } }
+    for i in 0..count { if families[i.to_u64() * 6] & 3 == 3 { return .Some(i) } }
     .None
 }
 
@@ -671,7 +681,7 @@ priv fn vk_open(mut d: VkDevice, wish: Option<ChipInfo>) needs { Vulkan } fails 
     vk_say_sets(device, room, mut d.samplers, mut d.sets)?
     vk_say_numbers(device, room, mut d.numbers)?
     d.base.numbers = d.numbers
-    // Both shaders can read what `set_floats` hands them, `VK_MOST_TEXTURES` textures and `VK_MOST_BUFFERS` buffers: a
+    // All shaders can read what `set_floats` hands them, `VK_MOST_TEXTURES` textures and `VK_MOST_BUFFERS` buffers: a
     // texture for each of the first four sets, and a buffer and a texture for each of the others.
     let pushes: u64 = Vulkan.put_ints(room, [VK_SHADERS, 0, (VK_MOST_FLOATS * 4).to_u32()], 12)
     let sets: u64 = Vulkan.put_words(room + 64, [d.sets, d.sets, d.sets, d.sets, d.numbers, d.numbers, d.numbers, d.numbers], 64)
@@ -899,10 +909,11 @@ pub fn VkTarget.read(t: VkTarget) -> Vec<u8> needs { Vulkan } {
     out
 }
 
-/// Vertex shaders (1) and fragment shaders (16).
-priv const VK_SHADERS: u32 = 17
+/// Vertex shaders (1), fragment shaders (16) and kernels (32).
+priv const VK_SHADERS: u32 = 49
 
-/// Whether there's a shader called `name` in this SPIR-V: a vertex shader if `kind` is 0, a fragment shader if it's 4.
+/// Whether there's a shader called `name` in this SPIR-V: a vertex shader if `kind` is 0, a fragment shader if it's 4, a
+/// kernel if it's 5.
 /// Drivers don't look, and crash.
 priv fn vk_has(spirv: [u32], kind: u32, name: str) -> bool {
     let wanted: Vec<u8> = std.bytes.of_str(name)
@@ -949,13 +960,7 @@ pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: 
     if !vk_has(spirv, 4, fragment) { fail Error { what: "there is no fragment shader called $fragment" } }
     if vertex.len() > 255 || fragment.len() > 255 { fail Error { what: "a shader's name can't have more than 255 letters" } }
     let device: u64 = d.base.device
-    let size: u64 = spirv.len() * 4
-    let code: u64 = Vulkan.room(size)
-    if code == 0 { fail Error { what: "there was no memory" } }
-    let module: u64 = 0
-    let made: i32 = Vulkan.create_module(device, VkModuleInfo { size, code: Vulkan.put_ints(code, spirv, size) }, 0, mut module)
-    Vulkan.free(code)
-    vk_check(made, "take the shaders")?
+    let module: u64 = vk_module(d.base, spirv)?
 
     // The two shaders, with their names in the room's second half.
     let room: u64 = d.base.room
@@ -999,6 +1004,19 @@ pub fn VkDevice.pipeline_with(d: VkDevice, spirv: [u32], vertex: str, fragment: 
     Vulkan.destroy_module(device, module, 0)
     vk_check(result, "compile the shaders")?
     VkPipeline { raw, base: d.base, format: number, deep, smooth: how.smooth }
+}
+
+/// Hands SPIR-V to Vulkan.
+priv fn vk_module(base: VkBase, spirv: [u32]) -> u64 needs { Vulkan } fails { Error } {
+    if !(std.os.target() is .Linux | .Windows) { return 0 }
+    let size: u64 = spirv.len() * 4
+    let code: u64 = Vulkan.room(size)
+    if code == 0 { fail Error { what: "there was no memory" } }
+    let module: u64 = 0
+    let made: i32 = Vulkan.create_module(base.device, VkModuleInfo { size, code: Vulkan.put_ints(code, spirv, size) }, 0, mut module)
+    Vulkan.free(code)
+    vk_check(made, "take the shaders")?
+    module
 }
 
 /// Puts `name` at `to`, with a 0 after it.

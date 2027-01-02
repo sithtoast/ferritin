@@ -1,0 +1,132 @@
+/// A million grains of dust that fall towards the mouse: the example `any_dust`, once for macOS, Windows and browsers, with the same shaders. A
+/// kernel moves them all for each picture, so the program itself never knows where they are. Hold the left button to push them
+/// away. Without a mouse over it, they follow a place that wanders by itself. Escape closes the window, and
+/// so does `FERRITIN_SECONDS=3` after that long.
+namespace ferritin.examples.shared.dust
+
+pub const SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+// Where a grain is, from -1 to 1 along the shorter side of the picture, and how fast it goes.
+struct Grain { float2 at, speed; };
+// Where the mouse is, and how hard it pulls, or 0 if it isn't there. Then the time, how much of it has passed since the picture before,
+// how wide the picture is for its height, and how big a grain is.
+struct Look { float2 mouse; float pull, time, passed, wide, size; };
+
+// A number from 0 to 1 that looks like any other.
+static float chance(uint n) {
+    n = n * 747796405u + 2891336453u;
+    n = ((n >> ((n >> 28) + 4)) ^ n) * 277803737u;
+    n ^= n >> 22;
+    return float(n >> 8) / 16777216.0;
+}
+
+// They start in a ring that turns.
+kernel void start(uint id [[thread_position_in_grid]], device Grain *all [[buffer(0)]]) {
+    float a = chance(id * 2) * 6.2831853, far = 0.35 + 0.5 * sqrt(chance(id * 2 + 1));
+    Grain me;
+    me.at = float2(cos(a), sin(a)) * far;
+    me.speed = float2(-sin(a), cos(a)) * 0.6;
+    all[id] = me;
+}
+
+kernel void fall(uint id [[thread_position_in_grid]], device Grain *all [[buffer(0)]], constant Look &look [[buffer(4)]]) {
+    Grain me = all[id];
+    float2 to = look.pull == 0 ? float2(sin(look.time * 0.7), sin(look.time * 1.1)) * float2(0.5, 0.4) : look.mouse;
+    float pull = look.pull == 0 ? 0.5 : look.pull;
+    float2 way = to - me.at;
+    // Nearer is harder, but not without end, and no two are pulled just the same.
+    float near = dot(way, way) + 0.02;
+    me.speed += way / (near * sqrt(near)) * pull * (0.7 + 0.6 * chance(id)) * look.passed;
+    me.speed *= exp(-0.25 * look.passed);
+    me.at += me.speed * look.passed;
+    all[id] = me;
+}
+
+struct Corner { float4 at [[position]]; float3 color [[flat]]; };
+// A triangle for each grain, as small as a pixel or two.
+vertex Corner corner(uint i [[vertex_id]], const device Grain *all [[buffer(0)]], constant Look &look [[buffer(4)]]) {
+    Grain me = all[i / 3];
+    uint n = i % 3;
+    float2 at = me.at + float2(n == 1 ? 1.0 : n == 2 ? -1.0 : 0.0, n == 0 ? 1.0 : -0.7) * look.size;
+    if (look.wide > 1) at.x /= look.wide; else at.y *= look.wide;
+    float fast = saturate(length(me.speed) * 0.45);
+    float3 color = mix(float3(0.16, 0.05, 0.20), float3(0.55, 0.28, 0.10), fast) + float3(0.1, 0.25, 0.35) * fast * fast;
+    return { float4(at, 0, 1), color * 0.3 };
+}
+
+fragment float4 paint(Corner in [[stage_in]]) { return float4(in.color, 1); }
+"
+
+pub const GRAINS: u64 = 1_000_000
+
+/// All of it, which a page starts too.
+pub fn run() -> u8 needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_dust: ${e.what}"); 1 } }
+}
+
+priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
+    defer device.close()
+    let shaders = device.compile_once(SHADERS)?
+    defer shaders.close()
+    let (begins, falls) = (device.kernel(shaders, "start")?, device.kernel(shaders, "fall")?)
+    defer begins.close()
+    defer falls.close()
+    let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { mix: .Add })?
+    defer pipeline.close()
+    let grains = device.buffer(GRAINS * 16)?
+    defer grains.close()
+    let first = device.begin_work()?
+    first.use_kernel(begins)
+    first.set_buffer(0, grains)
+    first.run(GRAINS)
+    first.finish()?
+    let window = device.window("Dust", 800, 600)?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let (passed, before): (f64, f64) = (0.0, 0.0)
+    let done: bool = false
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while !done && window.poll() && (limit <= 0.0 || passed < limit) {
+        for event in window.take_events() { if event is .Key { key: .Escape, down: true, .. } { done = true } }
+        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+        let (w, h) = window.size()
+        let wide: f32 = w.to_f32() / h.to_f32()
+        // If a picture took long, they go slower instead of flying off.
+        let step: f32 = std.num.min((passed - before).to_f32(), 0.033f32)
+        before = passed
+        let less: f32 = std.num.min(w, h).to_f32()
+        let (x, y) = window.mouse()
+        let over: bool = x > 0.0f32 && y > 0.0f32 && x < w.to_f32() && y < h.to_f32()
+        let pull: f32 = if !over { 0.0 } else if window.is_pressed(.Left) { -0.8 } else { 0.5 }
+        // Eight, as all that a struct with a float2 takes is a multiple of two.
+        let look: [f32; 8] = [(x * 2.0f32 - w.to_f32()) / less, (h.to_f32() - y * 2.0f32) / less, pull, passed.to_f32(), step, wide, 2.0f32 / less, 0.0]
+
+        let work = device.begin_work()?
+        work.use_kernel(falls)
+        work.set_buffer(0, grains)
+        work.set_floats(look)
+        work.run(GRAINS)
+        work.finish()?
+        if window.begin(ferritin.Color { r: 0.02, g: 0.015, b: 0.03 })? is .Some(frame) {
+            frame.use_pipeline(pipeline)
+            frame.set_buffer(0, grains)
+            frame.set_floats(look)
+            frame.draw(0, GRAINS * 3)
+            frame.finish()?
+            frames += 1
+        }
+    }
+    let (w, h) = window.size()
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}

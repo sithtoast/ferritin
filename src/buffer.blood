@@ -57,8 +57,62 @@ pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Mac 
     b.take(room, at, size)?
 }
 
-priv fn Buffer.check(b: Buffer, at: u64, size: u64) fails { Error } {
-    if at % 4 != 0 || size % 4 != 0 { fail Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+/// The bytes that are there from the byte `at` on, `size` of them. Both are multiples of 4.
+///
+/// It sees all that was written and all work that was finished before this, and waits until the chip has done that. So a program that
+/// draws should only read where it has to, as the chip has nothing to do in the meantime.
+pub fn Buffer.read(b: Buffer, at: u64, size: u64) -> Vec<u8> needs { Mac } fails { Error } {
+    b.check(at, size, "read")?
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    if !(std.os.target() is .MacOs) || size == 0 { return out }
+    let copy: u64 = b.bring(at, size)?
+    let _ = Mac.get_bytes(mut out, ask(copy, c"contents"), size)
+    release(copy)
+    out
+}
+
+/// The same with `count` numbers. `at` is still in bytes.
+pub fn Buffer.read_floats(b: Buffer, at: u64, count: u64) -> Vec<f32> needs { Mac } fails { Error } requires count <= b.size / 4 {
+    b.check(at, count * 4, "read")?
+    let out: Vec<f32> = Vec.filled(count, 0.0f32)
+    if !(std.os.target() is .MacOs) || count == 0 { return out }
+    let copy: u64 = b.bring(at, count * 4)?
+    let _ = Mac.get_floats(mut out, ask(copy, c"contents"), count * 4)
+    release(copy)
+    out
+}
+
+/// The same with whole numbers.
+pub fn Buffer.read_indices(b: Buffer, at: u64, count: u64) -> Vec<u32> needs { Mac } fails { Error } requires count <= b.size / 4 {
+    b.check(at, count * 4, "read")?
+    let out: Vec<u32> = Vec.filled(count, 0u32)
+    if !(std.os.target() is .MacOs) || count == 0 { return out }
+    let copy: u64 = b.bring(at, count * 4)?
+    let _ = Mac.get_words(mut out, ask(copy, c"contents"), count * 4)
+    release(copy)
+    out
+}
+
+/// Copies that part to memory that the processor can read, waits for it, and gives that memory, which has to be released.
+priv fn Buffer.bring(b: Buffer, at: u64, size: u64) -> u64 needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let to: u64 = tell_4(b.rooms.device, c"newBufferWithLength:options:", size, 0, 0, 0)
+    if to == 0 { fail Error { what: "there was no memory to copy to" } }
+    let pool: u64 = open_pool()
+    let (commands, encoder) = begin_write(b.rooms.line)
+    if encoder != 0 { let _ = Mac.send_6(encoder, Mac.selector(c"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"), b.raw, at, to, 0, size, 0) }
+    // It goes at once, with all that waits.
+    end_write(b.rooms.line, WORTH_A_TRIP)
+    let _ = ask(commands, c"waitUntilCompleted")
+    // 4 is completed.
+    let why: str = if encoder == 0 { "Metal didn't copy the buffer" } else if ask(commands, c"status") != 4 { reason(ask(commands, c"error")) } else { "" }
+    close_pool(pool)
+    if !why.is_empty() { release(to); fail Error { what: "the buffer couldn't be read: $why" } }
+    to
+}
+
+priv fn Buffer.check(b: Buffer, at: u64, size: u64, what: str = "written") fails { Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail Error { what: "$size bytes at $at can't be $what: both have to be multiples of 4" } }
     if at > b.size || size > b.size - at { fail Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
 }
 

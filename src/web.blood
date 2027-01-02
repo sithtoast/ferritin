@@ -39,6 +39,9 @@ priv fn web_fits(format: TextureFormat, w: u32, h: u32, part: Part, given: u64, 
 /// Browsers don't say what kind it is.
 priv fn web_chip(move name: str) -> ChipInfo { ChipInfo { name, kind: .Other } }
 
+/// `groups_for`, as what is for a page can't see that.
+priv fn web_groups(count: u64) -> (u32, u32) { groups_for(count) }
+
 /// What was done in the page, and where the mouse is.
 priv struct Heard { input: Input, x: f32 = 0.0f32, y: f32 = 0.0f32, locked: bool = false }
 priv fn nothing_heard() -> Heard { Heard { input: new_input() } }
@@ -126,6 +129,24 @@ pub shareable extern service Page {
     priv fn write_floats(buffer: u32, at: u32, floats: [f32]) = "ferritin_web_write_floats"
     @target(os: "wasm")
     priv fn write_words(buffer: u32, at: u32, words: [u32]) = "ferritin_web_write_words"
+    /// These three write what's in a buffer from the byte `at` on, as much as `into` has room for. 0 if something is wrong.
+    @target(os: "wasm")
+    priv fn read_buffer(buffer: u32, at: u32, mut into: [u8]) -> u32 = "ferritin_web_read_buffer"
+    @target(os: "wasm")
+    priv fn read_floats(buffer: u32, at: u32, mut into: [f32]) -> u32 = "ferritin_web_read_words"
+    @target(os: "wasm")
+    priv fn read_words(buffer: u32, at: u32, mut into: [u32]) -> u32 = "ferritin_web_read_words"
+    /// `takes` has a bit for each buffer that it takes, and then one for each that it can write to.
+    @target(os: "wasm")
+    priv fn kernel(shaders: u32, name: [u8], takes: u32) -> u32 = "ferritin_web_kernel"
+    /// Work is handed everything as a frame is, and ends as one.
+    @target(os: "wasm")
+    priv fn begin_work() -> u32 = "ferritin_web_begin_work"
+    @target(os: "wasm")
+    priv fn use_kernel(work: u32, kernel: u32) = "ferritin_web_use_kernel"
+    /// So many times, in groups of `group`, `wide` of them in each of some `rows`.
+    @target(os: "wasm")
+    priv fn run(work: u32, count: u32, group: u32, wide: u32, rows: u32) = "ferritin_web_run"
     @target(os: "wasm")
     priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, smooth: u32, read: u32) -> u32 = "ferritin_web_texture"
     /// Rows of pixels for a part of a texture, which are `row` bytes apart.
@@ -237,10 +258,12 @@ pub struct WebDevice { one: u32 = 0, most: u32 = 0 }
 @derive(Copy)
 pub struct WebPipeline { one: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, smooth: bool = false }
 @derive(Copy)
+pub struct WebKernel { one: u32 = 0 }
+@derive(Copy)
 pub struct WebBuffer { one: u32 = 0, size: u64 = 0 }
 @derive(Copy)
 pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false, smooth: bool = false }
-/// `onto` is the texture that it draws on, or 0.
+/// Also work, which draws on nothing. `onto` is the texture that it draws on, or 0.
 @derive(Copy)
 pub struct WebFrame { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, smooth: bool = false, onto: u32 = 0 }
 /// The picture in the page.
@@ -272,6 +295,11 @@ pub fn WebDevice.pipeline_with(_d: WebDevice, shaders: u32, vertex: str, fragmen
     WebPipeline { one: made(Page.pipeline(shaders, std.bytes.of_str(vertex), std.bytes.of_str(fragment), onto, mix, depth, one_if(how.smooth)))?, format, deep: depth != 0, smooth: how.smooth }
 }
 
+pub fn WebDevice.kernel(_d: WebDevice, shaders: u32, name: str, takes: u32) -> WebKernel needs { Page } fails { ferritin.Error } {
+    WebKernel { one: made(Page.kernel(shaders, std.bytes.of_str(name), takes))? }
+}
+pub fn WebDevice.begin_work(_d: WebDevice) -> WebFrame needs { Page } fails { ferritin.Error } { WebFrame { one: made(Page.begin_work())? } }
+
 pub fn WebDevice.buffer(_d: WebDevice, size: u64) -> WebBuffer needs { Page } fails { ferritin.Error } {
     if size == 0 || size > MOST_BUFFER || size % 4 != 0 { fail ferritin.Error { what: "a buffer can't be $size bytes" } }
     WebBuffer { one: made(Page.buffer(size.to_u32()))?, size }
@@ -288,8 +316,26 @@ pub fn WebBuffer.write_indices(b: WebBuffer, at: u64, indices: [u32]) needs { Pa
     b.fits(at, indices.len() * 4)?
     Page.write_words(b.one, at.to_u32(), indices)
 }
-pub fn WebBuffer.fits(b: WebBuffer, at: u64, size: u64) fails { ferritin.Error } {
-    if at % 4 != 0 || size % 4 != 0 { fail ferritin.Error { what: "$size bytes at $at can't be written: both have to be multiples of 4" } }
+pub fn WebBuffer.read(b: WebBuffer, at: u64, size: u64) -> Vec<u8> needs { Page } fails { ferritin.Error } {
+    b.fits(at, size, "read")?
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    if size > 0 && Page.read_buffer(b.one, at.to_u32(), mut out) == 0 { fail page_trouble() }
+    out
+}
+pub fn WebBuffer.read_floats(b: WebBuffer, at: u64, count: u64) -> Vec<f32> needs { Page } fails { ferritin.Error } {
+    b.fits(at, count * 4, "read")?
+    let out: Vec<f32> = Vec.filled(count, 0.0f32)
+    if count > 0 && Page.read_floats(b.one, at.to_u32(), mut out) == 0 { fail page_trouble() }
+    out
+}
+pub fn WebBuffer.read_indices(b: WebBuffer, at: u64, count: u64) -> Vec<u32> needs { Page } fails { ferritin.Error } {
+    b.fits(at, count * 4, "read")?
+    let out: Vec<u32> = Vec.filled(count, 0u32)
+    if count > 0 && Page.read_words(b.one, at.to_u32(), mut out) == 0 { fail page_trouble() }
+    out
+}
+pub fn WebBuffer.fits(b: WebBuffer, at: u64, size: u64, what: str = "written") fails { ferritin.Error } {
+    if at % 4 != 0 || size % 4 != 0 { fail ferritin.Error { what: "$size bytes at $at can't be $what: both have to be multiples of 4" } }
     if at > b.size || size > b.size - at { fail ferritin.Error { what: "$size bytes at $at don't fit in a buffer of ${b.size}" } }
 }
 
@@ -374,6 +420,12 @@ pub fn WebWindow.hide_mouse(_w: WebWindow, on: bool) needs { Page } { Page.hide_
 pub fn WebWindow.is_mouse_locked(w: WebWindow) -> bool { w.heard.locked }
 
 pub fn WebFrame.use_pipeline(f: WebFrame, p: WebPipeline) needs { Page } requires p.format == f.format && p.deep == f.deep && p.smooth == f.smooth { Page.use_pipeline(f.one, p.one) }
+pub fn WebFrame.use_kernel(f: WebFrame, k: WebKernel) needs { Page } { Page.use_kernel(f.one, k.one) }
+pub fn WebFrame.run(f: WebFrame, count: u64) needs { Page } {
+    if count == 0 { return }
+    let (wide, rows): (u32, u32) = ferritin.web_groups(count)
+    Page.run(f.one, count.to_u32(), ferritin.GROUP_OF, wide, rows)
+}
 pub fn WebFrame.set_floats(f: WebFrame, floats: [f32]) needs { Page } { Page.set_floats(f.one, floats) }
 pub fn WebFrame.set_buffer(f: WebFrame, index: u64, b: WebBuffer) needs { Page } { Page.set_buffer(f.one, index.to_u32(), b.one) }
 pub fn WebFrame.set_texture(f: WebFrame, index: u64, t: WebTexture) needs { Page } requires t.one != f.onto { Page.set_texture(f.one, index.to_u32(), t.one) }

@@ -7,8 +7,10 @@ const SAMPLES = 4
 const blend = (srcFactor, dstFactor, one, rest) => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor: one, dstFactor: rest } })
 const MIXES = [undefined, blend('src-alpha', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'),
     blend('one', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'), blend('src-alpha', 'one', 'zero', 'one')]
-// The numbers of `set_floats` have a place of their own for each draw. WebGPU wants those 256 bytes apart.
+// The numbers of `set_floats` have a place of their own for each draw, and for each run of a kernel. WebGPU wants those 256 bytes apart.
 const PLACE = 256, PLACES = 256
+// Where a kernel finds how many times it should run, and how many are in a row: behind the 28 numbers of `Work.set_floats`.
+const RUNS = 28
 // Draws a texture half as large, which WebGPU can't do by itself.
 const HALVE = `@group(0) @binding(0) var whole: texture_2d<f32>;
 @group(0) @binding(1) var smooth_one: sampler;
@@ -36,6 +38,8 @@ export async function run(url, name, canvas, say = console.log) {
     const text = (at, n) => new TextDecoder().decode(bytes(at, n))
     const give = (what, at, n) => new TextEncoder().encodeInto(what, bytes(at, n)).written
     const wrong = what => { trouble ||= what; return 0 }
+    // Each pipeline has a copy of its shaders. Safari 27 makes them longer for each that it makes of the same one, until it can't compile them.
+    const fresh = code => device.createShaderModule({ code })
     const write = (one, at, from) => device.queue.writeBuffer(all[one], at >>> 0, from)
     const put = size => (one, x, y, w, h, row, at, n) =>
         device.queue.writeTexture({ texture: all[one].one, origin: [x, y] }, bytes(at, n * size), { bytesPerRow: row }, [w, h])
@@ -49,8 +53,21 @@ export async function run(url, name, canvas, say = console.log) {
             colorAttachments: [{ ...many ? { view: many.createView(), resolveTarget: view, storeOp: 'discard' } : { view, storeOp: 'store' }, loadOp: 'clear', clearValue: { r, g, b, a } }],
             depthStencilAttachment: sheet && { view: sheet.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
         })
+        return started(coder, pass, layout.one)
+    }
+    // A frame, or work, which is handed things in the same way.
+    const started = (coder, pass, layout) => {
         open++
-        return keep({ coder, pass, buffers: Array(4).fill(nothing.buffer), textures: Array(8).fill(nothing.view), here: [], used: 0, last: null, changed: true })
+        return keep({ coder, pass, layout, takes: 15, buffers: Array(4).fill(nothing.buffer), textures: Array(8).fill(nothing.view), here: [], used: 0, last: null, changed: true })
+    }
+    // Where `ferritin.shading.wgsl` has everything, for shaders of these stages. `writes` has a bit for each buffer that they write to.
+    const places_for = (visibility, writes = 0) => {
+        const entries = [0, 1, 2, 3].map(binding => ({ binding, visibility, buffer: { type: writes >> binding & 1 ? 'storage' : 'read-only-storage' } }))
+        entries.push({ binding: 4, visibility, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 128 } })
+        for (let i = 0; i < 8; i++) entries.push({ binding: 8 + i, visibility, texture: {} })
+        for (let i = 0; i < 4; i++) entries.push({ binding: 16 + i, visibility, sampler: {} })
+        const one = device.createBindGroupLayout({ entries })
+        return { one, all: device.createPipelineLayout({ bindGroupLayouts: [one] }) }
     }
     const ready = f => {
         // A draw without numbers of its own has those of the one before.
@@ -64,10 +81,11 @@ export async function run(url, name, canvas, say = console.log) {
             f.changed ||= i % PLACES == 0
         }
         if (f.changed) {
-            const entries = f.buffers.map((buffer, binding) => ({ binding, resource: { buffer } }))
+            // A kernel isn't given what it doesn't take, as it may be another one that it writes to.
+            const entries = f.buffers.map((buffer, binding) => ({ binding, resource: { buffer: f.takes >> binding & 1 ? buffer : nothing.buffer } }))
             entries.push({ binding: 4, resource: { buffer: places[Math.floor((f.used - 1) / PLACES)], size: 128 } })
             f.textures.forEach((resource, i) => entries.push({ binding: 8 + i, resource }))
-            f.group = device.createBindGroup({ layout: layout.one, entries: entries.concat(samplers) })
+            f.group = device.createBindGroup({ layout: f.layout, entries: entries.concat(samplers) })
             f.changed = false
         }
         f.pass.setBindGroup(0, f.group, [(f.used - 1) % PLACES * PLACE])
@@ -152,14 +170,7 @@ export async function run(url, name, canvas, say = console.log) {
             for (const format in halves) delete halves[format]
             sheet = many = undefined
 
-            // Where `ferritin.shading.wgsl` has everything.
-            const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
-            const entries = [0, 1, 2, 3].map(binding => ({ binding, visibility, buffer: { type: 'read-only-storage' } }))
-            entries.push({ binding: 4, visibility, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 128 } })
-            for (let i = 0; i < 8; i++) entries.push({ binding: 8 + i, visibility, texture: {} })
-            for (let i = 0; i < 4; i++) entries.push({ binding: 16 + i, visibility, sampler: {} })
-            const one = device.createBindGroupLayout({ entries })
-            layout = { one, all: device.createPipelineLayout({ bindGroupLayouts: [one] }) }
+            layout = places_for(GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT)
             samplers = [0, 1, 2, 3].map(i => {
                 const filter = i % 2 ? 'linear' : 'nearest', address = i > 1 ? 'repeat' : 'clamp-to-edge'
                 return { binding: 16 + i, resource: device.createSampler({ minFilter: filter, magFilter: filter, mipmapFilter: filter, addressModeU: address, addressModeV: address }) }
@@ -182,13 +193,12 @@ export async function run(url, name, canvas, say = console.log) {
         },
 
         async shaders(at, n) {
-            const code = text(at, n), module = device.createShaderModule({ code })
-            const bad = (await module.getCompilationInfo()).messages.find(m => m.type == 'error')
+            const code = text(at, n), bad = (await fresh(code).getCompilationInfo()).messages.find(m => m.type == 'error')
             if (bad) { trouble = ''; return wrong(`the browser refuses line ${bad.lineNum} of the shaders: ${bad.message}`) }
-            return keep({ module, code })
+            return keep({ code })
         },
         async pipeline(shaders, v, vn, f, fn, format, mix, depth, smooth) {
-            const { module, code } = all[shaders]
+            const { code } = all[shaders], module = fresh(code)
             const find = (stage, name) => code.includes(`@${stage} fn main_${name}(`) ? { module, entryPoint: 'main_' + name } : wrong(`there is no ${stage} shader called ${name}`)
             const vertex = find('vertex', text(v, vn)), fragment = find('fragment', text(f, fn))
             if (!vertex || !fragment) return 0
@@ -197,10 +207,48 @@ export async function run(url, name, canvas, say = console.log) {
             try { return keep(await device.createRenderPipelineAsync({ layout: layout.all, vertex, fragment, depthStencil, multisample: { count: smooth ? SAMPLES : 1 } })) } catch (e) { return wrong(e.message) }
         },
 
-        buffer: size => keep(device.createBuffer({ size: size >>> 0, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST })),
+        buffer: size => keep(device.createBuffer({ size: size >>> 0, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC })),
         write: (one, to, at, n) => write(one, to, bytes(at, n)),
         write_floats: (one, to, at, n) => write(one, to, floats(at, n)),
         write_words: (one, to, at, n) => write(one, to, new Uint32Array(memory.buffer, at >>> 0, n >>> 0)),
+
+        async read_buffer(one, from, at, n) {
+            const buffer = device.createBuffer({ size: n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+            const coder = device.createCommandEncoder()
+            coder.copyBufferToBuffer(all[one], from >>> 0, buffer, 0, n)
+            device.queue.submit([coder.finish()])
+            try { await buffer.mapAsync(GPUMapMode.READ) } catch (e) { return wrong(e.message) }
+            bytes(at, n).set(new Uint8Array(buffer.getMappedRange()))
+            buffer.destroy()
+            return trouble ? 0 : 1
+        },
+        read_words: async (one, from, at, n) => page.read_buffer(one, from, at, n * 4),
+
+        async kernel(shaders, at, n, takes) {
+            const { code } = all[shaders], name = text(at, n)
+            if (!code.includes(`@compute @workgroup_size(64) fn main_${name}(`)) return wrong('there is no kernel called ' + name)
+            const { one, all: every } = places_for(GPUShaderStage.COMPUTE, takes >> 4)
+            try { return keep({ pipeline: await device.createComputePipelineAsync({ layout: every, compute: { module: fresh(code), entryPoint: 'main_' + name } }), layout: one, takes: takes & 15 }) } catch (e) { return wrong(e.message) }
+        },
+        begin_work() {
+            if (trouble) return 0
+            const coder = device.createCommandEncoder()
+            return started(coder, coder.beginComputePass())
+        },
+        use_kernel(w, one) {
+            const { pipeline, layout, takes } = all[one]
+            all[w].pass.setPipeline(pipeline)
+            Object.assign(all[w], { layout, takes, changed: true })
+        },
+        run(i, count, group, wide, rows) {
+            // Each has a place of its own, with the numbers that were handed over last.
+            const w = all[i]
+            w.numbers = w.last ?? w.numbers
+            w.last = w.numbers ?? []
+            const pass = ready(w), from = (w.used - 1) % PLACES * PLACE / 4 + RUNS
+            new Uint32Array(w.here[w.here.length - 1].buffer).set([count, wide * group], from)
+            pass.dispatchWorkgroups(wide, rows)
+        },
 
         texture(w, h, kind, depth, smaller, smooth, read) {
             const format = FORMATS[kind], { TEXTURE_BINDING, COPY_DST, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage

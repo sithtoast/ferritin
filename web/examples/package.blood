@@ -3,7 +3,7 @@ Package {
     name: "ferritin.web.examples"
     ffi: Ffi {
         // What the page starts.
-        symbols: ["cube", "swarm", "smoke", "glow", "triangle"]
+        symbols: ["cube", "swarm", "smoke", "glow", "dust", "triangle"]
         // `web/ferritin.js` has what Ferritin needs of a page, and a browser only puts the two together when the page opens.
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
     }

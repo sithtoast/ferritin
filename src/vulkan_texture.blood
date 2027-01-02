@@ -208,8 +208,8 @@ pub fn VkTexture.begin(mut t: VkTexture, clear: Color) -> VkFrame needs { Vulkan
 /// Has the chip draw on a texture, in turn with what reads it. `pools` are those of the frame.
 priv fn vk_drew(base: VkBase, commands: u64, image: u64, pools: u64) needs { Vulkan } fails { Error } {
     if !(std.os.target() is .Linux | .Windows) { return }
-    // The picture, but not its smaller copies, ends ready to be copied (6), once that can begin (0x1000). Shaders (0x88, reading 0x20) want it their way (5).
-    Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image })
+    // The picture, but not its smaller copies, ends ready to be copied (6), once that can begin (0x1000). Shaders and kernels (0x888, reading 0x20) want it their way (5).
+    Vulkan.turn_image(commands, 0x1000, 0x888, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image })
     // Nothing uses them if this goes wrong.
     vk_set_word(vk_trip_at(pools), 0)
     vk_check(Vulkan.end(commands), "end a picture")?
@@ -311,15 +311,15 @@ priv fn vk_fill(t: VkTexture, buffer: u64, part: Option<VkCopy>, size: u64) -> u
     let image: u64 = t.picture.image
     let commands: u64 = vk_begin_write(t.rooms.base)?
     let levels: u32 = if part is .Some(_) { 1 } else { vk_levels(t) }
-    // Copying (0x1000, writing 0x1000) waits for what still reads the old one: both shaders (0x88), and copies before it.
+    // Copying (0x1000, writing 0x1000) waits for what still reads the old one: all shaders (0x888), and copies before it.
     // Then the picture is the best way to copy to (7), and what was in a new one (0) doesn't matter.
-    Vulkan.turn_image(commands, 0x1088, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x1000, from: if part is .Some(_) { 5 } else { 0 }, to: 7, image, levels })
+    Vulkan.turn_image(commands, 0x1888, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x1000, from: if part is .Some(_) { 5 } else { 0 }, to: 7, image, levels })
     match part {
         .Some(p) => Vulkan.copy_in(commands, buffer, image, 7, 1, p),
         .None => Vulkan.clear_image(commands, image, 7, [0.0f32, 0.0, 0.0, 0.0], 1, [1u32, 0, levels, 0, 1]),
     }
-    // Shaders that come after it (0x88, reading 0x20) see it, the best way for them (5).
-    Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x20, from: 7, to: 5, image, levels })
+    // Shaders that come after it (0x888, reading 0x20) see it, the best way for them (5).
+    Vulkan.turn_image(commands, 0x1000, 0x888, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x20, from: 7, to: 5, image, levels })
     vk_end_write(t.rooms.base, size)?
 }
 
@@ -341,8 +341,8 @@ pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error }
     let image: u64 = t.picture.image
     let commands: u64 = vk_begin_write(t.rooms.base)?
     // It waits for what still reads and writes them, as a write does. What was in the copies (0) doesn't matter.
-    Vulkan.turn_image(commands, 0x1088, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x800, from: 5, to: 6, image })
-    Vulkan.turn_image(commands, 0x1088, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x1000, from: 0, to: 7, image, level: 1, levels: levels - 1 })
+    Vulkan.turn_image(commands, 0x1888, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x800, from: 5, to: 6, image })
+    Vulkan.turn_image(commands, 0x1888, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x1000, from: 0, to: 7, image, level: 1, levels: levels - 1 })
     let (w, h) = (t.w, t.h)
     for level in 1..levels {
         // Halfway between four pixels, a smooth way to read (1) mixes a quarter of each. Every chip has to allow that for these
@@ -354,7 +354,7 @@ pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error }
         // The next one is made from this one, once it's there.
         Vulkan.turn_image(commands, 0x1000, 0x1000, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0x1000, reads: 0x800, from: 7, to: 6, image, level })
     }
-    Vulkan.turn_image(commands, 0x1000, 0x88, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image, levels })
+    Vulkan.turn_image(commands, 0x1000, 0x888, 0, 0, 0, 0, 0, 1, VkImageBarrier { wrote: 0, reads: 0x20, from: 6, to: 5, image, levels })
     let _ = vk_end_write(t.rooms.base, 0)?
 }
 
@@ -362,7 +362,7 @@ pub fn VkTexture.fill_smaller(mut t: VkTexture) needs { Vulkan } fails { Error }
 /// that frame can't read it.
 pub fn VkFrame.set_texture(mut f: VkFrame, index: u64, t: VkTexture) needs { Vulkan } requires index < VK_MOST_TEXTURES && t.picture.image != f.image {
     if !(std.os.target() is .Linux | .Windows) { return }
-    if index < VK_FIRST_TEXTURES { Vulkan.use_sets(f.commands, 0, f.base.layout, index.to_u32(), 1, [t.picture.set], 0, 0); return }
+    if index < VK_FIRST_TEXTURES { Vulkan.use_sets(f.commands, f.shared.kind, f.base.layout, index.to_u32(), 1, [t.picture.set], 0, 0); return }
     let at: u64 = VK_MOST_TEXTURES - 1 - index
     f.shared.views[at] = t.picture.view
     vk_hand_over(mut f, at, t.picture.late)
