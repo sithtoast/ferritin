@@ -13,11 +13,13 @@
     nav a:hover { background: #2a2233; }
     nav a[aria-current] { background: #ffa633; color: #0d0a12; }
     canvas { border-radius: 6px; display: block; outline: none; }
-    pre { color: #998; font-size: 13px; white-space: pre-wrap; }
+    pre, #speed { color: #998; font-size: 13px; }
+    pre { white-space: pre-wrap; }
+    code { background: #1a1522; overflow-wrap: anywhere; }
 </style>
 <h1>Ferritin</h1>
 <p>Programs in Blood that draw with the graphics chip: with Metal on a Mac, and with WebGPU here, from the same code.
-    <a href="https://github.com/sithtoast/ferritin">See how</a></p>
+    <a href="https://github.com/sithtoast/ferritin">See how</a>, or <a href="check.html">run the tests</a> in this browser.</p>
 <!-- Each opens the page anew, as a program that has started only ends with its page. -->
 <nav>
     <a href="?cube" title="Two cubes, one through the other. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, and space to stop them. M locks the mouse, to look around by moving it.">Cube</a>
@@ -29,7 +31,19 @@
 </nav>
 <canvas></canvas>
 <p id="about"></p>
+<p id="speed"></p>
 <pre></pre>
+<details>
+    <summary>Nothing to see, or something wrong?</summary>
+    <p>It takes WebGPU, and Chrome or Edge 137, Firefox 153 or Safari 27, or a later one. On Linux, not all of them have WebGPU turned on:</p>
+    <ul>
+        <li>Chrome has it with Intel chips from about 2020 on, and with NVIDIA's on Wayland. With others, such as AMD's, close Chrome and start it with
+            <code>--enable-unsafe-webgpu --ozone-platform=x11 --use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE</code></li>
+        <li>Firefox has it in Nightly. In others, set <code>dom.webgpu.enabled</code> to <code>true</code> in <code>about:config</code>, and start it again.</li>
+    </ul>
+    <p>Browsers leave that off as they haven't tried it enough, so put it back after that.</p>
+    <p><a href="check.html">The tests</a> take a few seconds and say what works, with a text to copy. <a href="https://github.com/sithtoast/ferritin/issues">An issue</a> is a good place for that, with what you saw.</p>
+</details>
 <script type="module">
     import { run } from './ferritin.js'
     const one = name => document.querySelector(name), links = [...document.querySelectorAll('nav a')]
@@ -38,6 +52,17 @@
     one('#about').textContent = link.title
     // Not with `append`: an extension can have replaced that with one that only takes elements, and then the program stops.
     const say = text => { lines.textContent += text + '\n' }
+    if (!await navigator.gpu?.requestAdapter()) one('details').open = true
+    // How many pictures the browser asks for.
+    let asked = 0, since = performance.now()
+    const ask = requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = f => { asked++; return ask(f) }
+    setInterval(() => {
+        const now = performance.now()
+        one('#speed').textContent = asked ? `${Math.round(asked / (now - since) * 1000)} pictures a second` : ''
+        asked = 0
+        since = now
+    }, 1000)
     run('examples.wasm', link.search.slice(1), one('canvas'), say).catch(e => say(e.message))
 </script>
 </html>

@@ -3,6 +3,7 @@
 
 Usage: tools/check-web [PORT]
        tools/check-web --compile     only sees whether the tests compile, which needs neither wasm-ld nor a browser
+       tools/check-web --page DIR    puts the page with the examples and the tests there, as it goes online
 
 It makes a page of them in a copy of this folder, also of what isn't committed, and says where to open it. The browser does the rest,
 and this ends with what came of it. It needs LLVM's wasm-ld, and a browser with WebGPU.
@@ -98,6 +99,24 @@ priv fn body_{n}() needs {{ ferritin.any.Chip }} fails {{ ferritin.Error }} {{
     return re.sub(r'provide \{ (ferritin\.)?any\.Chip \} \{(?! try_)', 'if true {', text)
 
 
+def version():
+    """Which commit this is, with a + if something has changed since."""
+    git = lambda *what: subprocess.run(['git', *what], cwd=HERE, check=True, capture_output=True, text=True).stdout.strip()
+    return git('rev-parse', '--short', 'HEAD') + ('+' if git('status', '--porcelain') else '')
+
+
+def whole_page(to):
+    """The examples and the tests in one folder, which any server can hand out."""
+    to.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run([find_blood(), 'build', 'ferritin.web.examples', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', str(to / 'examples.wasm')], cwd=HERE, capture_output=True, text=True)
+    if done.returncode: sys.exit('check-web: the examples can\'t be built:\n' + (done.stdout + done.stderr)[-6000:])
+    with tempfile.TemporaryDirectory() as work:
+        page, count = build(pathlib.Path(work))
+        for file in page.iterdir(): (to / file.name).write_bytes(file.read_bytes())
+    (to / 'index.html').write_bytes((HERE / 'web/index.html').read_bytes())
+    print(f'{to} has the examples and {count} tests')
+
+
 def build(work, whole=True):
     files = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', 'src', 'package.blood'], cwd=HERE, check=True, capture_output=True, text=True).stdout.split()
     for file in files:
@@ -123,11 +142,14 @@ def build(work, whole=True):
     done = subprocess.run([find_blood(), 'build', *what, '--target', 'wasm32-unknown-unknown'], cwd=work, capture_output=True, text=True)
     if done.returncode: sys.exit('check-web: the tests can\'t be built:\n' + (done.stdout + done.stderr)[-6000:])
     for file in ['ferritin.js', 'check.html']: (page / file).write_bytes((HERE / 'web' / file).read_bytes())
-    (page / 'tests.json').write_text(json.dumps(names))
+    (page / 'tests.json').write_text(json.dumps({'version': version(), 'names': names}))
     return page, len(names)
 
 
 def main():
+    if sys.argv[1:2] == ['--page']:
+        if len(sys.argv) != 3: sys.exit(__doc__)
+        return whole_page(pathlib.Path(sys.argv[2]).resolve())
     only_compile = sys.argv[1:] == ['--compile']
     port = 8000 if only_compile or len(sys.argv) < 2 else int(sys.argv[1])
     with tempfile.TemporaryDirectory() as work:

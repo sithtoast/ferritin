@@ -7,15 +7,22 @@
     .ok { color: #7c6; }
     .failed { color: #f65; }
     li pre { margin: 0; color: #ddd; white-space: pre-wrap; }
+    a { color: #ffa633; }
+    textarea { background: #1a1522; border: 0; border-radius: 6px; box-sizing: border-box; color: #ddd; font: 13px/1.5 monospace; padding: .5rem; width: 100%; }
 </style>
 <h1>Running</h1>
+<p>These tests see whether this browser draws what it should. <a href="./">The examples</a> are for looking at.</p>
+<div id="result" hidden>
+    <p>This is what came of it, to copy and send on. This page sends it nowhere.</p>
+    <textarea readonly rows="10"></textarea>
+</div>
 <ol></ol>
 <canvas hidden></canvas>
 <script type="module">
-    // `tools/check-web` makes what this runs, and hears how it went.
+    // `tools/check-web` makes what this runs, and hears how it went if it started this.
     import { run } from './ferritin.js'
     const list = document.querySelector('ol'), canvas = document.querySelector('canvas'), tests = []
-    const names = await fetch('tests.json').then(all => all.json()).catch(() => [])
+    const { version, names } = await fetch('tests.json').then(all => all.json()).catch(() => ({ names: [] }))
     if (!names.length) throw document.querySelector('h1').textContent = 'There are no tests here: start tools/check-web'
     for (const [i, name] of names.entries()) {
         const item = list.appendChild(document.createElement('li')), said = []
@@ -27,6 +34,16 @@
         tests.push({ name, ok, said })
     }
     document.querySelector('h1').textContent = `${tests.filter(t => t.ok).length} of ${tests.length} passed`
-    await fetch('done', { method: 'POST', body: JSON.stringify({ browser: navigator.userAgent, tests }) })
+    // WebGPU only names a family of chips, so this asks WebGL too, which can be on another one if there are two.
+    const gl = document.createElement('canvas').getContext('webgl'), more = gl?.getExtension('WEBGL_debug_renderer_info')
+    const chip = (await navigator.gpu?.requestAdapter())?.info
+    document.querySelector('textarea').value = [
+        document.querySelector('h1').textContent, `Ferritin ${version}`, navigator.userAgent,
+        'WebGPU: ' + ([chip?.vendor, chip?.architecture, chip?.description].filter(Boolean).join(', ') || 'none'),
+        'WebGL: ' + (gl?.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? 'none'),
+        ...tests.filter(t => !t.ok).map(t => `FAILED ${t.name}\n  ${t.said.join('\n  ')}`),
+    ].join('\n')
+    document.querySelector('#result').hidden = false
+    if (location.hostname == '127.0.0.1' || location.hostname == 'localhost') await fetch('done', { method: 'POST', body: JSON.stringify({ browser: navigator.userAgent, tests }) })
 </script>
 </html>
