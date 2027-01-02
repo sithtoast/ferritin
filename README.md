@@ -397,7 +397,7 @@ blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib 
 python3 -m http.server 8000 --bind 127.0.0.1 -d web
 ```
 
-Then open `http://127.0.0.1:8000`. The smoke, for example, is [this one](examples/shared/src/smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
+Then open `http://127.0.0.1:8000`. `tools/check-web --page DIR` puts that page in a folder together with [the tests](#check-a-change), to go online. The smoke, for example, is [this one](examples/shared/src/smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
 
 1. Blood lets nobody call a `main`, so put what it does in a function of its own, as the examples do with `run`. That goes in a package without a `main`, like [examples/shared](examples/shared/package.blood), which your program and the page both use: newer versions of Blood, such as 0.0.30, refuse a `main` in a package that another one uses.
 2. Make a package for the page, like [web/examples](web/examples/package.blood), with its `Link`, and what the page starts as an `@export`. `PageSystem` gives the program a clock, and a place for its lines of text:
@@ -417,7 +417,7 @@ What's different there:
 - The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
 - There are no settings and no files, and Ferritin plays no sound anywhere.
 
-On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. The tests of [smooth edges](#smooth-edges) and [kernels](#kernels) pass in all of these too, and the dust looks right in them. Linux and phones weren't tried. On Linux, Chrome only has WebGPU turned on with some Intel and NVIDIA chips, and Firefox only in Nightly: [the page](web/index.html) says how to turn it on with others. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
 
 ## What it can't do yet
 
@@ -453,7 +453,7 @@ GitHub does that with each push, on x86-64, where Mesa's Vulkan draws with the p
 
 `tools/check` does more: it's for the Mac, and also builds the examples, compiles for Linux and Windows, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
 
-`tools/check-web` makes a page that runs the tests of `ferritin.any` in a browser, with the same pixels and numbers to come out as with Metal and Vulkan. It says which address to open, and then how it went. It needs `wasm-ld`.
+`tools/check-web` makes a page that runs the tests of `ferritin.any` in a browser, with the same pixels and numbers to come out as with Metal and Vulkan. It says which address to open, and then how it went. It needs `wasm-ld`. The page also has a text with the browser, the graphics chip and what failed, to copy.
 
 ## Versions
 
