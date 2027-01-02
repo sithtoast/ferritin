@@ -1,4 +1,4 @@
-/// Work for the chip that isn't drawing: one function, a kernel, that runs many times at once, and writes what it makes to buffers.
+/// Work for the chip that isn't drawing: one function, a kernel, that runs many times at once, and writes what it makes to buffers and textures.
 namespace ferritin
 
 /// A kernel, ready to run. Release it with `close`. `most` is how many times of it Metal takes in one group.
@@ -11,6 +11,8 @@ priv const GROUP: u64 = 256
 
 /// How many times of a kernel are in one group with Vulkan and in a browser, where the kernel itself says so. All chips take that many.
 pub const GROUP_OF: u32 = 64
+/// The same both ways, for a kernel that counts in two directions.
+pub const GROUP_SIDE: u32 = 8
 /// How many groups all of those take in one direction.
 priv const MOST_GROUPS: u64 = 65535
 
@@ -20,6 +22,9 @@ priv fn groups_for(count: u64) -> (u32, u32) {
     let rows: u64 = (all + MOST_GROUPS - 1) / MOST_GROUPS
     if rows == 0 { (0, 0) } else { (((all + rows - 1) / rows).to_u32(), rows.to_u32()) }
 }
+
+/// How many groups there have to be for a side of `n`, if they are `GROUP_SIDE` both ways.
+priv fn groups_along(n: u64) -> u32 { ((n + GROUP_SIDE.to_u64() - 1) / GROUP_SIDE.to_u64()).to_u32() }
 
 /// Gets the kernel function called `name` ready.
 pub fn Device.kernel(d: Device, s: Shaders, name: str) -> Kernel needs { Mac } fails { Error } {
@@ -74,7 +79,8 @@ pub fn Work.set_buffer(mut w: Work, index: u64, b: Buffer, start: u64) needs { M
     let _ = tell_4(w.encoder, c"setBuffer:offset:atIndex:", b.raw, start, index, 0)
 }
 
-/// Hands a texture to the kernel, as `[[texture(index)]]`, to be read.
+/// Hands a texture to the kernel, as `[[texture(index)]]`, to be read, or written if it was made with `Extra { kernels: true }` and the
+/// kernel says `access::write`. It can't be at two places then.
 pub fn Work.set_texture(mut w: Work, index: u64, t: Texture) needs { Mac } requires index < 31 {
     let _ = tell_4(w.encoder, c"setTexture:atIndex:", t.raw, index, 0, 0)
 }
@@ -85,6 +91,16 @@ pub fn Work.set_texture(mut w: Work, index: u64, t: Texture) needs { Mac } requi
 pub fn Work.run(mut w: Work, count: u64) needs { Mac } requires w.most > 0 {
     if !(std.os.target() is .MacOs) || count == 0 { return }
     Mac.run(w.encoder, Mac.selector(c"dispatchThreads:threadsPerThreadgroup:"), Three { a: count, b: 1, c: 1 }, Three { a: w.most, b: 1, c: 1 })
+}
+
+/// The same in two directions: once for each pixel of a picture that is `wide` by `high`, say. The kernel gets where it is, from 0, 0 on, if it
+/// takes its `[[thread_position_in_grid]]` as a `uint2`.
+pub fn Work.run_over(mut w: Work, wide: u64, high: u64) needs { Mac } requires w.most > 0 {
+    if !(std.os.target() is .MacOs) || wide == 0 || high == 0 { return }
+    // Few kernels take so much that Metal has less than 64 of them in a group.
+    let side: u64 = GROUP_SIDE.to_u64()
+    let group: Three = if w.most >= side * side { Three { a: side, b: side, c: 1 } } else { Three { a: w.most, b: 1, c: 1 } }
+    Mac.run(w.encoder, Mac.selector(c"dispatchThreads:threadsPerThreadgroup:"), Three { a: wide, b: high, c: 1 }, group)
 }
 
 /// Hands the work to the chip, and doesn't wait for it. `Buffer.read` does.

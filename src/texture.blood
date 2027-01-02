@@ -42,12 +42,16 @@ pub struct Extra {
     /// Smooth edges for what's drawn on it, as `Showing` has them. It takes pipelines with `How { smooth: true }`. Shaders only read
     /// the picture that comes of it.
     pub smooth: bool = false
+    /// Kernels can write to it, and not only read it. They only write the whole picture, and smaller copies stay as they were until
+    /// `fill_smaller`. With Vulkan, `ferritin.any` and in browsers, this only works with `Rgba16Float`, which is what they all have to take. Metal
+    /// takes all but `Bgra8Srgb`.
+    pub kernels: bool = false
 }
 
 /// A picture that shaders read. Release it with `close`, also while the chip still draws with it.
 ///
 /// `depth` is only there if it was made with that, to be drawn on, and so is `many`, for smooth edges. `smaller` says whether it has
-/// smaller copies.
+/// smaller copies, and `kernels` whether those can write to it.
 pub linear struct Texture {
     priv raw: u64
     priv depth: u64
@@ -57,6 +61,7 @@ pub linear struct Texture {
     priv format: TextureFormat
     priv rooms: Rooms
     priv smaller: bool = false
+    priv kernels: bool = false
 }
 
 /// The longest row that Metal copies from, in pixels.
@@ -77,10 +82,12 @@ pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: TextureForma
 pub fn Device.texture_with(d: Device, w: u32, h: u32, format: TextureFormat, extra: Extra) -> Texture needs { Mac } fails { Error } {
     if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > MOST_PIXELS || h > MOST_PIXELS { fail Error { what: "a texture can't be $w by $h pixels" } }
-    // Shaders read it, some can be drawn on too, and it's in the chip's own memory.
-    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, extra.smaller, if format.is_drawable() { 5 } else { 1 }, 2)
+    if extra.kernels && format is .Bgra8Srgb { fail Error { what: "kernels can't write to a texture of ${texture_name(format)}" } }
+    // Shaders read it (1), some can be drawn on too (4), kernels may write to it (2), and it's in the chip's own memory.
+    let usage: u64 = (if format.is_drawable() { 5u64 } else { 1 }) + (if extra.kernels { 2 } else { 0 })
+    let raw: u64 = new_texture(d.raw, texture_number(format), w, h, extra.smaller, usage, 2)
     if raw == 0 { fail Error { what: "there was no memory for a texture of $w by $h pixels" } }
-    let t: Texture = Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d), smaller: extra.smaller }
+    let t: Texture = Texture { raw, depth: 0, w, h, format, rooms: new_rooms(d), smaller: extra.smaller, kernels: extra.kernels }
     if extra.depth {
         t.depth = new_depth(d.raw, w, h, extra.smooth)
         if t.depth == 0 { t.close(); fail Error { what: "there was no memory for the depth of $w by $h pixels" } }

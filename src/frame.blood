@@ -69,6 +69,7 @@ pub fn Device.surface_with_depth(d: Device, format: Format) -> Surface needs { M
 /// The same, with all that can be chosen, such as smooth edges. It can't have smaller copies, as no shader reads it.
 pub fn Device.surface_with(d: Device, format: Format, extra: Extra) -> Surface needs { Mac } fails { Error } {
     if extra.smaller { fail Error { what: "only a texture can have smaller copies" } }
+    if extra.kernels { fail Error { what: "kernels can only write to a texture" } }
     let s = d.surface(format)?
     if extra.depth || extra.smooth { s.device = retain(d.raw) }
     s.extra = extra
@@ -149,6 +150,7 @@ pub fn Device.target_with_depth(d: Device, w: u32, h: u32, format: Format) -> Ta
 /// The same, with all that can be chosen, such as smooth edges. It can't have smaller copies, as no shader reads it.
 pub fn Device.target_with(d: Device, w: u32, h: u32, format: Format, extra: Extra) -> Target needs { Mac } fails { Error } {
     if extra.smaller { fail Error { what: "only a texture can have smaller copies" } }
+    if extra.kernels { fail Error { what: "kernels can only write to a texture" } }
     let t = d.target(w, h, format)?
     if extra.depth { t.depth = new_depth(d.raw, w, h, extra.smooth) }
     if extra.smooth { t.many = new_many(d.raw, t.format, w, h) }

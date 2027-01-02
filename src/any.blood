@@ -45,6 +45,21 @@ priv fn drop_vk_work(move w: VkWork) { let VkWork { frame, .. } = move w; drop_v
 /// What tells two buffers apart.
 priv fn mac_number(b: Buffer) -> u64 { b.raw }
 priv fn vk_number_of(b: VkBuffer) -> u64 { b.numbers.buffer }
+/// The same for textures.
+priv fn mac_picture(t: Texture) -> u64 { t.raw }
+priv fn vk_picture_of(t: VkTexture) -> u64 { t.picture.image }
+
+priv fn name_of(f: TextureFormat) -> str { texture_name(f) }
+
+/// Does a kernel in this SPIR-V write to a texture?
+priv fn paints(spirv: [u32]) -> bool {
+    let at: u64 = 5
+    while at < spirv.len() && spirv[at] >> 16 != 0 {
+        if spirv[at] & 0xffff == 99 { return true }
+        at += (spirv[at] >> 16).to_u64()
+    }
+    false
+}
 
 /// A frame ends with `finish`, which an empty one can't.
 priv fn drop_frame(move f: Frame) { let Frame { .. } = move f }
@@ -105,12 +120,16 @@ pub bundle Chip = { ferritin.Mac, ferritin.Vulkan, Page }
 pub const MOST_TEXTURES: u64 = 8
 /// How many buffers a frame can have at a time, next to its textures.
 pub const MOST_BUFFERS: u64 = 4
+/// How many of the textures a kernel can write to: the first ones.
+pub const MOST_WRITTEN: u64 = 4
 /// The most numbers that `set_floats` takes.
 pub const MOST_FLOATS: u64 = 32
 /// The most numbers that `Work.set_floats` takes. Vulkan's kernels find two more behind them.
 pub const MOST_WORK_FLOATS: u64 = 28
 /// The most times that `Work.run` runs a kernel: a bit more than a billion.
 pub const MOST_RUN: u64 = 0x4000_0000
+/// How many times `Work.run_over` runs it in each direction at most.
+pub const MOST_SIDE: u64 = 65536
 /// The most bytes that a buffer can have: 128 MB.
 priv const MOST_BUFFER: u64 = 0x800_0000
 /// Where Metal's shaders find the numbers of `set_floats`: after the buffers.
@@ -123,14 +142,13 @@ pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice
 pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [], priv kernels: Vec<(str, u32)> = [], priv web: u32 = 0 }
 /// How to draw: a vertex and a fragment shader, for one format, and for frames with depth and smooth edges or without. Release it with `close`.
 pub linear struct Pipeline { priv mac: ferritin.Pipeline, priv vk: ferritin.VkPipeline, priv web: WebPipeline = WebPipeline {} }
-/// A kernel: a function that runs many times at once, and writes what it makes to buffers. Release it with `close`, but not while work that
-/// uses it is unfinished. `takes` has a bit for each buffer that it takes, and then one for each that it can
-/// write to, as far as that's known.
+/// A kernel: a function that runs many times at once, and writes what it makes to buffers and textures. Release it with `close`, but not
+/// while work that uses it is unfinished. `takes` is what `ferritin.shading.Once` has of it, or 0 if that isn't known.
 pub linear struct Kernel { priv mac: ferritin.Kernel, priv vk: ferritin.VkKernel, priv web: WebKernel = WebKernel {}, priv takes: u32 = 0 }
 /// Memory that shaders read, and that kernels can write to. Release it with `close`, but not while a frame or work that uses it is
 /// unfinished.
 pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer, priv web: WebBuffer = WebBuffer {} }
-/// A picture that shaders read, and that can be drawn on first. Release it with `close`, but not while a frame that uses it is
+/// A picture that shaders read, and that can be drawn on first, or written by kernels. Release it with `close`, but not while a frame that uses it is
 /// unfinished.
 pub linear struct Texture { priv mac: ferritin.Texture, priv vk: ferritin.VkTexture, priv web: WebTexture = WebTexture {} }
 /// A picture in memory, which can be read back. Release it with `close`.
@@ -142,9 +160,9 @@ pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWin
 /// One picture while it's being drawn. It has to end with `finish`.
 pub linear struct Frame { priv mac: ferritin.Frame, priv vk: ferritin.VkFrame, priv w: u32, priv h: u32, priv ready: bool, priv web: WebFrame = WebFrame {} }
 
-/// Work for kernels while it's being put together. It has to end with `finish`. `has` are the buffers that it was given, each by a number of
-/// its own, and `takes` is that of its kernel.
-pub linear struct Work { priv mac: ferritin.Work, priv vk: ferritin.VkWork, priv web: WebFrame = WebFrame {}, priv has: [u64; 4] = [0; 4], priv takes: u32 = 0, priv ready: bool = false }
+/// Work for kernels while it's being put together. It has to end with `finish`. `has` are the buffers that it was given, and `seen` the
+/// textures, each by a number of its own. `open` has a bit for each of those that kernels can write to, and `takes` is that of its kernel.
+pub linear struct Work { priv mac: ferritin.Work, priv vk: ferritin.VkWork, priv web: WebFrame = WebFrame {}, priv has: [u64; 4] = [0; 4], priv seen: [u64; 8] = [0; 8], priv open: u32 = 0, priv takes: u32 = 0, priv ready: bool = false }
 
 /// Opens the first graphics chip that `find_chips` gives, with Metal on macOS, with Vulkan on Windows and Linux, and with
 /// WebGPU in a browser.
@@ -212,6 +230,8 @@ pub fn Device.most_pixels(d: Device) -> u32 {
 /// - In a kernel, `Work.set_floats` comes to the same places with up to `MOST_WORK_FLOATS`, and buffers can also be written. In SPIR-V its
 ///   groups are 64, 1 and 1, and two whole numbers follow at byte 112: how many times it should run, and how many are in a row. So its
 ///   number is `gl_GlobalInvocationID.y * row + gl_GlobalInvocationID.x`, and if that isn't below the first, it has to do nothing.
+/// - A kernel for `Work.run_over` has groups of 8, 8 and 1 in SPIR-V, and the two numbers say how wide and high all of it is. Outside of that,
+///   it has to do nothing. Kernels that write to textures only work with `compile_once`.
 /// - `set_texture(i, ...)`: `[[texture(i)]]`. In SPIR-V, 0 to 3 are set `i` at binding 0, and 4 to 7 are set 11 - `i` at
 ///   binding 1, which is next to a buffer: 4 is in set 7, 5 in 6, 6 in 5, and 7 in 4.
 /// - The samplers in SPIR-V are at bindings 1 to 4 of sets 0 to 3, for the nearest pixel, a smooth one, and the same for a
@@ -227,6 +247,8 @@ pub fn Device.most_pixels(d: Device) -> u32 {
 ///
 /// Where a frame wasn't given one, shaders must not read it. A browser only looks at `metal`, and takes what `compile_once` takes.
 pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ferritin.Error } {
+    // Before one runs, its textures have to be got ready, and nobody knows which.
+    if ferritin.paints(spirv) { fail ferritin.Error { what: "kernels that write to textures only work with compile_once" } }
     if std.os.target() is .Wasm { return d.compile_once(metal)? }
     if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv: spirv.to_vec() } }
     Shaders { mac: d.mac.compile(metal)?, spirv: [] }
@@ -243,20 +265,22 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 ///   with `greater` or `less` if it's never nearer or never farther than the triangle. Those take a pipeline with depth.
 /// - They can take `[[vertex_id]]` and `[[instance_id]]` as a `uint`, `[[stage_in]]`, `[[position]]`, buffers that are `const
 ///   device` or `constant`, and `texture2d<float>`, also with `access::read`.
-/// - `kernel` functions, which are `void`, and can take `[[thread_position_in_grid]]` and `[[threads_per_grid]]` as a `uint`, buffers, also
-///   those that are only `device`, without `const`, which they can write to, and textures. Of a `float4` in a buffer, they only
-///   write the parts that are meant. A `ushort` there can only be read.
+/// - `kernel` functions, which are `void`, and can take `[[thread_position_in_grid]]` and `[[threads_per_grid]]`, both as a `uint` for
+///   `Work.run` or both as a `uint2` for `Work.run_over`, buffers, also those that are only `device`, without `const`, which they can write to, and
+///   textures. Of a `float4` in a buffer, they only write the parts that are meant. A `ushort` there can only be read.
+/// - Textures 0 to 3 can be a `texture2d<float, access::write>` in a kernel, which has `write(color, place)`, with a `float4` and a `uint2`,
+///   `get_width()` and `get_height()`. The kernel can't read it, and nothing outside of it should be written.
 /// - `bool`, `int`, `uint`, `float`, two to four of them, `ushort`, `packed_float2` to `packed_float4`, `float2x2` to `float4x4`,
 ///   structs, several in a row, and other names for all of these with `typedef`.
 /// - Functions of your own, with `thread`, `constant` and `const device` references, `constant` numbers that all share, `if`, `for`,
 ///   `while`, `do`, `? :`, and the signs of C.
 /// - Pointers into buffers, in kernels also without the `const`: `buffer + 8`, `(const device Thing *)(buffer + 8)`, `const device Thing *things = ...`, and functions
-///   that take one. For Vulkan, such a function is made once for each buffer that it's called with.
+///   that take one. For Vulkan, such a function is made once for each buffer that it's called with, and so is one that takes a texture to write to.
 /// - Most functions for numbers, `sample` with `level` or `bias`, `read`, `get_width`, `get_height`, `get_num_mip_levels`,
 ///   `transpose`, `determinant`, `dfdx`, `dfdy`, `fwidth`, `discard_fragment`, `select` and `as_type`.
 ///
 /// `half`, `switch`, `#define` and other pointers don't work, among others. Nor do `atomic_uint` and `threadgroup`, and kernels can't count in
-/// two directions or write to textures. A `ushort` has to be converted for Metal's functions,
+/// three directions. A `ushort` has to be converted for Metal's functions,
 /// as in `max(int(a), 3)`. Nor can two functions share a name, or have one of Metal's own, such as `rotate`. What doesn't work is
 /// refused on every system, with the line that it's in, so a program that draws on macOS doesn't fail for that on another one.
 /// What Metal leaves open, such as what's past the end of a buffer or what a number divided by 0 is, can be something else with
@@ -378,7 +402,7 @@ pub fn Device.kernel(d: Device, s: Shaders, name: str) -> Kernel needs { Chip } 
     let takes: u32 = 0
     for (one, bits) in s.kernels { if one == name { takes = bits } }
     if std.os.target() is .Wasm { return Kernel { mac: ferritin.no_kernel(), vk: ferritin.no_vk_kernel(), web: d.web.kernel(s.web, name, takes)?, takes } }
-    if ferritin.with_vulkan() { return Kernel { mac: ferritin.no_kernel(), vk: d.vk.kernel(s.spirv, name)?, takes } }
+    if ferritin.with_vulkan() { return Kernel { mac: ferritin.no_kernel(), vk: d.vk.kernel(s.spirv, name, takes >> 16 & 15)?, takes } }
     Kernel { mac: d.mac.kernel(s.mac, name)?, vk: ferritin.no_vk_kernel(), takes }
 }
 
@@ -419,29 +443,58 @@ pub fn Work.set_buffer(mut w: Work, index: u64, b: Buffer) needs { Chip } requir
     if ferritin.with_vulkan() { w.vk.set_buffer(index, b.vk) } else { w.mac.set_buffer(index, b.mac, 0) }
 }
 
-/// Hands a texture to the kernel, to be read.
+/// Hands a texture to the kernel, to be read, or to be written if it was made with `Extra { kernels: true }`. When it runs, it needs each
+/// that it writes to, and can't have one of those at another place too.
 pub fn Work.set_texture(mut w: Work, index: u64, t: Texture) needs { Chip } requires index < MOST_TEXTURES {
+    w.seen[index] = if std.os.target() is .Wasm { t.web.one.to_u64() } else if ferritin.with_vulkan() { ferritin.vk_picture_of(t.vk) } else { ferritin.mac_picture(t.mac) }
+    let bit: u32 = 1u32 << index.to_u32()
+    w.open = if t.mac.kernels || t.vk.kernels || t.web.kernels { w.open | bit } else { w.open & ~bit }
     if std.os.target() is .Wasm { w.web.set_texture(index, t.web); return }
     if ferritin.with_vulkan() { w.vk.set_texture(index, t.vk) } else { w.mac.set_texture(index, t.mac) }
 }
 
 /// Runs the kernel `count` times, which gets the number of each, from 0 on, as its `[[thread_position_in_grid]]`. That can be up to
-/// `MOST_RUN` times. It needs a kernel, and the buffers that `set_buffer` says.
+/// `MOST_RUN` times. It needs a kernel that doesn't count in two directions, and what `set_buffer` and `set_texture` say.
 ///
 /// The chip does many of them at once, in any order, so none should read or write what another one writes: nobody can say what comes of
-/// that. Nor should one write past the end of a buffer. The next `run` starts when all are done, and sees what they wrote.
+/// that. Nor should one write past the end of a buffer or outside of a texture. The next `run` starts when all are done, and sees what they wrote.
 ///
 /// A display waits while the chip is busy with this, and Windows stops a program that keeps it for 2 seconds. So what takes long goes
 /// in several works.
-pub fn Work.run(mut w: Work, count: u64) needs { Chip } requires w.ready && count <= MOST_RUN && has_what_it_takes(w.has, w.takes) {
+pub fn Work.run(mut w: Work, count: u64) needs { Chip } requires w.ready && count <= MOST_RUN && w.takes & ferritin.shading.COUNTS_IN_TWO == 0 && has_what_it_takes(w.has, w.takes) && has_its_textures(w.seen, w.open, w.takes) {
     if std.os.target() is .Wasm { w.web.run(count); return }
     if ferritin.with_vulkan() { w.vk.run(count) } else { w.mac.run(count) }
 }
+
+/// The same in two directions: once for each pixel of a picture that is `wide` by `high`, say. The kernel gets where it is, from 0, 0 on, as its
+/// `[[thread_position_in_grid]]`, and has to take that or `[[threads_per_grid]]` as a `uint2`. Both sides can be up to `MOST_SIDE`, and it
+/// still runs up to `MOST_RUN` times.
+pub fn Work.run_over(mut w: Work, wide: u64, high: u64) needs { Chip }
+    requires w.ready && wide <= MOST_SIDE && high <= MOST_SIDE && wide * high <= MOST_RUN && counts_in_two(w.takes) && has_what_it_takes(w.has, w.takes) && has_its_textures(w.seen, w.open, w.takes)
+{
+    if std.os.target() is .Wasm { w.web.run_over(wide, high); return }
+    if ferritin.with_vulkan() { w.vk.run_over(wide, high) } else { w.mac.run_over(wide, high) }
+}
+/// Of one that `compile` has read, nobody knows.
+priv fn counts_in_two(takes: u32) -> bool { takes == 0 || takes & ferritin.shading.COUNTS_IN_TWO != 0 }
+
 priv fn has_what_it_takes(has: [u64; 4], takes: u32) -> bool {
     let (a, b, c, d): (u64, u64, u64, u64) = (has[0], has[1], has[2], has[3])
     let all_there: bool = (takes & 16 == 0 || a != 0) && (takes & 32 == 0 || b != 0) && (takes & 64 == 0 || c != 0) && (takes & 128 == 0 || d != 0)
     all_there && !(a == b && clash(takes, 3)) && !(a == c && clash(takes, 5)) && !(a == d && clash(takes, 9)) && !(b == c && clash(takes, 6)) && !(b == d && clash(takes, 10)) && !(c == d && clash(takes, 12))
 }
+/// Is there a texture wherever it writes to one, which allows that, and isn't at another place that it takes?
+priv fn has_its_textures(seen: [u64; 8], open: u32, takes: u32) -> bool {
+    let (writes, all): (u32, u32) = (takes >> 16 & 15, (takes >> 8 | takes >> 16 & 15) & 255)
+    writes & ~open == 0 && (writes & 1 == 0 || places_of(seen, all, seen[0]) == 1) && (writes & 2 == 0 || places_of(seen, all, seen[1]) == 1)
+        && (writes & 4 == 0 || places_of(seen, all, seen[2]) == 1) && (writes & 8 == 0 || places_of(seen, all, seen[3]) == 1)
+}
+/// At how many of the places in `all` is `one`?
+priv fn places_of(seen: [u64; 8], all: u32, one: u64) -> u32 {
+    is_there(seen[0], all, 1, one) + is_there(seen[1], all, 2, one) + is_there(seen[2], all, 4, one) + is_there(seen[3], all, 8, one)
+        + is_there(seen[4], all, 16, one) + is_there(seen[5], all, 32, one) + is_there(seen[6], all, 64, one) + is_there(seen[7], all, 128, one)
+}
+priv fn is_there(seen: u64, all: u32, bit: u32, one: u64) -> u32 { if all & bit != 0 && seen == one { 1 } else { 0 } }
 /// Does it take both buffers of `pair`, and write to one of them?
 priv fn clash(takes: u32, pair: u32) -> bool { takes & pair == pair && takes & pair * 16 != 0 }
 
@@ -471,8 +524,10 @@ pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: ferritin.Tex
 }
 
 /// The same, with all that can be chosen, such as smaller copies for where it's drawn small. What's in those is not defined
-/// until the first `fill_smaller`, and `compile` says how a shader reads them.
+/// until the first `fill_smaller`, and `compile` says how a shader reads them. Kernels only write to `Rgba16Float`.
 pub fn Device.texture_with(d: Device, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> Texture needs { Chip } fails { ferritin.Error } {
+    // Metal alone takes more.
+    if extra.kernels && !(format is .Rgba16Float) { fail ferritin.Error { what: "kernels can't write to a texture of ${ferritin.name_of(format)}" } }
     if std.os.target() is .Wasm { return Texture { mac: ferritin.no_texture(), vk: ferritin.no_vk_texture(), web: d.web.texture_with(w, h, format, extra)? } }
     if ferritin.with_vulkan() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture_with(w, h, format, extra)? } }
     Texture { mac: d.mac.texture_with(w, h, format, extra)?, vk: ferritin.no_vk_texture() }

@@ -9,6 +9,7 @@ namespace ferritin
 priv fn web_format(format: TextureFormat, w: u32, h: u32, most: u32, extra: Extra) -> u32 fails { Error } {
     if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > most || h > most { fail Error { what: "a texture can't be $w by $h pixels" } }
+    if extra.kernels && !(format is .Rgba16Float) { fail Error { what: "kernels can't write to a texture of ${texture_name(format)}" } }
     match format {
         .Bgra8 => 0, .Bgra8Srgb => 1, .Rgba16Float => 2, .R8 => 3, .Rg8 => 4
         .R16 | .Rg16 => { fail Error { what: "a texture of ${texture_name(format)} doesn't work in a browser" } }
@@ -41,6 +42,7 @@ priv fn web_chip(move name: str) -> ChipInfo { ChipInfo { name, kind: .Other } }
 
 /// `groups_for`, as what is for a page can't see that.
 priv fn web_groups(count: u64) -> (u32, u32) { groups_for(count) }
+priv fn web_groups_over(wide: u64, high: u64) -> (u32, u32) { (groups_along(wide), groups_along(high)) }
 
 /// What was done in the page, and where the mouse is.
 priv struct Heard { input: Input, x: f32 = 0.0f32, y: f32 = 0.0f32, locked: bool = false }
@@ -136,7 +138,7 @@ pub shareable extern service Page {
     priv fn read_floats(buffer: u32, at: u32, mut into: [f32]) -> u32 = "ferritin_web_read_words"
     @target(os: "wasm")
     priv fn read_words(buffer: u32, at: u32, mut into: [u32]) -> u32 = "ferritin_web_read_words"
-    /// `takes` has a bit for each buffer that it takes, and then one for each that it can write to.
+    /// `takes` is what `ferritin.shading.Once` has of it.
     @target(os: "wasm")
     priv fn kernel(shaders: u32, name: [u8], takes: u32) -> u32 = "ferritin_web_kernel"
     /// Work is handed everything as a frame is, and ends as one.
@@ -144,11 +146,11 @@ pub shareable extern service Page {
     priv fn begin_work() -> u32 = "ferritin_web_begin_work"
     @target(os: "wasm")
     priv fn use_kernel(work: u32, kernel: u32) = "ferritin_web_use_kernel"
-    /// So many times, in groups of `group`, `wide` of them in each of some `rows`.
+    /// So many groups of it, `wide` of them in each of some `rows`. `a` and `b` are the two numbers that it finds behind those of `set_floats`.
     @target(os: "wasm")
-    priv fn run(work: u32, count: u32, group: u32, wide: u32, rows: u32) = "ferritin_web_run"
+    priv fn run(work: u32, a: u32, b: u32, wide: u32, rows: u32) = "ferritin_web_run"
     @target(os: "wasm")
-    priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, smooth: u32, read: u32) -> u32 = "ferritin_web_texture"
+    priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, smooth: u32, read: u32, kernels: u32) -> u32 = "ferritin_web_texture"
     /// Rows of pixels for a part of a texture, which are `row` bytes apart.
     @target(os: "wasm")
     priv fn put_bytes(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [u8]) = "ferritin_web_put_bytes"
@@ -262,7 +264,7 @@ pub struct WebKernel { one: u32 = 0 }
 @derive(Copy)
 pub struct WebBuffer { one: u32 = 0, size: u64 = 0 }
 @derive(Copy)
-pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false, smooth: bool = false }
+pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false, smooth: bool = false, kernels: bool = false }
 /// Also work, which draws on nothing. `onto` is the texture that it draws on, or 0.
 @derive(Copy)
 pub struct WebFrame { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, smooth: bool = false, onto: u32 = 0 }
@@ -341,14 +343,15 @@ pub fn WebBuffer.fits(b: WebBuffer, at: u64, size: u64, what: str = "written") f
 
 pub fn WebDevice.texture_with(d: WebDevice, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> WebTexture needs { Page } fails { ferritin.Error } {
     let kind: u32 = ferritin.web_format(format, w, h, d.most, extra)?
-    let one: u32 = made(Page.texture(w, h, kind, one_if(extra.depth), one_if(extra.smaller), one_if(extra.smooth), 0))?
-    WebTexture { one, w, h, format, deep: extra.depth, smaller: extra.smaller, smooth: extra.smooth }
+    let one: u32 = made(Page.texture(w, h, kind, one_if(extra.depth), one_if(extra.smaller), one_if(extra.smooth), 0, one_if(extra.kernels)))?
+    WebTexture { one, w, h, format, deep: extra.depth, smaller: extra.smaller, smooth: extra.smooth, kernels: extra.kernels }
 }
 /// A picture in memory is a texture that can be read back.
 pub fn WebDevice.target(d: WebDevice, w: u32, h: u32, extra: ferritin.Extra) -> WebTexture needs { Page } fails { ferritin.Error } {
     if extra.smaller { fail ferritin.Error { what: "only a texture can have smaller copies" } }
+    if extra.kernels { fail ferritin.Error { what: "kernels can only write to a texture" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail ferritin.Error { what: "a picture can't be $w by $h pixels" } }
-    WebTexture { one: made(Page.texture(w, h, 0, one_if(extra.depth), 0, one_if(extra.smooth), 1))?, w, h, deep: extra.depth, smooth: extra.smooth }
+    WebTexture { one: made(Page.texture(w, h, 0, one_if(extra.depth), 0, one_if(extra.smooth), 1, 0))?, w, h, deep: extra.depth, smooth: extra.smooth }
 }
 pub fn WebTexture.begin(t: WebTexture, clear: ferritin.Color) -> WebFrame needs { Page } fails { ferritin.Error } requires t.format.is_drawable() {
     let one: u32 = made(Page.begin_on(t.one, clear.r, clear.g, clear.b, clear.a))?
@@ -424,7 +427,12 @@ pub fn WebFrame.use_kernel(f: WebFrame, k: WebKernel) needs { Page } { Page.use_
 pub fn WebFrame.run(f: WebFrame, count: u64) needs { Page } {
     if count == 0 { return }
     let (wide, rows): (u32, u32) = ferritin.web_groups(count)
-    Page.run(f.one, count.to_u32(), ferritin.GROUP_OF, wide, rows)
+    Page.run(f.one, count.to_u32(), wide * ferritin.GROUP_OF, wide, rows)
+}
+pub fn WebFrame.run_over(f: WebFrame, wide: u64, high: u64) needs { Page } {
+    if wide == 0 || high == 0 { return }
+    let (across, down): (u32, u32) = ferritin.web_groups_over(wide, high)
+    Page.run(f.one, wide.to_u32(), high.to_u32(), across, down)
 }
 pub fn WebFrame.set_floats(f: WebFrame, floats: [f32]) needs { Page } { Page.set_floats(f.one, floats) }
 pub fn WebFrame.set_buffer(f: WebFrame, index: u64, b: WebBuffer) needs { Page } { Page.set_buffer(f.one, index.to_u32(), b.one) }

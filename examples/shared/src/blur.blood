@@ -1,0 +1,159 @@
+/// Lights at night that are only sharp around the mouse: the example `any_blur`, once for macOS, Windows and browsers, with the same shaders.
+/// They're drawn on a texture, and two runs of a kernel blur that, along the rows and then along the columns. Turn the wheel for more or
+/// less of it. Without a mouse over it, the sharp place wanders by itself. Escape closes the window, and so does `FERRITIN_SECONDS=3`
+/// after that long.
+namespace ferritin.examples.shared.blur
+
+pub const SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+// The time, and how wide the picture is for its height.
+struct Sky { float time, wide; };
+
+// A number from 0 to 1 that looks like any other.
+static float chance(uint n) {
+    n = n * 747796405u + 2891336453u;
+    n = ((n >> ((n >> 28) + 4)) ^ n) * 277803737u;
+    n ^= n >> 22;
+    return float(n >> 8) / 16777216.0;
+}
+
+struct Corner { float4 at [[position]]; float2 on; float3 color [[flat]]; };
+// Two triangles for each light.
+vertex Corner corner(uint i [[vertex_id]], uint which [[instance_id]], constant Sky &sky [[buffer(4)]]) {
+    float2 on = float2(i == 1 || i == 3 || i == 4 ? 1 : -1, i == 2 || i == 3 || i == 5 ? 1 : -1);
+    // Those that are larger seem nearer, so they pass by faster.
+    float near = chance(which * 5), size = 0.004 + 0.012 * near * near;
+    float across = fract(chance(which * 5 + 1) + sky.time * (0.004 + 0.02 * near)) * 2.2 - 1.1;
+    float2 at = float2(across, chance(which * 5 + 2) * 2 - 1) + on * size * float2(1 / sky.wide, 1);
+    float tone = chance(which * 5 + 3) * 6.2831853;
+    float3 color = 0.55 + 0.45 * cos(tone + float3(0, 2.1, 4.2));
+    // Much brighter than white, as lights are, or nothing would be left of them in the blur.
+    float shine = 4 + 3 * sin(sky.time * (0.5 + near) + tone * 3);
+    return { float4(at, 0, 1), on, color * shine };
+}
+fragment float4 light(Corner in [[stage_in]]) { return float4(in.color * saturate((1 - length(in.on)) * 4), 1); }
+
+// Where it's sharp, in pixels, which way this run goes, and how far the blur reaches at most. `rest` only fills it up, as a struct with a float2 takes
+// a multiple of two.
+struct Look { float2 sharp, way; float most, rest; };
+
+// Runs once for each pixel. What it writes to is another texture, as it can't read what it writes.
+kernel void blur(uint2 id [[thread_position_in_grid]], uint2 n [[threads_per_grid]], texture2d<float, access::read> from [[texture(0)]],
+                 texture2d<float, access::write> to [[texture(1)]], constant Look &look [[buffer(4)]]) {
+    float far = distance(float2(id), look.sharp) / float(n.y);
+    float reach = look.most * smoothstep(0.12, 0.7, far);
+    int last = int(ceil(reach));
+    float3 sum = 0;
+    float all = 0;
+    for (int i = -last; i <= last; i++) {
+        float x = float(i) / (reach + 0.001);
+        float part = exp(-3 * x * x);
+        int2 at = clamp(int2(id) + int2(look.way) * i, int2(0), int2(n) - 1);
+        sum += from.read(uint2(at)).rgb * part;
+        all += part;
+    }
+    to.write(float4(sum / all, 1), id);
+}
+
+// One triangle that covers everything.
+struct Spot { float4 at [[position]]; float2 on; };
+vertex Spot all_of_it(uint i [[vertex_id]]) {
+    float2 on = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);
+    return { float4(on.x * 2 - 1, 1 - on.y * 2, 0, 1), on };
+}
+// Makes light of any strength fit in a picture.
+fragment float4 show(Spot in [[stage_in]], texture2d<float> from [[texture(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float3 light = from.sample(smooth, in.on).rgb + mix(float3(0.01, 0.012, 0.03), float3(0.05, 0.025, 0.05), in.on.y);
+    return float4(1 - exp(-light * 1.6), 1);
+}
+"
+
+/// The size of the textures. The window makes them larger or smaller.
+pub const WIDE: u32 = 960
+pub const HIGH: u32 = 720
+priv const LIGHTS: u64 = 700
+
+/// All of it, which a page starts too.
+pub fn run() -> u8 needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_blur: ${e.what}"); 1 } }
+}
+
+priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
+    defer device.close()
+    let shaders = device.compile_once(SHADERS)?
+    defer shaders.close()
+    let lights = device.pipeline_with(shaders, "corner", "light", .Rgba16Float, ferritin.How { mix: .Add })?
+    defer lights.close()
+    let blur = device.kernel(shaders, "blur")?
+    defer blur.close()
+    let shows = device.pipeline(shaders, "all_of_it", "show", .Bgra8)?
+    defer shows.close()
+    // Kernels write to both.
+    let sheet = device.texture_with(WIDE, HIGH, .Rgba16Float, ferritin.Extra { kernels: true })?
+    defer sheet.close()
+    let other = device.texture_with(WIDE, HIGH, .Rgba16Float, ferritin.Extra { kernels: true })?
+    defer other.close()
+    let window = device.window("Blur", 800, 600)?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let passed: f64 = 0.0
+    let most: f32 = 24.0
+    let done: bool = false
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while !done && window.poll() && (limit <= 0.0 || passed < limit) {
+        for event in window.take_events() {
+            match event {
+                .Key { key: .Escape, down: true, .. } => { done = true }
+                .Wheel { y, .. } => { most = std.num.clamp(most + y * 2.0f32, 0.0f32, 40.0f32) }
+                _ => {}
+            }
+        }
+        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+        let (w, h) = window.size()
+        let (x, y) = window.mouse()
+        let over: bool = x > 0.0f32 && y > 0.0f32 && x < w.to_f32() && y < h.to_f32()
+        let (sharp_x, sharp_y): (f32, f32) = if over { (x / w.to_f32(), y / h.to_f32()) } else {
+            (0.5f32 + 0.3f32 * std.f64.sin(passed * 0.5).to_f32(), 0.5f32 + 0.25f32 * std.f64.sin(passed * 0.8).to_f32())
+        }
+
+        if sheet.begin(ferritin.Color {})? is .Some(frame) {
+            frame.use_pipeline(lights)
+            frame.set_floats([passed.to_f32(), w.to_f32() / h.to_f32()])
+            frame.draw_many(0, 6, LIGHTS)
+            frame.finish()?
+        }
+        // Along the rows, and then along the columns on the way back. The second run sees what the first one wrote.
+        let work = device.begin_work()?
+        work.use_kernel(blur)
+        work.set_texture(0, sheet)
+        work.set_texture(1, other)
+        work.set_floats([sharp_x * WIDE.to_f32(), sharp_y * HIGH.to_f32(), 1.0, 0.0, most, 0.0])
+        work.run_over(WIDE.to_u64(), HIGH.to_u64())
+        work.set_texture(0, other)
+        work.set_texture(1, sheet)
+        work.set_floats([sharp_x * WIDE.to_f32(), sharp_y * HIGH.to_f32(), 0.0, 1.0, most, 0.0])
+        work.run_over(WIDE.to_u64(), HIGH.to_u64())
+        work.finish()?
+        if window.begin(ferritin.Color {})? is .Some(frame) {
+            frame.use_pipeline(shows)
+            frame.set_texture(0, sheet)
+            frame.draw(0, 3)
+            frame.finish()?
+            frames += 1
+        }
+    }
+    let (w, h) = window.size()
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}

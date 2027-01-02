@@ -15,6 +15,9 @@
 /// It finds textures 4 to 7 at binding 1 of set 11 - `index`, which `vulkan_shared.blood` is about: 4 in set 7, 5 in 6, 6 in 5
 /// and 7 in 4. Those have no ways to read of their own, as a chip may not have any more. The ones of set 0 do for all of
 /// them, and are always there.
+///
+/// A kernel that writes to one of textures 0 to 3 finds it at binding 5 of its set, as a picture of `rgba16f`. Only those that were made with
+/// `Extra { kernels: true }` have something there.
 namespace ferritin
 
 /// How many textures a frame can have at a time, as every chip with Vulkan allows.
@@ -31,7 +34,7 @@ priv struct VkSetLayoutInfo { s: u32 = 32, next: u64 = 0, flags: u32 = 0, count:
 priv struct VkSetPoolInfo { s: u32 = 33, next: u64 = 0, flags: u32 = 0, sets: u32, count: u32, sizes: u64 }
 @repr(C) @derive(Copy)
 priv struct VkSetInfo { s: u32 = 34, next: u64 = 0, pool: u64, count: u32 = 1, layouts: u64 }
-/// A picture (`kind` 2) or a buffer (7), at binding 0 if it doesn't say otherwise.
+/// A picture (`kind` 2), one that's written (3) or a buffer (7), at binding 0 if it doesn't say otherwise.
 @repr(C) @derive(Copy)
 priv struct VkSetWrite { s: u32 = 35, next: u64 = 0, set: u64, binding: u32 = 0, first: u32 = 0, count: u32 = 1, kind: u32 = 2, images: u64 = 0, buffers: u64 = 0, views: u64 = 0 }
 /// Any family of queues, as there is one, and all of the picture but its smaller copies.
@@ -39,15 +42,15 @@ priv struct VkSetWrite { s: u32 = 35, next: u64 = 0, set: u64, binding: u32 = 0,
 priv struct VkImageBarrier { s: u32 = 45, next: u64 = 0, wrote: u32, reads: u32, from: u32, to: u32, family: u32 = 0xffffffff, family_2: u32 = 0xffffffff, image: u64, aspect: u32 = 1, level: u32 = 0, levels: u32 = 1, layer: u32 = 0, layers: u32 = 1 }
 
 /// A picture on the chip, and the sets that hand it to shaders: `set` as one of the first four textures, and `late` as one of
-/// the others. Only those that can be drawn on have a `framebuffer`. That takes a view without the smaller copies, which
-/// is `whole` if there are any.
+/// the others. Only those that can be drawn on have a `framebuffer`. That takes a view without the smaller copies, as what
+/// kernels write to does, which is `whole` if there are any.
 @derive(Copy)
 priv struct VkPicture { image: u64 = 0, memory: u64 = 0, view: u64 = 0, whole: u64 = 0, sets: u64 = 0, set: u64 = 0, late: u64 = 0, framebuffer: u64 = 0 }
 
 /// A picture that shaders read, and that can be drawn on first, as `pass` says. Release it with `close`, before its device,
 /// but not while a frame that uses it is unfinished. `deep` is only there if it was made with depth, to be drawn on, and
-/// so is `many`, for smooth edges. `smaller` says whether it has smaller copies.
-pub linear struct VkTexture { priv pass: u64, priv picture: VkPicture, priv deep: VkPicture, priv many: VkPicture = VkPicture {}, priv rooms: VkRooms, priv w: u32, priv h: u32, priv format: TextureFormat, priv smaller: bool = false }
+/// so is `many`, for smooth edges. `smaller` says whether it has smaller copies, and `kernels` whether those can write to it.
+pub linear struct VkTexture { priv pass: u64, priv picture: VkPicture, priv deep: VkPicture, priv many: VkPicture = VkPicture {}, priv rooms: VkRooms, priv w: u32, priv h: u32, priv format: TextureFormat, priv smaller: bool = false, priv kernels: bool = false }
 
 /// How many pictures a texture has: itself, and its smaller copies down to a single pixel.
 priv fn vk_levels(t: VkTexture) -> u32 {
@@ -85,10 +88,12 @@ priv fn vk_say_sets(device: u64, room: u64, mut samplers: [u64; 4], mut layout: 
         samplers[i] = one
     }
     // Binding, kind (2 is a picture, and 0 a way to read), one of it, for both shaders. The ways are part of this for good.
-    let kept: u64 = Vulkan.put_words(room + 128, [samplers[0], samplers[1], samplers[2], samplers[3]], 32)
+    let kept: u64 = Vulkan.put_words(room + 160, [samplers[0], samplers[1], samplers[2], samplers[3]], 32)
     let all: u64 = Vulkan.put_words(room, [vk_two(0, 2), vk_two(1, VK_SHADERS), 0], 24)
     for i in 0..4u64 { let _ = Vulkan.put_words(room + 24 * (i + 1), [vk_two(i.to_u32() + 1, 0), vk_two(1, VK_SHADERS), kept + 8 * i], 24) }
-    vk_check(Vulkan.create_set_layout(device, VkSetLayoutInfo { count: 5, all }, 0, mut layout), "say how shaders get pictures")?
+    // And one that is written (3), only for kernels (32).
+    let _ = Vulkan.put_words(room + 120, [vk_two(5, 3), vk_two(1, 32), 0], 24)
+    vk_check(Vulkan.create_set_layout(device, VkSetLayoutInfo { count: 6, all }, 0, mut layout), "say how shaders get pictures")?
 }
 
 /// Two numbers of 32 bits, as they follow each other in memory.
@@ -111,10 +116,12 @@ pub fn VkDevice.texture_with_depth(d: VkDevice, w: u32, h: u32, format: TextureF
 pub fn VkDevice.texture_with(d: VkDevice, w: u32, h: u32, format: TextureFormat, extra: Extra) -> VkTexture needs { Vulkan } fails { Error } {
     if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail Error { what: "a texture can't be $w by $h pixels" } }
+    // Every chip has to take this one.
+    if extra.kernels && !(format is .Rgba16Float) { fail Error { what: "kernels can't write to a texture of ${texture_name(format)}" } }
     if std.os.target() is .Linux | .Windows && !vk_takes(d.chip, format, extra.smaller) { fail Error { what: "the graphics chip has no textures of ${texture_name(format)}" } }
     let kind: u64 = match format { .Bgra8Srgb => VK_LIGHT, .Rgba16Float => VK_BRIGHT, _ => VK_MEMORY }
     let pass: u64 = d.passes[vk_pass(kind, extra.depth, extra.smooth)]
-    let t: VkTexture = VkTexture { pass, picture: VkPicture {}, deep: VkPicture {}, rooms: vk_new_rooms(d), w, h, format, smaller: extra.smaller }
+    let t: VkTexture = VkTexture { pass, picture: VkPicture {}, deep: VkPicture {}, rooms: vk_new_rooms(d), w, h, format, smaller: extra.smaller, kernels: extra.kernels }
     let why: str = try { vk_texture(d, mut t, extra)?; "" } catch { Error { what } => what }
     if !why.is_empty() { t.close(); fail Error { what: why } }
     move t
@@ -125,8 +132,8 @@ priv fn vk_texture(d: VkDevice, mut t: VkTexture, extra: Extra) needs { Vulkan }
     let (device, room) = (t.rooms.base.device, t.rooms.base.room)
     let format: u32 = vk_format(t.format)
     // Shaders read it (4), pixels are copied to it (2), and some are drawn on (16). Drawing
-    // ends with a picture that could be copied from, which has to be allowed (1). Smaller copies really are.
-    let usage: u32 = if t.format.is_drawable() { 23 } else if t.smaller { 7 } else { 6 }
+    // ends with a picture that could be copied from, which has to be allowed (1). Smaller copies really are. Kernels write to some (8).
+    let usage: u32 = (if t.format.is_drawable() { 23u32 } else if t.smaller { 7 } else { 6 }) + (if t.kernels { 8 } else { 0 })
     let levels: u32 = vk_levels(t)
     vk_check(Vulkan.create_image(device, VkImageInfo { format, w: t.w, h: t.h, levels, usage }, 0, mut t.picture.image), "make a texture")?
     let wants: VkNeeds = VkNeeds {}
@@ -141,14 +148,19 @@ priv fn vk_texture(d: VkDevice, mut t: VkTexture, extra: Extra) needs { Vulkan }
         vk_check(vk_new_framebuffer(t.rooms.base, t.pass, view, t.deep.view, t.many.view, t.w, t.h, mut t.picture.framebuffer), "get a texture ready to draw on")?
     }
 
-    // The picture and four ways to read for one set, and the picture and a buffer for the other.
-    let sizes: u64 = Vulkan.put_words(room, [vk_two(2, 2), vk_two(0, 4), vk_two(7, 1)], 24)
-    vk_check(Vulkan.create_set_pool(device, VkSetPoolInfo { sets: 2, count: 3, sizes }, 0, mut t.picture.sets), "make room for a texture")?
+    // The picture, also to be written, and four ways to read for one set, and the picture and a buffer for the other.
+    let sizes: u64 = Vulkan.put_words(room, [vk_two(2, 2), vk_two(0, 4), vk_two(7, 1), vk_two(3, 1)], 32)
+    vk_check(Vulkan.create_set_pool(device, VkSetPoolInfo { sets: 2, count: 4, sizes }, 0, mut t.picture.sets), "make room for a texture")?
     let layouts: u64 = Vulkan.put_words(room, [d.sets], 8)
     vk_check(Vulkan.create_set(device, VkSetInfo { pool: t.picture.sets, layouts }, mut t.picture.set), "hand a texture to shaders")?
     // The way that is best to read (5).
     let images: u64 = Vulkan.put_words(room, [0u64, t.picture.view, 5], 24)
     Vulkan.fill_set(device, 1, VkSetWrite { set: t.picture.set, images }, 0, 0)
+    if t.kernels {
+        // While it's written, it's in the way that is fit for everything (1). `VkWork.run` sees to that.
+        let images: u64 = Vulkan.put_words(room, [0u64, if levels > 1 { t.picture.whole } else { t.picture.view }, 1], 24)
+        Vulkan.fill_set(device, 1, VkSetWrite { set: t.picture.set, binding: 5, kind: 3, images }, 0, 0)
+    }
     // The blank one is there before the buffer that goes with it, and has no use for this.
     if d.nothing.buffer != 0 {
         vk_check(vk_new_shared(d.base, t.picture.sets, d.nothing.buffer, VK_NOTHING, t.picture.view, mut t.picture.late), "hand a texture to shaders")?
