@@ -1,7 +1,7 @@
 /// Smoke that can be seen through, and sparks that light it up, in a window. `FERRITIN_SECONDS=3` closes it after that long.
 namespace ferritin.examples.smoke
 
-priv const SHADERS: str = "
+pub const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float2 on; float4 color; };
@@ -20,7 +20,7 @@ static Corner square(uint i, float2 p, float size, float turn, float4 color, flo
 }
 
 // The oldest is drawn first, so that newer smoke goes over it.
-vertex Corner puff(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(0)]]) {
+vertex Corner puff(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(4)]]) {
     float n = fmod(look.first + copy, 4096), age = (look.many - 1 - copy + look.part) / look.many;
     float side = chance(n, 1) - 0.5;
     float2 p = float2(side * (0.15 + 1.1 * age) + 0.12 * sin(age * 7 + n), -0.85 + 1.9 * age);
@@ -36,7 +36,7 @@ fragment float4 soft(Corner in [[stage_in]]) {
     return float4(in.color.rgb, in.color.a * (1 - smoothstep(0, edge, length(in.on))));
 }
 
-vertex Corner spark(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(0)]]) {
+vertex Corner spark(uint i [[vertex_id]], uint copy [[instance_id]], constant Look &look [[buffer(4)]]) {
     float n = fmod(look.first + copy, 4096), age = (look.many - 1 - copy + look.part) / look.many;
     float side = chance(n, 3) - 0.5, fast = 0.6 + 1.2 * chance(n, 4);
     float2 p = float2(side * (0.2 + 1.8 * age) + 0.05 * sin(age * 20 + n), -0.9 + 1.7 * fast * age - 0.5 * age * age);
@@ -51,8 +51,8 @@ fragment float4 glow(Corner in [[stage_in]]) {
 }
 "
 
-priv const PUFFS: u64 = 160
-priv const SPARKS: u64 = 240
+pub const PUFFS: u64 = 160
+pub const SPARKS: u64 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { ferritin.Mac } {
@@ -86,10 +86,10 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
         if surface.begin(ferritin.Color { r: 0.05, g: 0.05, b: 0.08 }) is .Some(frame) {
             let wide: f32 = w.to_f32() / h.to_f32()
             frame.use_pipeline(smoke)
-            frame.set_floats(0, look(passed, 28.0, PUFFS, wide))
+            frame.set_floats(4, look(passed, 28.0, PUFFS, wide))
             frame.draw_many(0, 6, PUFFS)
             frame.use_pipeline(sparks)
-            frame.set_floats(0, look(passed, 90.0, SPARKS, wide))
+            frame.set_floats(4, look(passed, 90.0, SPARKS, wide))
             frame.draw_many(0, 6, SPARKS)
             frame.finish()?
             frames += 1
@@ -100,7 +100,7 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
 }
 
 /// What the shaders are told, when `rate` new ones come each second. The numbers begin again at 4096, to stay exact.
-priv fn look(passed: f64, rate: f64, many: u64, wide: f32) -> [f32; 4] {
+pub fn look(passed: f64, rate: f64, many: u64, wide: f32) -> [f32; 4] {
     let come: f64 = passed * rate
     let whole: u64 = come.to_u64()
     [(whole % 4096).to_f32(), (come - whole.to_f64()).to_f32(), many.to_f32(), wide]

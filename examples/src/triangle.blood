@@ -1,13 +1,13 @@
 /// A triangle that turns, in a window. `FERRITIN_SECONDS=3` closes it after that long.
 namespace ferritin.examples.triangle
 
-priv const SHADERS: str = "
+pub const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float3 color; };
 
 // `look` is how far the triangle has turned, and how wide the picture is for its height.
-vertex Corner corner(uint i [[vertex_id]], constant float2 &look [[buffer(0)]]) {
+vertex Corner corner(uint i [[vertex_id]], constant float2 &look [[buffer(4)]]) {
     const float3 colors[3] = { float3(0.95, 0.15, 0.15), float3(1.0, 0.65, 0.2), float3(0.55, 0.05, 0.25) };
     float turn = look.x + float(i) * 2.0944;
     float2 at = 0.75 * float2(sin(turn), cos(turn));
@@ -47,7 +47,7 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
         surface.resize(w, h)
         if surface.begin(ferritin.Color { r: 0.05, g: 0.04, b: 0.07 }) is .Some(frame) {
             frame.use_pipeline(pipeline)
-            frame.set_floats(0, [passed.to_f32(), w.to_f32() / h.to_f32()])
+            frame.set_floats(4, [passed.to_f32(), w.to_f32() / h.to_f32()])
             frame.draw(0, 3)
             frame.finish()?
             frames += 1

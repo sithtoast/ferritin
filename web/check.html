@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ferritin's tests</title>
+<style>
+    body { background: #0d0a12; color: #ddd; font: 16px/1.5 system-ui; margin: 2rem; }
+    .ok { color: #7c6; }
+    .failed { color: #f65; }
+    li pre { margin: 0; color: #ddd; white-space: pre-wrap; }
+</style>
+<h1>Running</h1>
+<ol></ol>
+<canvas hidden></canvas>
+<script type="module">
+    // `tools/check-web` makes what this runs, and hears how it went.
+    import { run } from './ferritin.js'
+    const list = document.querySelector('ol'), canvas = document.querySelector('canvas'), tests = []
+    const names = await fetch('tests.json').then(all => all.json()).catch(() => [])
+    if (!names.length) throw document.querySelector('h1').textContent = 'There are no tests here: start tools/check-web'
+    for (const [i, name] of names.entries()) {
+        const item = list.appendChild(document.createElement('li')), said = []
+        item.textContent = name
+        // Each has a program of its own, as one that fails has stopped.
+        const ok = await run('tests.wasm', 'test_' + i, canvas, text => said.push(text)).then(() => true, e => { said.push(e.message); return false })
+        item.className = ok ? 'ok' : 'failed'
+        if (said.length) item.appendChild(document.createElement('pre')).textContent = said.join('\n')
+        tests.push({ name, ok, said })
+    }
+    document.querySelector('h1').textContent = `${tests.filter(t => t.ok).length} of ${tests.length} passed`
+    await fetch('done', { method: 'POST', body: JSON.stringify({ browser: navigator.userAgent, tests }) })
+</script>
+</html>

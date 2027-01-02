@@ -17,6 +17,8 @@ Package {
             "CVPixelBufferCreate",
             "CGAssociateMouseAndMouseCursorPosition", "CGColorSpaceCreateWithName", "CGWarpMouseCursorPosition",
             "ferritin_window_closing",
+            // Only in browsers.
+            "ferritin_web_*",
             // Only on Linux.
             "dlopen", "dlsym", "ferritin_vkCreateXcbSurfaceKHR", "ferritin_xcb_*",
             // Only on Windows, but for what is Vulkan's, which Linux has too.

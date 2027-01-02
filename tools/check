@@ -43,6 +43,12 @@ for target in linux-x64 linux-arm64 windows-x64; do
     try "Vulkan in another program's window compiles for $target" blood build ferritin.examples.guest.main --target $target --emit ir -o "$work/guest-$target"
 done
 
+for name in triangle cube swarm smoke glow; do
+    try "the $name for browsers compiles" blood build ferritin.web.examples.$name --target wasm32-unknown-unknown --emit ir -o "$work/web-$name"
+done
+
+try "the tests for browsers compile" tools/check-web --compile
+
 # Blood is stricter about packages that it fetches than about its own workspace.
 cat >"$work/user/package.blood" <<END
 Package {
@@ -65,6 +71,21 @@ fetch_and_run() {
 }
 export BLOOD_PKG_ALLOW_LOCAL=1 BLOOD_PKG_CACHE="$work/pkgs"
 try "a project that fetches it runs" fetch_and_run
+
+# The same for a page. Only a whole build would need wasm-ld.
+mkdir -p "$work/page/src"
+sed -e 's/name: "user"/name: "page"/' -e '/entry:/d' -e 's/caps: .*/ffi: Ffi { symbols: ["start"], common: Link { ld_flags: ["--allow-undefined", "--export-memory"] } }/' "$work/user/package.blood" >"$work/page/package.blood"
+cat >"$work/page/src/page.blood" <<'END'
+namespace page
+@export("start") pub fn start() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { show() } }
+priv fn show() needs { ferritin.any.Chip, std.sys.Stdio } {
+    try { ferritin.any.open()?.close() } catch { ferritin.Error { what } => std.sys.Stdio.eprintln(what) }
+}
+END
+fetch_for_page() {
+    cd "$work/page" && blood pkg lock && blood pkg fetch && blood build page.start --target wasm32-unknown-unknown --emit ir -o "$work/page-ir"
+}
+try "a page that fetches it compiles" fetch_for_page
 
 # New versions of Blood find new things to remark on. That's worth knowing, but Ferritin still works.
 cd "$work/ferritin" && blood lint >"$work/log" 2>&1

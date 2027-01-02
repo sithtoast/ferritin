@@ -61,7 +61,7 @@ while window.poll() {
     surface.resize(w, h)
     if surface.begin(ferritin.Color { b: 0.1 }) is .Some(frame) {
         frame.use_pipeline(pipeline)
-        frame.set_floats(0, [turn, w.to_f32() / h.to_f32()])
+        frame.set_floats(4, [turn, w.to_f32() / h.to_f32()])
         frame.draw(0, 3)
         frame.finish()?
     }
@@ -287,7 +287,7 @@ let smoke = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.Ho
 
 ### macOS, Windows and Linux
 
-With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows. On Linux it does too, but only in a picture in memory or in a window that your program opened: [Linux](#linux) says how. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for both:
+With `ferritin.any`, the same program draws with Metal on macOS and with Vulkan on Windows, and [in a browser](#in-a-browser) with WebGPU. On Linux it does too, but only in a picture in memory or in a window that your program opened: [Linux](#linux) says how. It's as new as the Vulkan it uses, which is an experiment. Put `ferritin.any.Chip` in the `provide` of your `main`, in place of `ferritin.Mac`. [The cube](examples/src/any_cube.blood) is there once for all:
 
 ```blood
 let device = ferritin.any.open()?
@@ -348,6 +348,37 @@ blood build ferritin.examples.guest.main -o guest
 
 [Another](examples/src/waits.blood) lists the graphics chips. Given a window's number in decimal, how many milliseconds to wait and the number of a chip, as in `./waits 29360135 100 0`, it also draws there for 40 seconds, and says how long `begin` and `finish` took.
 
+### In a browser
+
+A program that uses `ferritin.any` can also run in a page, where it draws with WebGPU. This is an experiment. The program is WebAssembly, and its shaders, its loop, its keys and its mouse stay as they are on a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. The examples whose names start with `any_` run in both, except for `any_light`, which needs more than white. This builds a page with all five:
+
+```sh
+blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
+python3 -m http.server 8000 --bind 127.0.0.1 -d web
+```
+
+Then open `http://127.0.0.1:8000`. The smoke, for example, is [any_smoke](examples/src/any_smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
+
+1. Blood lets nobody call a `main`, so put what it does in a function of its own, as the examples do with `run`.
+2. Make a package for the page, like [web/examples](web/examples/package.blood), with its `Link`, and what the page starts as an `@export`. `PageSystem` gives the program a clock, and a place for its lines of text:
+
+   ```blood
+   @export("cube") pub fn cube() { provide { ferritin.any.Chip, ferritin.any.PageSystem } { let _ = my.program.run() } }
+   ```
+
+3. Put [ferritin.js](web/ferritin.js) next to your page, and call its `run` with the program, the name of that function and a `<canvas>`, as [index.html](web/index.html) does. A page can't do without JavaScript, but that's all there is.
+
+What's different there:
+
+- A page has one window, which is its `<canvas>`. It can't be brighter than white, and there are no surfaces. `window.poll()` is always true, as nobody closes a page's picture.
+- While nobody can see the page, the loop stands still in `window.begin`.
+- Textures of `R16` and `Rg16` fail, as browsers can't read them smoothly. `compile` only looks at the shaders in Metal's language, and takes what `compile_once` takes.
+- A browser lets go of a locked mouse when someone presses escape, and the next click in the picture locks it again. It only locks it after a key or a click.
+- The browser keeps what's typed with Control or Command. Keys that take two presses for an accent don't give text.
+- There are no settings and no files, and Ferritin plays no sound anywhere.
+
+On a Mac, the tests pass in Chromium and in Safari's engine, and the pages were looked at in Chromium, Firefox 162 and Safari 27.3. On Windows, with an AMD chip, the tests pass in Edge 160 and Firefox 162, and the pages look right in both, where the mouse turns the cube. Linux and phones weren't tried. `ferritin.shading.wgsl` makes what browsers need of shaders, without a graphics chip and on every system.
+
 ## What it can't do yet
 
 - Read a buffer or the depth back.
@@ -356,7 +387,7 @@ blood build ferritin.examples.guest.main -o guest
 - Say which part of a draft someone is changing.
 - Keys and the mouse for more than one window at a time.
 - Draw while someone drags the window's edge. macOS keeps the program busy until they let go, and stretches the last picture.
-- Any system but macOS, except for an experiment. A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. That experiment is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
+- Any system but macOS, except for experiments. The one for browsers is [above](#in-a-browser). A program that uses it compiles for Linux and Windows, and `ferritin.open` fails there. The other is with Vulkan, from `open_vulkan` on, or `ferritin.any`: it only draws triangles, in a window or in a picture in memory, with shaders in SPIR-V, depth, colours that mix, many copies at once, and up to four buffers and eight textures, which can be drawn on too, and have smaller copies and 16 bits for each part. Its windows can be brighter than white on Windows. The examples are [a triangle that turns](examples/src/vulkan.blood), [a picture that moves](examples/src/vulkan_picture.blood), [a glow](examples/src/vulkan_glow.blood), [the cube](examples/src/vulkan_cube.blood) and [the smoke](examples/src/vulkan_smoke.blood). All of these open a window, so they're for Windows. It hears the keys and the mouse as on macOS, but has no `write_at`.
 
 Blood has a package of its own, [`gpu`](https://github.com/anomalyco/blood/tree/dev/pkg/gpu), which says what a graphics interface should look like but has nothing behind it but a simulator. Ferritin goes the same way with what it calls things, and may one day stand behind that.
 
@@ -378,6 +409,8 @@ VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation xvfb-run blood test src/any*_test
 GitHub does that with each push, on x86-64, where Mesa's Vulkan draws with the processor.
 
 `tools/check` does more: it's for the Mac, and also builds the examples, compiles for Linux and Windows, and builds a project that fetches Ferritin as yours would. `BLOOD_TOOLCHAIN=X.Y.Z tools/check` does that with another version of Blood. GitHub runs it each day with the newest one, and opens an issue if something fails.
+
+`tools/check-web` makes a page that runs the tests of `ferritin.any` in a browser, with the same pixels and numbers to come out as with Metal and Vulkan. It says which address to open, and then how it went. It needs `wasm-ld`.
 
 ## Versions
 

@@ -1,9 +1,11 @@
-/// One set of names for macOS, Windows and Linux, over Metal and Vulkan: `ferritin.any`. A program that uses it is the same for
-/// all, but on Linux it has to open its window by itself so far.
+/// One set of names for macOS, Windows, Linux and browsers, over Metal, Vulkan and WebGPU: `ferritin.any`. A program that uses it is
+/// the same for all, but on Linux it has to open its window by itself so far.
 ///
-/// It has what both can do, with the smaller limits, and neither `ferritin.Device` nor `ferritin.VkDevice` has changed for it. Each
+/// It has what all can do, with the smaller limits, and neither `ferritin.Device` nor `ferritin.VkDevice` has changed for it. Each
 /// type here holds one of each, and only that of the system it runs on is in use: Blood can't choose a type by the system, and
-/// what's in an enum can't be changed in place. The other is empty, which `no_...` makes and any `close` takes.
+/// what's in an enum can't be changed in place. The others are empty. `no_...` makes those of Metal and Vulkan, and any `close` takes
+/// them. Those for browsers need nothing of the kind, but what calls a page has to ask `std.os.target()` right there, as Blood
+/// doesn't see through a function that does.
 namespace ferritin
 
 /// Whether this system draws with Vulkan, and not with Metal.
@@ -86,8 +88,8 @@ priv fn MacWindow.close(move m: MacWindow) needs { Mac } {
 
 namespace ferritin.any
 
-/// Both systems. It goes in the `provide` of a `main`, and in the `needs` of what draws.
-pub bundle Chip = { ferritin.Mac, ferritin.Vulkan }
+/// All systems. It goes in the `provide` of a `main`, and in the `needs` of what draws.
+pub bundle Chip = { ferritin.Mac, ferritin.Vulkan, Page }
 
 /// How many textures a frame can have at a time.
 pub const MOST_TEXTURES: u64 = 8
@@ -102,37 +104,37 @@ priv const FLOATS_AT: u64 = 4
 
 /// The graphics chip. Release it with `close`, after everything that was made from it. That, and all that's made from it, is
 /// for one thread at a time, which can be any. Only a `Window` is for the program's first.
-pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice }
+pub linear struct Device { priv mac: ferritin.Device, priv vk: ferritin.VkDevice, priv web: WebDevice = WebDevice {} }
 /// Shaders that have been read. Release them with `close`. Pipelines go on without them.
-pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [] }
+pub linear struct Shaders { priv mac: ferritin.Shaders, priv spirv: Vec<u32>, priv deep: Vec<Vec<u8>> = [], priv web: u32 = 0 }
 /// How to draw: a vertex and a fragment shader, for one format, and for frames with depth or without. Release it with `close`.
-pub linear struct Pipeline { priv mac: ferritin.Pipeline, priv vk: ferritin.VkPipeline }
+pub linear struct Pipeline { priv mac: ferritin.Pipeline, priv vk: ferritin.VkPipeline, priv web: WebPipeline = WebPipeline {} }
 /// Memory that shaders read. Release it with `close`, but not while a frame that uses it is unfinished.
-pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer }
+pub linear struct Buffer { priv mac: ferritin.Buffer, priv vk: ferritin.VkBuffer, priv web: WebBuffer = WebBuffer {} }
 /// A picture that shaders read, and that can be drawn on first. Release it with `close`, but not while a frame that uses it is
 /// unfinished.
-pub linear struct Texture { priv mac: ferritin.Texture, priv vk: ferritin.VkTexture }
+pub linear struct Texture { priv mac: ferritin.Texture, priv vk: ferritin.VkTexture, priv web: WebTexture = WebTexture {} }
 /// A picture in memory, which can be read back. Release it with `close`.
-pub linear struct Target { priv mac: ferritin.Target, priv vk: ferritin.VkTarget, priv w: u32, priv h: u32 }
+pub linear struct Target { priv mac: ferritin.Target, priv vk: ferritin.VkTarget, priv w: u32, priv h: u32, priv web: WebTexture = WebTexture {} }
 /// What a window shows that the program opened by itself. Release it with `close`, before that window.
 pub linear struct Surface { priv mac: ferritin.Surface, priv vk: ferritin.VkSurface }
 /// A window, and what it shows. Release it with `close`.
-pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWindow }
+pub linear struct Window { priv mac: ferritin.MacWindow, priv vk: ferritin.VkWindow, priv web: WebWindow = WebWindow {} }
 /// One picture while it's being drawn. It has to end with `finish`.
-pub linear struct Frame { priv mac: ferritin.Frame, priv vk: ferritin.VkFrame, priv w: u32, priv h: u32, priv ready: bool }
+pub linear struct Frame { priv mac: ferritin.Frame, priv vk: ferritin.VkFrame, priv w: u32, priv h: u32, priv ready: bool, priv web: WebFrame = WebFrame {} }
 
-/// Opens the first graphics chip that `find_chips` gives, with Metal on macOS and with Vulkan on Windows and Linux. It fails on other
-/// systems.
+/// Opens the first graphics chip that `find_chips` gives, with Metal on macOS, with Vulkan on Windows and Linux, and with
+/// WebGPU in a browser.
 pub fn open() -> Device needs { Chip } fails { ferritin.Error } {
     match std.os.target() {
         .MacOs => Device { mac: ferritin.open()?, vk: ferritin.no_vk_device() }
         .Linux | .Windows => Device { mac: ferritin.no_device(), vk: ferritin.open_vulkan()? }
-        _ => { fail ferritin.Error { what: "ferritin only draws on macOS, Windows and Linux so far" } }
+        .Wasm => Device { mac: ferritin.no_device(), vk: ferritin.no_vk_device(), web: open_web()? }
     }
 }
 
 /// All graphics chips that this can draw with. A PC can have several, such as a card and what the processor has. They come in the
-/// order that the system has them, but drivers that draw with the processor are last. macOS has one.
+/// order that the system has them, but drivers that draw with the processor are last. macOS has one, and a browser gives one.
 ///
 /// It fails where there's nothing to draw with, and says why. It takes a moment, so ask once.
 pub fn find_chips() -> Vec<ferritin.ChipInfo> needs { Chip } fails { ferritin.Error } {
@@ -152,22 +154,32 @@ pub fn open_on(chip: ferritin.ChipInfo) -> Device needs { Chip } fails { ferriti
 }
 
 pub fn Device.close(move d: Device) needs { Chip } {
-    let Device { mac, vk } = move d
+    if std.os.target() is .Wasm { close_web(d.web.one) }
+    let Device { mac, vk, .. } = move d
     mac.close()
     vk.close()
 }
 
 /// What the chip is called.
-pub fn Device.name(d: Device) -> str needs { Chip } { if ferritin.with_vulkan() { d.vk.name() } else { d.mac.name() } }
+pub fn Device.name(d: Device) -> str needs { Chip } {
+    if std.os.target() is .Wasm { return d.web.info().name }
+    if ferritin.with_vulkan() { d.vk.name() } else { d.mac.name() }
+}
 
 /// Which chip it is, and of what kind. A driver that draws with the processor has the kind `Processor`: a program may well draw
 /// faster by itself then.
-pub fn Device.info(d: Device) -> ferritin.ChipInfo needs { Chip } { if ferritin.with_vulkan() { d.vk.info() } else { ferritin.mac_chip(d.mac) } }
+pub fn Device.info(d: Device) -> ferritin.ChipInfo needs { Chip } {
+    if std.os.target() is .Wasm { return d.web.info() }
+    if ferritin.with_vulkan() { d.vk.info() } else { ferritin.mac_chip(d.mac) }
+}
 
 /// The widest and highest that a picture in memory and a texture can be. With Vulkan the chip says so, where it's at least 4096
 /// and 16384 with nearly all, and on macOS it's always 16384. One that big in both ways takes a gigabyte, and there may be no
 /// memory for that.
-pub fn Device.most_pixels(d: Device) -> u32 { if ferritin.with_vulkan() { d.vk.most_pixels() } else { ferritin.most_on_metal() } }
+pub fn Device.most_pixels(d: Device) -> u32 {
+    if std.os.target() is .Wasm { return d.web.most }
+    if ferritin.with_vulkan() { d.vk.most_pixels() } else { ferritin.most_on_metal() }
+}
 
 /// Takes the same shaders twice, with the same names: `metal` is the source in Metal's language, for macOS, and `spirv` is for
 /// Vulkan, as numbers. Both find what a frame hands them at these places:
@@ -187,14 +199,15 @@ pub fn Device.most_pixels(d: Device) -> u32 { if ferritin.with_vulkan() { d.vk.m
 ///   pixel only read the whole picture. For anything else, the shader says which copy: `textureLod(..., 0)` in GLSL is the
 ///   whole picture, 1 is the first copy, and so on.
 ///
-/// Where a frame wasn't given one, shaders must not read it.
+/// Where a frame wasn't given one, shaders must not read it. A browser only looks at `metal`, and takes what `compile_once` takes.
 pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return d.compile_once(metal)? }
     if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv: spirv.to_vec() } }
     Shaders { mac: d.mac.compile(metal)?, spirv: [] }
 }
 
 /// Takes shaders that are written once, for both, in a part of Metal's language: for Vulkan, Ferritin makes the SPIR-V itself, while
-/// the program runs. They find what a frame hands them at the places that `compile` says for Metal, and the four samplers of
+/// the program runs, and for browsers WGSL. They find what a frame hands them at the places that `compile` says for Metal, and the four samplers of
 /// Vulkan by what a `constexpr sampler` asks for.
 ///
 /// This works:
@@ -225,11 +238,16 @@ pub fn Device.compile(d: Device, metal: str, spirv: [u32]) -> Shaders needs { Ch
 pub fn Device.compile_once(d: Device, source: str) -> Shaders needs { Chip } fails { ferritin.Error } {
     let spirv: Vec<u32> = ferritin.shading.spirv(source)?
     let deep: Vec<Vec<u8>> = ferritin.deep_ones(spirv)
+    if std.os.target() is .Wasm {
+        let web: u32 = d.web.compile(ferritin.shading.wgsl(source)?)?
+        return Shaders { mac: ferritin.no_shaders(), spirv: [], deep, web }
+    }
     if ferritin.with_vulkan() { return Shaders { mac: ferritin.no_shaders(), spirv, deep } }
     Shaders { mac: d.mac.compile(source)?, spirv: [], deep }
 }
 
 pub fn Shaders.close(move s: Shaders) needs { Chip } {
+    if std.os.target() is .Wasm { close_web(s.web) }
     let Shaders { mac, .. } = move s
     mac.close()
 }
@@ -250,53 +268,64 @@ pub fn Device.pipeline_with_depth(d: Device, s: Shaders, vertex: str, fragment: 
 pub fn Device.pipeline_with(d: Device, s: Shaders, vertex: str, fragment: str, format: ferritin.Format, how: ferritin.How) -> Pipeline needs { Chip } fails { ferritin.Error } {
     // Metal refuses that, and Vulkan would draw without.
     if how.depth is .None && ferritin.is_deep(s.deep, fragment) { fail ferritin.Error { what: "$fragment says how far its pixels are, which takes a pipeline with depth" } }
+    if std.os.target() is .Wasm { return Pipeline { mac: ferritin.no_pipeline(), vk: ferritin.no_vk_pipeline(), web: d.web.pipeline_with(s.web, vertex, fragment, format, how)? } }
     if ferritin.with_vulkan() { return Pipeline { mac: ferritin.no_pipeline(), vk: d.vk.pipeline_with(s.spirv, vertex, fragment, format, how)? } }
     Pipeline { mac: d.mac.pipeline_with(s.mac, vertex, fragment, format, how)?, vk: ferritin.no_vk_pipeline() }
 }
 
 pub fn Pipeline.close(move p: Pipeline) needs { Chip } {
-    let Pipeline { mac, vk } = move p
+    if std.os.target() is .Wasm { close_web(p.web.one) }
+    let Pipeline { mac, vk, .. } = move p
     mac.close()
     vk.close()
 }
 
 /// Makes a buffer of `size` bytes, which is a multiple of 4, up to 128 MB. What's in it is not defined until it's written.
 pub fn Device.buffer(d: Device, size: u64) -> Buffer needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Buffer { mac: ferritin.no_buffer(), vk: ferritin.no_vk_buffer(), web: d.web.buffer(size)? } }
     if ferritin.with_vulkan() { return Buffer { mac: ferritin.no_buffer(), vk: d.vk.buffer(size)? } }
     if size > MOST_BUFFER { fail ferritin.Error { what: "a buffer can't be $size bytes" } }
     Buffer { mac: d.mac.buffer(size)?, vk: ferritin.no_vk_buffer() }
 }
 
 pub fn Buffer.close(move b: Buffer) needs { Chip } {
-    let Buffer { mac, vk } = move b
+    if std.os.target() is .Wasm { close_web(b.web.one) }
+    let Buffer { mac, vk, .. } = move b
     mac.close()
     vk.close()
 }
 
 /// How many bytes it has.
-pub fn Buffer.size(b: Buffer) -> u64 { if ferritin.with_vulkan() { b.vk.size() } else { b.mac.size() } }
+pub fn Buffer.size(b: Buffer) -> u64 {
+    if std.os.target() is .Wasm { return b.web.size }
+    if ferritin.with_vulkan() { b.vk.size() } else { b.mac.size() }
+}
 
 /// Replaces what is there from the byte `at` on. Both `at` and the number of bytes are multiples of 4.
 ///
 /// The bytes are copied, and frames that were finished before still use the old ones. Those that are finished after it use the
 /// new ones, also if they had begun.
 pub fn Buffer.write(mut b: Buffer, at: u64, bytes: [u8]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { b.web.write(at, bytes)?; return }
     if ferritin.with_vulkan() { b.vk.write(at, bytes)? } else { b.mac.write(at, bytes)? }
 }
 
 /// The same with numbers. `at` is still in bytes, and a number takes 4.
 pub fn Buffer.write_floats(mut b: Buffer, at: u64, floats: [f32]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { b.web.write_floats(at, floats)?; return }
     if ferritin.with_vulkan() { b.vk.write_floats(at, floats)? } else { b.mac.write_floats(at, floats)? }
 }
 
 /// The same with whole numbers, such as those that `Frame.draw_indexed` takes.
 pub fn Buffer.write_indices(mut b: Buffer, at: u64, indices: [u32]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { b.web.write_indices(at, indices)?; return }
     if ferritin.with_vulkan() { b.vk.write_indices(at, indices)? } else { b.mac.write_indices(at, indices)? }
 }
 
 /// Makes a texture, up to `most_pixels` wide and high. What's in it is not defined until it's written or drawn on.
 ///
-/// With Vulkan it fails with `R16` and `Rg16` if the chip doesn't have those, as that is left to its maker. Metal always does.
+/// With Vulkan it fails with `R16` and `Rg16` if the chip doesn't have those, as that is left to its maker. Metal always does, and
+/// browsers never do.
 pub fn Device.texture(d: Device, w: u32, h: u32, format: ferritin.TextureFormat) -> Texture needs { Chip } fails { ferritin.Error } {
     d.texture_with(w, h, format, ferritin.Extra {})?
 }
@@ -309,22 +338,28 @@ pub fn Device.texture_with_depth(d: Device, w: u32, h: u32, format: ferritin.Tex
 /// The same, with all that can be chosen, such as smaller copies for where it's drawn small. What's in those is not defined
 /// until the first `fill_smaller`, and `compile` says how a shader reads them.
 pub fn Device.texture_with(d: Device, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> Texture needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Texture { mac: ferritin.no_texture(), vk: ferritin.no_vk_texture(), web: d.web.texture_with(w, h, format, extra)? } }
     if ferritin.with_vulkan() { return Texture { mac: ferritin.no_texture(), vk: d.vk.texture_with(w, h, format, extra)? } }
     Texture { mac: d.mac.texture_with(w, h, format, extra)?, vk: ferritin.no_vk_texture() }
 }
 
 pub fn Texture.close(move t: Texture) needs { Chip } {
-    let Texture { mac, vk } = move t
+    if std.os.target() is .Wasm { close_web(t.web.one) }
+    let Texture { mac, vk, .. } = move t
     mac.close()
     vk.close()
 }
 
-pub fn Texture.size(t: Texture) -> (u32, u32) { if ferritin.with_vulkan() { t.vk.size() } else { t.mac.size() } }
+pub fn Texture.size(t: Texture) -> (u32, u32) {
+    if std.os.target() is .Wasm { return (t.web.w, t.web.h) }
+    if ferritin.with_vulkan() { t.vk.size() } else { t.mac.size() }
+}
 
 /// Starts drawing on it, all in the colour `clear`, with a pipeline for its format: `Bgra8`, `Bgra8Srgb` or `Rgba16Float`. The
 /// others can't be drawn on. Frames that are finished after this one show what was drawn, also if they had begun. Smaller copies
 /// stay as they were until `fill_smaller`.
 pub fn Texture.begin(mut t: Texture, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return .Some(on_web(t.web.begin(clear)?)) }
     let (w, h) = t.size()
     if ferritin.with_vulkan() { return .Some(on_vulkan(t.vk.begin(clear)?, w, h)) }
     let .Some(f) = t.mac.begin(clear) else { return .None }
@@ -337,42 +372,50 @@ pub fn Texture.begin(mut t: Texture, clear: ferritin.Color) -> Option<Frame> nee
 /// show the new one, also if they had begun. Smaller copies stay as they were until `fill_smaller`, and so they do with all
 /// that write below.
 pub fn Texture.write(mut t: Texture, pixels: [u8]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_part(t.web.whole(), pixels, t.web.row(1))?; return }
     if ferritin.with_vulkan() { t.vk.write(pixels)? } else { t.mac.write(pixels)? }
 }
 
 /// Replaces part of the picture. A row of `pixels` starts `row` bytes after the one above it.
 pub fn Texture.write_part(mut t: Texture, part: ferritin.Part, pixels: [u8], row: u64) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_part(part, pixels, row)?; return }
     if ferritin.with_vulkan() { t.vk.write_part(part, pixels, row)? } else { t.mac.write_part(part, pixels, row)? }
 }
 
 /// Replaces the whole picture, with a number for each pixel: alpha in its highest 8 bits, then red, green and blue.
 pub fn Texture.write_colors(mut t: Texture, pixels: [u32]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_colors_part(t.web.whole(), pixels, t.web.row(4))?; return }
     if ferritin.with_vulkan() { t.vk.write_colors(pixels)? } else { t.mac.write_colors(pixels)? }
 }
 
 /// The same for a part of it. A row of `pixels` starts `row` pixels after the one above it.
 pub fn Texture.write_colors_part(mut t: Texture, part: ferritin.Part, pixels: [u32], row: u64) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_colors_part(part, pixels, row)?; return }
     if ferritin.with_vulkan() { t.vk.write_colors_part(part, pixels, row)? } else { t.mac.write_colors_part(part, pixels, row)? }
 }
 
 /// Replaces the whole picture, with a number of 16 bits for each part of each pixel: one for `R16`, two for `Rg16` and four for
 /// `Rgba16Float`. Those of `Rgba16Float` are the bits of a number with a fraction: 1.0 is 0x3c00 and 2.0 is 0x4000.
 pub fn Texture.write_shorts(mut t: Texture, pixels: [u16]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_shorts_part(t.web.whole(), pixels, t.web.row(2))?; return }
     if ferritin.with_vulkan() { t.vk.write_shorts(pixels)? } else { t.mac.write_shorts(pixels)? }
 }
 
 /// The same for a part of it. A row of `pixels` starts `row` numbers after the one above it.
 pub fn Texture.write_shorts_part(mut t: Texture, part: ferritin.Part, pixels: [u16], row: u64) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_shorts_part(part, pixels, row)?; return }
     if ferritin.with_vulkan() { t.vk.write_shorts_part(part, pixels, row)? } else { t.mac.write_shorts_part(part, pixels, row)? }
 }
 
 /// As `write_shorts`, with numbers that have a sign, which is how decoders of films often keep them. None should be less than 0.
 pub fn Texture.write_samples(mut t: Texture, pixels: [i16]) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_samples_part(t.web.whole(), pixels, t.web.row(2))?; return }
     if ferritin.with_vulkan() { t.vk.write_samples(pixels)? } else { t.mac.write_samples(pixels)? }
 }
 
 /// The same for a part of it. A row of `pixels` starts `row` numbers after the one above it.
 pub fn Texture.write_samples_part(mut t: Texture, part: ferritin.Part, pixels: [i16], row: u64) needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { t.web.write_samples_part(part, pixels, row)?; return }
     if ferritin.with_vulkan() { t.vk.write_samples_part(part, pixels, row)? } else { t.mac.write_samples_part(part, pixels, row)? }
 }
 
@@ -383,23 +426,27 @@ pub fn Texture.write_samples_part(mut t: Texture, part: ferritin.Part, pixels: [
 /// Only with sides that are powers of two do all of them count the same. With others, some count for more than the rest or not
 /// at all, as a side of 5 can't be halved, and one of 6 becomes 3. The two systems leave out the same ones, but can round a
 /// little differently.
-pub fn Texture.fill_smaller(mut t: Texture) needs { Chip } fails { ferritin.Error } requires t.mac.smaller || t.vk.smaller {
+pub fn Texture.fill_smaller(mut t: Texture) needs { Chip } fails { ferritin.Error } requires t.mac.smaller || t.vk.smaller || t.web.smaller {
+    if std.os.target() is .Wasm { t.web.fill_smaller()?; return }
     if ferritin.with_vulkan() { t.vk.fill_smaller()? } else { t.mac.fill_smaller()? }
 }
 
 /// Makes a picture in memory to draw on, up to `most_pixels` wide and high, of the format `Bgra8`.
 pub fn Device.target(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Target { mac: ferritin.no_target(), vk: ferritin.no_vk_target(), w, h, web: d.web.target(w, h, false)? } }
     if ferritin.with_vulkan() { return Target { mac: ferritin.no_target(), vk: d.vk.target(w, h)?, w, h } }
     Target { mac: d.mac.target(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
 }
 
 /// The same with depth, as `window_with_depth` has it. Only the colours can be read back.
 pub fn Device.target_with_depth(d: Device, w: u32, h: u32) -> Target needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Target { mac: ferritin.no_target(), vk: ferritin.no_vk_target(), w, h, web: d.web.target(w, h, true)? } }
     if ferritin.with_vulkan() { return Target { mac: ferritin.no_target(), vk: d.vk.target_with_depth(w, h)?, w, h } }
     Target { mac: d.mac.target_with_depth(w, h, .Bgra8)?, vk: ferritin.no_vk_target(), w, h }
 }
 
 pub fn Target.close(move t: Target) needs { Chip } {
+    if std.os.target() is .Wasm { close_web(t.web.one) }
     let Target { mac, vk, .. } = move t
     mac.close()
     vk.close()
@@ -407,13 +454,17 @@ pub fn Target.close(move t: Target) needs { Chip } {
 
 /// Starts drawing on the picture again, all in the colour `clear`.
 pub fn Target.begin(mut t: Target, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return .Some(on_web(t.web.begin(clear)?)) }
     if ferritin.with_vulkan() { return .Some(on_vulkan(t.vk.begin(clear)?, t.w, t.h)) }
     let .Some(f) = t.mac.begin(clear) else { return .None }
     .Some(on_metal(move f, t.w, t.h))
 }
 
 /// The pixels, from the top left, row by row: blue, green, red and alpha of each.
-pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } { if ferritin.with_vulkan() { t.vk.read() } else { t.mac.read() } }
+pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } {
+    if std.os.target() is .Wasm { return t.web.read() }
+    if ferritin.with_vulkan() { t.vk.read() } else { t.mac.read() }
+}
 
 /// Draws in a window that the program has already. Its size, its keys and mouse, and all else about it stay with the program.
 ///
@@ -423,6 +474,7 @@ pub fn Target.read(t: Target) -> Vec<u8> needs { Chip } { if ferritin.with_vulka
 /// - On Linux, `window` is the number of one of X11, also with Wayland if Xwayland shows it. The X server has to have heard of
 ///   it, which it has once it answered the program something else, as with `XSync`. The window needs the screen's usual colours,
 ///   as one has that takes them from its parent.
+/// - In a browser it fails: a page only has the window of `Device.window`.
 /// - macOS doesn't look at `window`. There, the program puts `layer()` in a view of its own, and says with `resize` how big
 ///   the pictures are.
 pub fn Device.surface(d: Device, window: u64) -> Surface needs { Chip } fails { ferritin.Error } {
@@ -437,9 +489,10 @@ pub fn Device.surface_with_depth(d: Device, window: u64) -> Surface needs { Chip
 /// The same, with all that can be chosen, such as light that's brighter than white.
 ///
 /// `bright` works on any Mac. On Windows it fails where Windows or the chip's driver has no such pictures for the window, which
-/// can also be because HDR is off, and on Linux it always does. A program that can do without draws in the usual way then, with
+/// can also be because HDR is off, and on Linux and in a browser it always does. A program that can do without draws in the usual way then, with
 /// pipelines for `Bgra8`. If someone turns HDR off on Windows later, `begin` fails in the same way, until it's on again.
 pub fn Device.surface_with(d: Device, window: u64, showing: ferritin.Showing) -> Surface needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { fail ferritin.Error { what: "a page has no windows but the one of Device.window" } }
     if ferritin.with_vulkan() { return Surface { mac: ferritin.no_surface(), vk: d.vk.surface_with(window, showing)? } }
     Surface { mac: ferritin.open_mac_surface(d.mac, showing)?, vk: ferritin.no_vk_surface() }
 }
@@ -483,7 +536,8 @@ pub fn Surface.begin(mut s: Surface, clear: ferritin.Color, patience: u64 = 1000
 }
 
 /// Opens a window, `w` by `h` inside. That's in points of the display, and `size` says how many pixels it has. This and all
-/// that's done with it is for the program's first thread. It fails on Linux, where Ferritin opens none so far.
+/// that's done with it is for the program's first thread. It fails on Linux, where Ferritin opens none so far. In a browser it's the
+/// picture in the page, which gets smaller if there's no room, and a page has one.
 pub fn Device.window(d: Device, title: str, w: u32, h: u32) -> Window needs { Chip } fails { ferritin.Error } {
     d.window_with(title, w, h, ferritin.Showing {})?
 }
@@ -496,21 +550,30 @@ pub fn Device.window_with_depth(d: Device, title: str, w: u32, h: u32) -> Window
 
 /// The same, with all that can be chosen, such as light that's brighter than white. `surface_with` says when that fails.
 pub fn Device.window_with(d: Device, title: str, w: u32, h: u32, showing: ferritin.Showing) -> Window needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm { return Window { mac: ferritin.no_mac_window(), vk: ferritin.no_vk_window(), web: open_web_window(title, w, h, showing)? } }
     if ferritin.with_vulkan() { return Window { mac: ferritin.no_mac_window(), vk: d.vk.window_with(title, w, h, showing)? } }
     Window { mac: ferritin.open_mac_window(d.mac, title, w, h, showing)?, vk: ferritin.no_vk_window() }
 }
 
 pub fn Window.close(move w: Window) needs { Chip } {
-    let Window { mac, vk } = move w
+    if std.os.target() is .Wasm { w.web.close() }
+    let Window { mac, vk, .. } = move w
     mac.close()
     vk.close()
 }
 
-/// Handles what was done with the window since the last time, and says whether it's still open. Call it before every frame.
-pub fn Window.poll(mut w: Window) -> bool needs { Chip } { if ferritin.with_vulkan() { w.vk.poll() } else { w.mac.window.poll() } }
+/// Handles what was done with the window since the last time, and says whether it's still open. Call it before every frame. In a
+/// browser it always is: nobody closes it, but they do leave the page, and the program with it.
+pub fn Window.poll(mut w: Window) -> bool needs { Chip } {
+    if std.os.target() is .Wasm { return w.web.poll() }
+    if ferritin.with_vulkan() { w.vk.poll() } else { w.mac.window.poll() }
+}
 
 /// How many pixels the window has inside.
-pub fn Window.size(w: Window) -> (u32, u32) needs { Chip } { if ferritin.with_vulkan() { w.vk.size() } else { w.mac.window.size() } }
+pub fn Window.size(w: Window) -> (u32, u32) needs { Chip } {
+    if std.os.target() is .Wasm { return w.web.size() }
+    if ferritin.with_vulkan() { w.vk.size() } else { w.mac.window.size() }
+}
 
 /// How much light white is, for a window that's `bright`: as white as other windows are. Multiply light by it in the last shader,
 /// where 1 was white until then.
@@ -527,15 +590,25 @@ pub fn Window.white(w: Window) -> f32 needs { Chip } { if ferritin.with_vulkan()
 /// macOS raises it once there is such a window, and changes it with the light in the room, so ask for each picture there. On
 /// Windows both are the same, and change if someone changes the settings or takes the window to another screen. It takes longer
 /// there, so ask when the window opens, and seldom after that.
-pub fn Window.brightness(w: Window) -> (f32, f32) needs { Chip } { if ferritin.with_vulkan() { w.vk.brightness() } else { w.mac.window.brightness() } }
+pub fn Window.brightness(w: Window) -> (f32, f32) needs { Chip } {
+    if std.os.target() is .Wasm { return (1.0f32, 1.0f32) }
+    if ferritin.with_vulkan() { w.vk.brightness() } else { w.mac.window.brightness() }
+}
 
 /// The system's own number for it.
-pub fn Window.number(w: Window) -> u64 needs { Chip } { if ferritin.with_vulkan() { w.vk.number() } else { w.mac.window.number() } }
+pub fn Window.number(w: Window) -> u64 needs { Chip } {
+    if std.os.target() is .Wasm { return 0 }
+    if ferritin.with_vulkan() { w.vk.number() } else { w.mac.window.number() }
+}
 
 /// Starts the window's next picture, all in the colour `clear` and of the size that the window has. It waits until the
 /// display is ready for one, so a loop runs at its rate. There is none while the window has no size, and now and then
 /// otherwise: just go on with the loop.
 pub fn Window.begin(mut w: Window, clear: ferritin.Color) -> Option<Frame> needs { Chip } fails { ferritin.Error } {
+    if std.os.target() is .Wasm {
+        let .Some(f) = w.web.begin(clear)? else { return .None }
+        return .Some(on_web(f))
+    }
     if ferritin.with_vulkan() {
         let .Some(f) = w.vk.begin(clear)? else { return .None }
         let (wide, high) = f.size()
@@ -548,82 +621,120 @@ pub fn Window.begin(mut w: Window, clear: ferritin.Color) -> Option<Frame> needs
 }
 
 /// What was done with the keys and the mouse, in order. Take it after each `poll`: the next one drops what's left.
-pub fn Window.take_events(mut w: Window) -> Vec<ferritin.Event> { if ferritin.with_vulkan() { w.vk.take_events() } else { w.mac.window.take_events() } }
+pub fn Window.take_events(mut w: Window) -> Vec<ferritin.Event> {
+    if std.os.target() is .Wasm { return w.web.take_events() }
+    if ferritin.with_vulkan() { w.vk.take_events() } else { w.mac.window.take_events() }
+}
 
 /// Whether a key is held.
-pub fn Window.is_down(w: Window, key: ferritin.Key) -> bool { if ferritin.with_vulkan() { w.vk.is_down(key) } else { w.mac.window.is_down(key) } }
+pub fn Window.is_down(w: Window, key: ferritin.Key) -> bool {
+    if std.os.target() is .Wasm { return w.web.is_down(key) }
+    if ferritin.with_vulkan() { w.vk.is_down(key) } else { w.mac.window.is_down(key) }
+}
 
 /// Whether a button of the mouse is held.
-pub fn Window.is_pressed(w: Window, button: ferritin.Button) -> bool { if ferritin.with_vulkan() { w.vk.is_pressed(button) } else { w.mac.window.is_pressed(button) } }
+pub fn Window.is_pressed(w: Window, button: ferritin.Button) -> bool {
+    if std.os.target() is .Wasm { return w.web.is_pressed(button) }
+    if ferritin.with_vulkan() { w.vk.is_pressed(button) } else { w.mac.window.is_pressed(button) }
+}
 
 /// Whether the keys go to this window.
-pub fn Window.has_keys(w: Window) -> bool needs { Chip } { if ferritin.with_vulkan() { w.vk.has_keys() } else { w.mac.window.has_keys() } }
+pub fn Window.has_keys(w: Window) -> bool needs { Chip } {
+    if std.os.target() is .Wasm { return w.web.has_keys() }
+    if ferritin.with_vulkan() { w.vk.has_keys() } else { w.mac.window.has_keys() }
+}
 
 /// Where the mouse is, in pixels from the top left.
-pub fn Window.mouse(w: Window) -> (f32, f32) needs { Chip } { if ferritin.with_vulkan() { w.vk.mouse() } else { w.mac.window.mouse() } }
+pub fn Window.mouse(w: Window) -> (f32, f32) needs { Chip } {
+    if std.os.target() is .Wasm { return w.web.mouse() }
+    if ferritin.with_vulkan() { w.vk.mouse() } else { w.mac.window.mouse() }
+}
 
 /// Hides the pointer and keeps it in the window, to look around: `Event.MovedBy` says how far the mouse went. It only lasts
-/// while the window has the keys, and comes back with them.
-pub fn Window.lock_mouse(mut w: Window, on: bool) needs { Chip } { if ferritin.with_vulkan() { w.vk.lock_mouse(on) } else { w.mac.window.lock_mouse(on) } }
+/// while the window has the keys, and comes back with them. In a browser, escape lets go of it, and a click locks it again.
+pub fn Window.lock_mouse(mut w: Window, on: bool) needs { Chip } {
+    if std.os.target() is .Wasm { w.web.lock_mouse(on); return }
+    if ferritin.with_vulkan() { w.vk.lock_mouse(on) } else { w.mac.window.lock_mouse(on) }
+}
 
 /// Hides the pointer while it's over the picture, for a program that draws its own.
-pub fn Window.hide_mouse(mut w: Window, on: bool) needs { Chip } { if ferritin.with_vulkan() { w.vk.hide_mouse(on) } else { w.mac.window.hide_mouse(on) } }
+pub fn Window.hide_mouse(mut w: Window, on: bool) needs { Chip } {
+    if std.os.target() is .Wasm { w.web.hide_mouse(on); return }
+    if ferritin.with_vulkan() { w.vk.hide_mouse(on) } else { w.mac.window.hide_mouse(on) }
+}
 
 /// Whether the mouse is locked right now.
-pub fn Window.is_mouse_locked(w: Window) -> bool { if ferritin.with_vulkan() { w.vk.is_mouse_locked() } else { w.mac.window.is_mouse_locked() } }
+pub fn Window.is_mouse_locked(w: Window) -> bool {
+    if std.os.target() is .Wasm { return w.web.is_mouse_locked() }
+    if ferritin.with_vulkan() { w.vk.is_mouse_locked() } else { w.mac.window.is_mouse_locked() }
+}
 
 priv fn on_metal(move f: ferritin.Frame, w: u32, h: u32) -> Frame { Frame { mac: f, vk: ferritin.no_vk_frame(), w, h, ready: false } }
 priv fn on_vulkan(move f: ferritin.VkFrame, w: u32, h: u32) -> Frame { Frame { mac: ferritin.no_frame(), vk: f, w, h, ready: false } }
+priv fn on_web(web: WebFrame) -> Frame { Frame { mac: ferritin.no_frame(), vk: ferritin.no_vk_frame(), w: web.w, h: web.h, ready: false, web } }
 
 /// How many pixels the picture has.
 pub fn Frame.size(f: Frame) -> (u32, u32) { (f.w, f.h) }
 
 /// What follows is drawn this way. The pipeline has to be for the format of what's drawn on, and with depth if that has it.
 pub fn Frame.use_pipeline(mut f: Frame, p: Pipeline) needs { Chip } {
-    if ferritin.with_vulkan() { f.vk.use_pipeline(p.vk) } else { f.mac.use_pipeline(p.mac) }
+    if std.os.target() is .Wasm { f.web.use_pipeline(p.web) } else if ferritin.with_vulkan() { f.vk.use_pipeline(p.vk) } else { f.mac.use_pipeline(p.mac) }
     f.ready = true
 }
 
 /// Hands numbers to both shaders, up to `MOST_FLOATS`. They are copied, so each draw can have others.
 pub fn Frame.set_floats(mut f: Frame, floats: [f32]) needs { Chip } requires floats.len() > 0 && floats.len() <= MOST_FLOATS {
+    if std.os.target() is .Wasm { f.web.set_floats(floats); return }
     if ferritin.with_vulkan() { f.vk.set_floats(floats) } else { f.mac.set_floats(FLOATS_AT, floats) }
 }
 
 /// Hands a buffer to both shaders. `Device.compile` says where they find it.
 pub fn Frame.set_buffer(mut f: Frame, index: u64, b: Buffer) needs { Chip } requires index < MOST_BUFFERS {
+    if std.os.target() is .Wasm { f.web.set_buffer(index, b.web); return }
     if ferritin.with_vulkan() { f.vk.set_buffer(index, b.vk) } else { f.mac.set_buffer(index, b.mac, 0) }
 }
 
 /// Hands a texture to both shaders. While a texture is drawn on, that frame can't read it.
 pub fn Frame.set_texture(mut f: Frame, index: u64, t: Texture) needs { Chip } requires index < MOST_TEXTURES {
+    if std.os.target() is .Wasm { f.web.set_texture(index, t.web); return }
     if ferritin.with_vulkan() { f.vk.set_texture(index, t.vk) } else { f.mac.set_texture(index, t.mac) }
 }
 
 /// Draws triangles, one for each three of `count` vertices from `first` on. Needs a pipeline, as all that follow do.
 pub fn Frame.draw(mut f: Frame, first: u64, count: u64) needs { Chip } requires f.ready {
+    if std.os.target() is .Wasm { f.web.draw(first, count, 1); return }
     if ferritin.with_vulkan() { f.vk.draw(first.to_u32(), count.to_u32()) } else { f.mac.draw(first, count) }
 }
 
 /// The same `copies` times, all at once. The vertex shader gets the number of each copy, from 0 on, as its `[[instance_id]]`
 /// or `gl_InstanceIndex`.
 pub fn Frame.draw_many(mut f: Frame, first: u64, count: u64, copies: u64) needs { Chip } requires f.ready {
+    if std.os.target() is .Wasm { f.web.draw(first, count, copies); return }
     if ferritin.with_vulkan() { f.vk.draw_many(first.to_u32(), count.to_u32(), copies.to_u32()) } else { f.mac.draw_many(first, count, copies) }
 }
 
 /// Draws triangles from corners that can be shared: `indices` has a `u32` for each, which the vertex shader gets as its
 /// `[[vertex_id]]` or `gl_VertexIndex`, up to 16777214. It draws one for each three of `count`, from number `first` on.
 pub fn Frame.draw_indexed(mut f: Frame, indices: Buffer, first: u64, count: u64) needs { Chip } requires f.ready {
+    if std.os.target() is .Wasm { f.web.draw_indexed(indices.web, first, count, 1); return }
     if ferritin.with_vulkan() { f.vk.draw_indexed(indices.vk, first, count) } else { f.mac.draw_indexed(indices.mac, first, count) }
 }
 
 /// The same `copies` times, all at once, as `draw_many` does it.
 pub fn Frame.draw_indexed_many(mut f: Frame, indices: Buffer, first: u64, count: u64, copies: u64) needs { Chip } requires f.ready {
+    if std.os.target() is .Wasm { f.web.draw_indexed(indices.web, first, count, copies); return }
     if ferritin.with_vulkan() { f.vk.draw_indexed_many(indices.vk, first, count, copies) } else { f.mac.draw_indexed_many(indices.mac, first, count, copies) }
 }
 
 /// Ends the picture. One in memory can be read after this. One of a window goes to the display when it's drawn, and this
 /// doesn't wait for that. It doesn't wait for a texture either, but frames that are finished later show it.
 pub fn Frame.finish(move f: Frame) needs { Chip } fails { ferritin.Error } {
-    let Frame { mac, vk, .. } = move f
+    let Frame { mac, vk, web, .. } = move f
+    if std.os.target() is .Wasm {
+        ferritin.drop_frame(move mac)
+        ferritin.drop_vk_frame(move vk)
+        web.finish()?
+        return
+    }
     if ferritin.with_vulkan() { ferritin.drop_frame(move mac); vk.finish()? } else { ferritin.drop_vk_frame(move vk); mac.finish()? }
 }
