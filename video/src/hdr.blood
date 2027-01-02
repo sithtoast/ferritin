@@ -1,0 +1,284 @@
+/// Shows a film in HDR, in H.265, VP9 or AV1, from where the Mac's video chip made it, and brings it down to a common screen on the graphics chip.
+/// There's no sound. It's also there to compare that with how it's done on the processor:
+///
+///     hdr FILE            shows it in a window, until escape or its end
+///     hdr bright FILE     the same in HDR, as bright as the screen can. Space makes it no brighter than white, and back
+///     hdr check FILE      whether every pixel comes to the same colour both ways
+///     hdr today FILE      decodes and draws all of it as Bloodamp does now, as fast as it goes
+///     hdr shader FILE     the same with the picture left where it is
+///     hdr draw FILE       how long the graphics chip takes to bring down and draw its first picture
+///
+/// Measure the middle ones from outside, as with `time`.
+namespace ferritin.video.hdr
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, ferritin.Mac, angiogram.Chip } {
+        let a: Vec<str> = std.os.args()
+        if a.is_empty() || a.len() > 2 { std.sys.Stdio.eprintln("hdr [bright | check | today | shader | draw] FILE"); return 2 }
+        let (how, path): (str, str) = if a.len() == 1 { ("", a[0].clone()) } else { (a[0].clone(), a[1].clone()) }
+        try {
+            let said: str = match how {
+                "" => { play(path, false)?; "" }, "bright" => { play(path, true)?; "" }, "check" => check(path)?, "today" => today(path)?, "shader" => by_shader(path)?, "draw" => draw_only(path)?,
+                _ => fail ferritin.video.source.Trouble { what: "there's no $how" }
+            }
+            if !said.is_empty() { std.sys.Stdio.eprintln(said) }
+            0
+        } catch {
+            ferritin.video.source.Trouble { what } => { std.sys.Stdio.eprintln("hdr: $what"); 1 },
+            ferritin.Error { what } => { std.sys.Stdio.eprintln("hdr: $what"); 1 },
+            angiogram.Error { what, .. } => { std.sys.Stdio.eprintln("hdr: $what"); 1 },
+        }
+    }
+}
+
+/// What's needed to draw.
+priv linear struct Kit { device: ferritin.Device, shaders: ferritin.Shaders, table: ferritin.Buffer }
+
+priv fn open_kit(curve: u32) -> Kit needs { ferritin.Mac } fails { ferritin.Error } {
+    let device = ferritin.open()?
+    errdefer device.close()
+    let shaders = device.compile(ferritin.video.tone.SHADERS)?
+    errdefer shaders.close()
+    let all: Vec<u8> = ferritin.video.tone.table(curve)
+    let table = device.buffer(all.len())?
+    errdefer table.close()
+    table.write(0, all)?
+    Kit { device, shaders, table }
+}
+
+priv fn Kit.close(move k: Kit) needs { ferritin.Mac } {
+    let Kit { device, shaders, table } = move k
+    table.close()
+    shaders.close()
+    device.close()
+}
+
+/// Which table it takes.
+priv fn curve_of(p: angiogram.RawPicture) -> u32 { if p.light == .Hlg { 18 } else { 16 } }
+
+priv fn address(p: angiogram.RawPicture) -> u64 { match p.place { .PixelBuffer(at) => at } }
+
+priv fn Kit.draw_raw(k: Kit, mut onto: ferritin.Texture, p: angiogram.RawPicture, how: ferritin.Pipeline) needs { ferritin.Mac } fails { ferritin.Error } {
+    let v = k.device.video_picture(address(p))?
+    defer v.close()
+    if onto.begin(ferritin.Color {}) is .Some(f) {
+        f.use_pipeline(how)
+        f.set_video_picture(0, v)
+        f.set_buffer(0, k.table, 0)
+        f.draw(0, 3)
+        f.finish()?
+    }
+}
+
+/// Waits until the chip has drawn all there is.
+priv fn Kit.wait(k: Kit) needs { ferritin.Mac } fails { ferritin.Error } {
+    let t = k.device.target(1, 1, .Bgra8)?
+    defer t.close()
+    if t.begin(ferritin.Color {}) is .Some(f) { f.finish()? }
+}
+
+/// The size of all pictures, and how many numbers differ and by how much at most: in brightness, blue and red.
+priv struct Apart { w: u64, h: u64, off: [u64; 3] = [0; 3], most: [u64; 3] = [0; 3], last: i64 = std.i64.MIN }
+
+/// Compares both ways, picture by picture.
+priv fn check(path: str) -> str needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+    let raw = ferritin.video.source.open(path, true)?
+    defer raw.close()
+    let usual = ferritin.video.source.open(path, false)?
+    defer usual.close()
+    let .Some(p) = raw.next_raw()? else { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
+    defer p.close()
+    let (w, h, curve) = (p.width, p.height, curve_of(p))
+    let k = open_kit(curve)?
+    defer k.close()
+    let how = k.device.pipeline(k.shaders, "all_of_it", "numbers", .Bgra8)?
+    defer how.close()
+    let to = k.device.target(w.to_u32(), h.to_u32(), .Bgra8)?
+    defer to.close()
+    let a: Apart = Apart { w, h }
+    let want: angiogram.h264.Picture = angiogram.h264.Picture {}
+    k.compare(mut to, how, p, usual.next_ready(mut want)?, want, mut a)?
+    let n: u64 = 1
+    while raw.next_raw()? is .Some(q) { defer q.close(); k.compare(mut to, how, q, usual.next_ready(mut want)?, want, mut a)?; n += 1 }
+    if usual.next_ready(mut want)? is .Some(_) { fail ferritin.video.source.Trouble { what: "the shader's way has fewer pictures" } }
+    if !usual.uses_chip() || !raw.uses_chip() { fail ferritin.video.source.Trouble { what: "the chip didn't do it" } }
+    "$n pictures of $w by $h, curve $curve, ${n * w * h} pixels. Different: ${a.off[0]} in brightness by up to ${a.most[0]}, ${a.off[1]} in blue by up to ${a.most[1]}, ${a.off[2]} in red by up to ${a.most[2]}"
+}
+
+/// `at` is when `want` is shown, or none if there is no such picture.
+priv fn Kit.compare(k: Kit, mut to: ferritin.Target, how: ferritin.Pipeline, p: angiogram.RawPicture, at: Option<i64>, want: angiogram.h264.Picture, mut a: Apart) needs { ferritin.Mac } fails { ferritin.video.source.Trouble, ferritin.Error } {
+    if at is .None { fail ferritin.video.source.Trouble { what: "the processor's way has fewer pictures" } }
+    let (w, h) = (p.width, p.height)
+    if at != .Some(p.at) || (want.w, want.h) != (w, h) || (w, h) != (a.w, a.h) { fail ferritin.video.source.Trouble { what: "the pictures don't go together" } }
+    if p.at <= a.last { fail ferritin.video.source.Trouble { what: "the pictures aren't in the order they're shown" } }
+    a.last = p.at
+    let v = k.device.video_picture(address(p))?
+    defer v.close()
+    let .Some(f) = to.begin(ferritin.Color {}) else { fail ferritin.video.source.Trouble { what: "Metal doesn't draw" } }
+    f.use_pipeline(how)
+    f.set_video_picture(0, v)
+    f.set_buffer(0, k.table, 0)
+    f.draw(0, 3)
+    f.finish()?
+    let got: Vec<u8> = to.read()
+    for y in 0..h { for x in 0..w {
+        let i: u64 = (y * w + x) * 4
+        // Blue, green and red of the picture are red, blue and brightness here.
+        note(got[i + 2], want.y[y * w + x], 0, mut a)
+        if x & 1 == 0 && y & 1 == 0 {
+            let c: u64 = y / 2 * ((w + 1) / 2) + x / 2
+            note(got[i + 1], want.u[c], 1, mut a)
+            note(got[i], want.v[c], 2, mut a)
+        }
+    } }
+}
+
+priv fn note(x: u8, y: u8, which: u64, mut a: Apart) {
+    if x == y { return }
+    a.off[which] += 1
+    a.most[which] = std.num.max(a.most[which], if x > y { x - y } else { y - x }.to_u64())
+}
+
+priv fn today(path: str) -> str needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+    let d = ferritin.video.source.open(path, false)?
+    defer d.close()
+    let k = open_kit(16)?
+    defer k.close()
+    let how = k.device.pipeline(k.shaders, "all_of_it", "ready", .Bgra8)?
+    defer how.close()
+    let p: angiogram.h264.Picture = angiogram.h264.Picture {}
+    if d.next_ready(mut p)? is .None { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
+    let (w, h) = (p.w.to_u32(), p.h.to_u32())
+    let y = k.device.texture(w, h, .R8)?
+    defer y.close()
+    let u = k.device.texture((w + 1) / 2, (h + 1) / 2, .R8)?
+    defer u.close()
+    let v = k.device.texture((w + 1) / 2, (h + 1) / 2, .R8)?
+    defer v.close()
+    let onto = k.device.texture(w, h, .Bgra8)?
+    defer onto.close()
+    let n: u64 = 0
+    loop {
+        y.write(p.y)?
+        u.write(p.u)?
+        v.write(p.v)?
+        if onto.begin(ferritin.Color {}) is .Some(f) {
+            f.use_pipeline(how)
+            f.set_texture(0, y)
+            f.set_texture(1, u)
+            f.set_texture(2, v)
+            f.draw(0, 3)
+            f.finish()?
+        }
+        n += 1
+        if d.next_ready(mut p)? is .None { break }
+    }
+    k.wait()?
+    "$n pictures, chip: ${d.uses_chip()}"
+}
+
+priv fn by_shader(path: str) -> str needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+    let d = ferritin.video.source.open(path, true)?
+    defer d.close()
+    let .Some(p) = d.next_raw()? else { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
+    defer p.close()
+    let k = open_kit(curve_of(p))?
+    defer k.close()
+    let how = k.device.pipeline(k.shaders, "all_of_it", "picture", .Bgra8)?
+    defer how.close()
+    let onto = k.device.texture(p.width.to_u32(), p.height.to_u32(), .Bgra8)?
+    defer onto.close()
+    k.draw_raw(mut onto, p, how)?
+    let n: u64 = 1
+    while d.next_raw()? is .Some(q) { defer q.close(); k.draw_raw(mut onto, q, how)?; n += 1 }
+    k.wait()?
+    "$n pictures, chip: ${d.uses_chip()}"
+}
+
+/// Draws one picture many times, so that the graphics chip has nothing to wait for.
+priv fn draw_only(path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+    let d = ferritin.video.source.open(path, true)?
+    defer d.close()
+    let .Some(p) = d.next_raw()? else { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
+    defer p.close()
+    let k = open_kit(curve_of(p))?
+    defer k.close()
+    let how = k.device.pipeline(k.shaders, "all_of_it", "picture", .Bgra8)?
+    defer how.close()
+    let onto = k.device.texture(p.width.to_u32(), p.height.to_u32(), .Bgra8)?
+    defer onto.close()
+    for _ in 0..50u64 { k.draw_raw(mut onto, p, how)? }
+    k.wait()?
+    let start: u64 = std.sys.Clock.now()
+    for _ in 0..1000u64 { k.draw_raw(mut onto, p, how)? }
+    k.wait()?
+    "${(std.sys.Clock.now() - start) / 1_000_000} us for each of 1000 pictures of ${p.width} by ${p.height}"
+}
+
+/// With `bright`, the window gets light, and what's brighter than white stays so, as far as the screen goes.
+priv fn play(path: str, bright: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip, ferritin.Mac } fails { ferritin.video.source.Trouble, angiogram.Error, ferritin.Error } {
+    let d = ferritin.video.source.open(path, true)?
+    defer d.close()
+    let .Some(p) = d.next_raw()? else { fail ferritin.video.source.Trouble { what: "it has no pictures" } }
+    let (w, h, begins, curve) = (p.width, p.height, d.time(p.at), curve_of(p))
+    // The picture that comes next.
+    let next = Vec.new_linear<angiogram.RawPicture>()
+    defer Vec.drain_with(move next) { move q => angiogram.RawPicture.close(move q) }
+    next.push_linear(p)
+    let k = open_kit(curve)?
+    defer k.close()
+    let format: ferritin.Format = if bright { .Rgba16Float } else { .Bgra8 }
+    let how = k.device.pipeline(k.shaders, "all_of_it", if !bright { "picture" } else if curve == 18 { "light_hlg" } else { "light_pq" }, format)?
+    defer how.close()
+    let shows = k.device.pipeline(k.shaders, "all_of_it", if bright { "show_light" } else { "show" }, format)?
+    defer shows.close()
+    let onto = k.device.texture(w.to_u32(), h.to_u32(), if bright { .Rgba16Float } else { .Bgra8 })?
+    defer onto.close()
+    let surface = k.device.surface(format)?
+    defer surface.close()
+    let window = ferritin.open_window(surface, "HDR", 960, (960 * h / w).to_u32())?
+    defer window.close()
+    std.sys.Stdio.eprintln("${k.device.name()}, window ${window.number()}")
+
+    let (shown, late): (u64, u64) = (0, 0)
+    // The most light a film can have, and the most that the screen has shown.
+    let peak: f32 = if curve == 18 { 1000.0 / 203.0 } else { 10000.0 / 203.0 }
+    let (most, plain): (f32, bool) = (1.0, false)
+    // The film begins once the window shows something, which takes a moment.
+    let start: u64 = 0
+    let done: bool = false
+    while window.poll() && !done {
+        for event in window.take_events() { match event { .Key { key: .Escape, down: true, .. } => done = true, .Key { key: .Space, down: true, again: false, .. } => plain = !plain, _ => {} } }
+        let now: i64 = if start == 0 { 0 } else { ((std.sys.Clock.now() - start) / 1000).to_i64() }
+        // Of those whose time has come, only the last is drawn.
+        let due: u64 = 0
+        loop {
+            if next.is_empty() { match d.next_raw()? { .Some(q) => next.push_linear(q), .None => break } }
+            if d.time(next[0].at) - begins > now * 1000 { break }
+            let q = try { next.pop_linear()? } catch { std.NotFound { .. } => break }
+            defer q.close()
+            if due > 0 { late += 1 }
+            due += 1
+            shown += 1
+            k.draw_raw(mut onto, q, how)?
+        }
+        if next.is_empty() { done = true }
+        let (wide, high) = window.size()
+        surface.resize(wide, high)
+        if surface.begin(ferritin.Color {}) is .Some(f) {
+            f.use_pipeline(shows)
+            f.set_texture(0, onto)
+            if bright {
+                // It changes with the light in the room.
+                let (now, _) = window.brightness()
+                most = std.num.max(most, now)
+                f.set_floats(1, [wide.to_f32(), high.to_f32(), if plain { 1.0f32 } else { now }, peak])
+            } else { f.set_floats(1, [wide.to_f32(), high.to_f32()]) }
+            f.draw(0, 3)
+            f.finish()?
+            if start == 0 { start = std.sys.Clock.now() }
+        }
+    }
+    std.sys.Stdio.eprintln("$shown pictures, $late of them too late to be seen")
+    if bright { std.sys.Stdio.eprintln("The screen could show up to $most times as much light as white has") }
+}

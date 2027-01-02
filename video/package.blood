@@ -1,0 +1,13 @@
+/// `ferritin.video`: tries out pictures of films that stay where macOS's video decoder made them. It's apart from the other examples,
+/// as it takes Angiogram to decode and Cannula to open files, which Ferritin itself has nothing of.
+Package {
+    name: "ferritin.video"
+    entry: "ferritin.video.hdr.main"
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "ferritin", allow_ffi: true },
+        // This one has VP9 on a Mac's chip, which is in no version yet.
+        Dep { name: "angiogram", source: .Git { url: "https://github.com/sithtoast/angiogram", rev: "bd40393e2c942945a36fc317eafdefbf2e9ada12" }, allow_ffi: true, caps: [.Scheduler], allow_callbacks: ["angiogram_got_picture", "angiogram_got_frame", "angiogram_nvidia_header", "angiogram_nvidia_coded", "angiogram_nvidia_shown"] },
+        Dep { name: "cannula", source: .Git { url: "https://github.com/sithtoast/cannula", tag: "v0.1.0" }, caps: [.Fs] },
+    ]
+}

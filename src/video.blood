@@ -1,0 +1,80 @@
+/// Pictures of a film where macOS's video decoder made them, for shaders to read. Only on a Mac.
+namespace ferritin
+
+/// A picture of a film that Metal reads where the decoder put it: nothing was copied. Release it with `close`, also while the
+/// chip still draws with it.
+///
+/// It has two textures, as decoders keep films: one with how bright each pixel is, and one with two numbers for its colour,
+/// blue and then red, which is half as wide and high.
+pub linear struct VideoPicture { priv light: u64, priv color: u64, priv w: u32, priv h: u32, priv deep: bool, priv full: bool }
+
+/// Metal's numbers for a texture's format, as `texture_number` has them.
+priv const ONE_BYTE: u64 = 10
+priv const TWO_BYTES: u64 = 30
+priv const ONE_SHORT: u64 = 20
+priv const TWO_SHORTS: u64 = 60
+
+/// Takes a picture from macOS's video decoder. `buffer` is the address of its `CVPixelBuffer`, which nothing here can check.
+/// Whoever has that can release it right after this, as the picture keeps it for as long as it's needed.
+///
+/// It has to be of one of the four kinds that most films come in: 8 or 10 bits, each with the usual or the full range, and with
+/// colours at half the size. macOS calls them 420v, 420f, x420 and xf20. It also has to be in memory that Metal can read, which
+/// it is if the decoder was asked for `kCVPixelBufferIOSurfacePropertiesKey`. It fails for all others.
+///
+/// The decoder mustn't write in it again. It doesn't, as long as someone has the `CVPixelBuffer`.
+pub fn Device.video_picture(d: Device, buffer: u64) -> VideoPicture needs { Mac } fails { Error } {
+    if !(std.os.target() is .MacOs) { fail Error { what: "only macOS has such pictures" } }
+    if buffer == 0 { fail Error { what: "there is no picture" } }
+    let memory: u64 = Mac.picture_memory(buffer)
+    if memory == 0 { fail Error { what: "the picture isn't in memory that Metal can read" } }
+    let (w, h) = (Mac.picture_width(buffer), Mac.picture_height(buffer))
+    if w == 0 || h == 0 || w > MOST_PIXELS.to_u64() || h > MOST_PIXELS.to_u64() { fail Error { what: "a picture can't be $w by $h pixels" } }
+    // '420v', '420f', 'x420' and 'xf20'. Only the lowest 32 bits of the answer mean anything.
+    let (deep, full): (bool, bool) = match ask(memory, c"pixelFormat") & 0xffff_ffff {
+        875704438 => (false, false), 875704422 => (false, true), 2016686640 => (true, false), 2019963440 => (true, true),
+        other => fail Error { what: "a picture of the kind $other can't be read" }
+    }
+    let pool: u64 = open_pool()
+    let light: u64 = texture_of(d.raw, buffer, memory, 0, if deep { ONE_SHORT } else { ONE_BYTE }, w, h)
+    let color: u64 = texture_of(d.raw, buffer, memory, 1, if deep { TWO_SHORTS } else { TWO_BYTES }, (w + 1) / 2, (h + 1) / 2)
+    close_pool(pool)
+    if light == 0 || color == 0 { release(light); release(color); fail Error { what: "Metal didn't take a picture of $w by $h pixels" } }
+    VideoPicture { light, color, w: w.to_u32(), h: h.to_u32(), deep, full }
+}
+
+/// A texture of one part of a picture, or 0. Whoever calls this has a pool open.
+///
+/// The commands that draw with a texture keep it until the chip is done. So the picture hangs on the texture and goes when that
+/// does: the decoder would make a new picture in its memory otherwise, while the chip still reads the old one.
+priv fn texture_of(device: u64, buffer: u64, memory: u64, part: u64, format: u64, w: u64, h: u64) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let about: u64 = tell_4(class(c"MTLTextureDescriptor"), c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:", format, w, h, 0)
+    // Shaders only read it. Where it's kept stays as macOS has it, as that depends on the chip.
+    let _ = tell(about, c"setUsage:", 1)
+    let raw: u64 = tell_4(device, c"newTextureWithDescriptor:iosurface:plane:", about, memory, part, 0)
+    // A selector is an address that nobody else uses for this. 769 has the texture keep it.
+    if raw != 0 { Mac.hang_on(raw, Mac.selector(c"ferritin_picture"), buffer, 769) }
+    raw
+}
+
+pub fn VideoPicture.close(move p: VideoPicture) needs { Mac } {
+    let VideoPicture { light, color, .. } = move p
+    release(light)
+    release(color)
+}
+
+pub fn VideoPicture.size(p: VideoPicture) -> (u32, u32) { (p.w, p.h) }
+
+/// Whether its numbers have 10 bits. They are the highest 10 of 16, so a shader has to multiply by 65535.0 / 64 to get them.
+pub fn VideoPicture.is_deep(p: VideoPicture) -> bool { p.deep }
+
+/// Whether black is 0 and white the highest number there is. In most films black is 16 and white 235, or four times that with 10 bits.
+pub fn VideoPicture.is_full(p: VideoPicture) -> bool { p.full }
+
+/// Hands a picture to both shaders: how bright it is as `[[texture(index)]]`, and its colours as the one after that.
+pub fn Frame.set_video_picture(mut f: Frame, index: u64, p: VideoPicture) needs { Mac } requires index < 30 {
+    for (at, raw) in [(index, p.light), (index + 1, p.color)] {
+        let _ = tell_4(f.encoder, c"setVertexTexture:atIndex:", raw, at, 0, 0)
+        let _ = tell_4(f.encoder, c"setFragmentTexture:atIndex:", raw, at, 0, 0)
+    }
+}

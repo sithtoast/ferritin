@@ -11,7 +11,10 @@ Package {
             "sel_registerName",
             "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "class_addIvar",
             "object_getInstanceVariable", "object_setInstanceVariable",
-            "memcpy", "pthread_main_np",
+            "memcpy", "pthread_main_np", "objc_setAssociatedObject",
+            "CVPixelBufferGetHeight", "CVPixelBufferGetIOSurface", "CVPixelBufferGetWidth",
+            // Only for the tests.
+            "CVPixelBufferCreate",
             "CGAssociateMouseAndMouseCursorPosition", "CGColorSpaceCreateWithName", "CGWarpMouseCursorPosition",
             "ferritin_window_closing",
             // Only in browsers.
@@ -60,7 +63,7 @@ Package {
             "ferritin_vkQueueSubmit", "ferritin_vkQueueWaitIdle", "ferritin_vkResetDescriptorPool",
             "ferritin_vkResetFences", "ferritin_vkUpdateDescriptorSets", "ferritin_vkWaitForFences",
         ]
-        macos: Link { frameworks: ["AppKit", "CoreGraphics", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "CoreVideo", "Foundation", "Metal", "QuartzCore"], libs: ["objc"] }
         // Each processor's linker takes the one that is for it.
         linux: Link { libs: ["ferritin-vulkan", "dl"], lib_dirs: ["lib/linux-x64", "lib/linux-arm64"] }
         windows: Link { libs: ["ferritin-vulkan", "user32", "dxgi"], lib_dirs: ["lib"] }

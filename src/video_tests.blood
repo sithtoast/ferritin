@@ -1,0 +1,170 @@
+/// Makes pictures as macOS's video decoder does, and looks at what shaders get. These need a Mac.
+namespace ferritin
+
+priv const VIDEO_SHADERS: str = "
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all_of_it(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+// The bits of each pixel's brightness, and of the two numbers for its colour.
+fragment float4 look(float4 at [[position]], texture2d<float> light [[texture(2)]], texture2d<float> color [[texture(3)]], constant float &most [[buffer(0)]]) {
+    uint2 p = uint2(at.xy);
+    return float4(light.read(p).r, color.read(p / 2).rg, 0) * most;
+}
+"
+
+priv const SMALL: u32 = 875704438
+priv const SMALL_FULL: u32 = 875704422
+priv const DEEP: u32 = 2016686640
+priv const DEEP_FULL: u32 = 2019963440
+
+/// A `CVPixelBuffer`, which has to be released. With `shared`, Metal can read it.
+priv fn video_buffer(w: u64, h: u64, kind: u32, shared: bool) -> u64 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let pool: u64 = open_pool()
+    let name: u64 = mac_text("IOSurfaceProperties")
+    let none: u64 = ask(class(c"NSDictionary"), c"dictionary")
+    let how: u64 = if shared { tell_4(class(c"NSDictionary"), c"dictionaryWithObject:forKey:", none, name, 0, 0) } else { 0 }
+    let out: u64 = 0
+    let _ = Mac.new_picture(0, w, h, kind, how, mut out)
+    release(name)
+    close_pool(pool)
+    out
+}
+
+/// Writes a part of it, row by row. Each number is for one pixel, or for one of its two colours.
+priv fn fill_video(buffer: u64, part: u64, rows: Vec<Vec<u16>>, deep: bool) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let memory: u64 = Mac.picture_memory(buffer)
+    let _ = tell_4(memory, c"lockWithOptions:seed:", 0, 0, 0, 0)
+    let (base, row) = (tell(memory, c"baseAddressOfPlaneAtIndex:", part), tell(memory, c"bytesPerRowOfPlaneAtIndex:", part))
+    for y in 0u64..rows.len() {
+        let bytes: Vec<u8> = []
+        for n in rows[y] {
+            if deep { let high: u32 = n.to_u32() << 6; bytes.push((high & 255).to_u8()); bytes.push((high >> 8).to_u8()) } else { bytes.push(n.to_u8()) }
+        }
+        let _ = Mac.put_bytes(base + y * row, bytes, bytes.len())
+    }
+    let _ = tell_4(memory, c"unlockWithOptions:seed:", 0, 0, 0, 0)
+}
+
+/// How many have it.
+priv fn owners(o: u64) -> u64 needs { Mac } { ask(o, c"retainCount") }
+
+/// What a shader gets from it: brightness, blue and red of each pixel, and a 0.
+priv fn seen_video(d: Device, p: VideoPicture) -> Vec<u16> needs { Mac } fails { Error } {
+    let s = d.compile(VIDEO_SHADERS)?
+    defer s.close()
+    let how = d.pipeline(s, "all_of_it", "look", .Rgba16Float)?
+    defer how.close()
+    let (w, h) = p.size()
+    let to = d.target(w, h, .Rgba16Float)?
+    defer to.close()
+    if to.begin(Color {}) is .Some(f) {
+        f.use_pipeline(how)
+        f.set_video_picture(2, p)
+        f.set_floats(0, [if p.is_deep() { 65535.0f32 / 64.0f32 } else { 255.0f32 }])
+        f.draw(0, 3)
+        f.finish()?
+    }
+    let all = to.read()
+    let out: Vec<u16> = []
+    // Numbers up to 1023 fit in 16 bits with a fraction.
+    for i in 0u64..all.len() / 2 { out.push((half(all, i) + 0.5f32).to_u16()) }
+    out
+}
+
+test "shaders read a film's picture where macOS has it" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        for (kind, deep, full) in [(SMALL, false, false), (SMALL_FULL, false, true), (DEEP, true, false), (DEEP_FULL, true, true)] {
+            for (w, h) in [(6u64, 4u64), (64, 2), (7, 5), (1, 1), (1919, 3)] {
+                let most: u64 = if deep { 1024 } else { 256 }
+                let (cw, ch) = ((w + 1) / 2, (h + 1) / 2)
+                let light: Vec<Vec<u16>> = [[((x * 7 + y * 131) % most).to_u16() for x in 0u64..w] for y in 0u64..h]
+                // Blue and red take turns.
+                let color: Vec<Vec<u16>> = [[((x * 11 + y * 57 + 3) % most).to_u16() for x in 0u64..cw * 2] for y in 0u64..ch]
+                let buffer: u64 = video_buffer(w, h, kind, true)
+                assert buffer != 0
+                fill_video(buffer, 0, light, deep)
+                fill_video(buffer, 1, color, deep)
+                let p = d.video_picture(buffer)?
+                defer p.close()
+                // The picture has it now.
+                release(buffer)
+                assert p.size() == (w.to_u32(), h.to_u32()) && p.is_deep() == deep && p.is_full() == full
+                let all = seen_video(d, p)?
+                let wrong: u64 = 0
+                for y in 0u64..h { for x in 0u64..w {
+                    let i: u64 = (y * w + x) * 4
+                    if all[i] != light[y][x] || all[i + 1] != color[y / 2][x / 2 * 2] || all[i + 2] != color[y / 2][x / 2 * 2 + 1] { wrong += 1 }
+                } }
+                assert wrong == 0
+            }
+        }
+    }
+}
+
+test "a film's picture stays until the chip is done with it, and no longer" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        let s = d.compile(VIDEO_SHADERS)?
+        defer s.close()
+        let how = d.pipeline(s, "all_of_it", "look", .Rgba16Float)?
+        defer how.close()
+        let t = d.texture(2048, 2048, .Rgba16Float)?
+        defer t.close()
+        let end = d.target(1, 1, .Rgba16Float)?
+        defer end.close()
+        let buffer: u64 = video_buffer(4096, 4096, DEEP, true)
+        defer release(buffer)
+        let before: u64 = owners(buffer)
+        let p = d.video_picture(buffer)?
+        assert owners(buffer) > before
+        let .Some(f) = t.begin(Color {}) else { p.close(); assert false; return }
+        f.use_pipeline(how)
+        f.set_video_picture(2, p)
+        f.set_floats(0, [1.0f32])
+        f.draw_many(0, 3, 200)
+        // The frame needs it, though nobody else has it any more.
+        p.close()
+        assert owners(buffer) > before
+        f.finish()?
+        // This one comes after it, and waits.
+        let .Some(last) = end.begin(Color {}) else { assert false; return }
+        last.finish()?
+        // Metal lets go a moment after it says that it's done.
+        let rounds: u64 = 0
+        while owners(buffer) > before && rounds < 2000 {
+            rounds += 1
+            let .Some(more) = end.begin(Color {}) else { assert false; return }
+            more.finish()?
+        }
+        assert owners(buffer) == before
+
+        // Without a frame it goes at once.
+        for _ in 0u64..100 { d.video_picture(buffer)?.close() }
+        assert owners(buffer) == before
+    }
+}
+
+test "refuses pictures that shaders couldn't read right" {
+    provide { Mac } {
+        let d = open()?
+        defer d.close()
+        assert (try { d.video_picture(0)?.close(); "" } catch { e => e.what }) == "there is no picture"
+        let alone: u64 = video_buffer(64, 64, SMALL, false)
+        defer release(alone)
+        assert (try { d.video_picture(alone)?.close(); "" } catch { e => e.what }) == "the picture isn't in memory that Metal can read"
+        // 'BGRA', '422v' and 'x444'.
+        for kind in [1111970369u32, 875704950, 2016687156] {
+            let other: u64 = video_buffer(64, 64, kind, true)
+            defer release(other)
+            assert other != 0
+            let before: u64 = owners(other)
+            assert (try { d.video_picture(other)?.close(); "" } catch { e => e.what }) == "a picture of the kind $kind can't be read"
+            assert owners(other) == before
+        }
+    }
+}
