@@ -334,14 +334,14 @@ blood build ferritin.examples.guest.main -o guest
 
 ### In a browser
 
-A program that uses `ferritin.any` can also run in a page, where it draws with WebGPU. This is an experiment. The program is WebAssembly, and its shaders, its loop, its keys and its mouse stay as they are on a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. The examples [any_triangle](examples/src/any_triangle.blood) and [any_cube](examples/src/any_cube.blood) run in both:
+A program that uses `ferritin.any` can also run in a page, where it draws with WebGPU. This is an experiment. The program is WebAssembly, and its shaders, its loop, its keys and its mouse stay as they are on a PC. It takes Chrome 137, Firefox 153, Safari 27 or later, and LLVM's `wasm-ld` to build it. The examples whose names start with `any_` run in both, except for `any_light`, which needs more than white. This builds a page with all five:
 
 ```sh
 blood build ferritin.web.examples --target wasm32-unknown-unknown --emit cdylib -o web/examples.wasm
 python3 -m http.server 8000 --bind 127.0.0.1 -d web
 ```
 
-Then open `http://127.0.0.1:8000`. For a program of your own:
+Then open `http://127.0.0.1:8000`. The smoke, for example, is [any_smoke](examples/src/any_smoke.blood), with the same shaders as the example for the Mac alone. For a program of your own:
 
 1. Blood lets nobody call a `main`, so put what it does in a function of its own, as the examples do with `run`.
 2. Make a package for the page, like [web/examples](web/examples/package.blood), with its `Link`, and what the page starts as an `@export`. `PageSystem` gives the program a clock, and a place for its lines of text:

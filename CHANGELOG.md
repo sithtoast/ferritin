@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Programs that use `ferritin.any` can run in browsers, with WebGPU: the same program, with the same shaders and loop as on macOS and Windows. It's an experiment, and has textures, pictures in memory, depth, colours that mix, the keys, the mouse and what's typed. `ferritin.any.PageSystem` gives a program the time and a place for text there. Nothing changes for programs on other systems.
-- The example `any_triangle` is the triangle once for all systems.
+- The examples `any_triangle`, `any_swarm`, `any_smoke` and `any_glow` are those four once for all systems. The page in `web` shows them and the cube.
 - `ferritin.shading.wgsl` makes WGSL of shaders that are written once, as `spirv` makes SPIR-V.
 
 ## 0.3.5 - 2026-12-30

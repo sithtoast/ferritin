@@ -2,14 +2,14 @@
 /// it on another and back. The window shows that, with the triangles over it. `FERRITIN_SECONDS=3` closes it after that long.
 namespace ferritin.examples.glow
 
-priv const SHADERS: str = "
+pub const SHADERS: str = "
 #include <metal_stdlib>
 using namespace metal;
 struct Corner { float4 at [[position]]; float3 color; };
 // How far they have gone, how wide the picture is for its height, and which of the triangles this is.
 struct Look { float turn, wide, number; };
 
-vertex Corner corner(uint i [[vertex_id]], constant Look &look [[buffer(0)]]) {
+vertex Corner corner(uint i [[vertex_id]], constant Look &look [[buffer(4)]]) {
     float round = look.turn * 0.5 + look.number * 1.2566, own = look.turn * 1.5 + float(i) * 2.0944;
     float2 at = 0.6 * float2(sin(round), cos(round)) + 0.17 * float2(sin(own), cos(own));
     if (look.wide > 1) at.x /= look.wide; else at.y *= look.wide;
@@ -29,7 +29,7 @@ vertex Spot all_of_it(uint i [[vertex_id]]) {
 constexpr sampler smooth(filter::linear, address::clamp_to_edge);
 
 // The middle of a row or a column of pixels, those in the middle most. `apart` is from one to the next.
-fragment float4 blur(Spot in [[stage_in]], texture2d<float> from [[texture(0)]], constant float2 &apart [[buffer(0)]]) {
+fragment float4 blur(Spot in [[stage_in]], texture2d<float> from [[texture(0)]], constant float2 &apart [[buffer(4)]]) {
     float3 sum = 0;
     float all = 0;
     for (int i = -8; i <= 8; i++) {
@@ -46,8 +46,8 @@ fragment float4 shine(Spot in [[stage_in]], texture2d<float> from [[texture(0)]]
 "
 
 /// The size of the textures. The window makes them larger, and that takes nothing from a blur.
-priv const WIDE: u32 = 320
-priv const HIGH: u32 = 240
+pub const WIDE: u32 = 320
+pub const HIGH: u32 = 240
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { ferritin.Mac } {
@@ -120,7 +120,7 @@ priv fn draw_blurred(mut to: ferritin.Texture, from: ferritin.Texture, blur: fer
     if to.begin(ferritin.Color {}) is .Some(frame) {
         frame.use_pipeline(blur)
         frame.set_texture(0, from)
-        frame.set_floats(0, [x, y])
+        frame.set_floats(4, [x, y])
         frame.draw(0, 3)
         frame.finish()?
     }
@@ -129,7 +129,7 @@ priv fn draw_blurred(mut to: ferritin.Texture, from: ferritin.Texture, blur: fer
 priv fn draw_triangles(mut frame: ferritin.Frame, triangles: ferritin.Pipeline, turn: f32, wide: f32) needs { ferritin.Mac } {
     frame.use_pipeline(triangles)
     for number in 0u64..5 {
-        frame.set_floats(0, [turn, wide, number.to_f32()])
+        frame.set_floats(4, [turn, wide, number.to_f32()])
         frame.draw(0, 3)
     }
 }

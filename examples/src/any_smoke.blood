@@ -1,0 +1,54 @@
+/// Smoke that can be seen through, and sparks that light it up: the example `smoke`, once for macOS, Windows and browsers, with the
+/// same shaders. `FERRITIN_SECONDS=3` closes its window after that long.
+namespace ferritin.examples.any_smoke
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { ferritin.any.Chip } { run() }
+}
+
+/// All of it, which a page starts too.
+pub fn run() -> u8 needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    try { show()?; 0 } catch { e => { std.sys.Stdio.eprintln("any_smoke: ${e.what}"); 1 } }
+}
+
+priv fn show() needs { ferritin.any.Chip, std.sys.Clock, std.sys.Env, std.sys.Stdio } fails { ferritin.Error } {
+    let device = ferritin.any.open()?
+    defer device.close()
+    let shaders = device.compile_once(ferritin.examples.smoke.SHADERS)?
+    defer shaders.close()
+    let smoke = device.pipeline_with(shaders, "puff", "soft", .Bgra8, ferritin.How { mix: .Over })?
+    defer smoke.close()
+    let sparks = device.pipeline_with(shaders, "spark", "glow", .Bgra8, ferritin.How { mix: .Add })?
+    defer sparks.close()
+    let window = device.window("Smoke", 640, 480)?
+    defer window.close()
+
+    let limit: f64 = seconds()
+    let start: u64 = std.sys.Clock.now()
+    let frames: u64 = 0
+    let passed: f64 = 0.0
+    std.sys.Stdio.eprintln("${device.name()}, window ${window.number()}")
+    while window.poll() && (limit <= 0.0 || passed < limit) {
+        passed = (std.sys.Clock.now() - start).to_f64() / 1e9
+        if window.begin(ferritin.Color { r: 0.05, g: 0.05, b: 0.08 })? is .Some(frame) {
+            let (w, h) = frame.size()
+            let wide: f32 = w.to_f32() / h.to_f32()
+            frame.use_pipeline(smoke)
+            frame.set_floats(ferritin.examples.smoke.look(passed, 28.0, ferritin.examples.smoke.PUFFS, wide))
+            frame.draw_many(0, 6, ferritin.examples.smoke.PUFFS)
+            frame.use_pipeline(sparks)
+            frame.set_floats(ferritin.examples.smoke.look(passed, 90.0, ferritin.examples.smoke.SPARKS, wide))
+            frame.draw_many(0, 6, ferritin.examples.smoke.SPARKS)
+            frame.finish()?
+            frames += 1
+        }
+    }
+    let (w, h) = window.size()
+    std.sys.Stdio.eprintln("$frames frames in ${(passed * 1000.0).to_u64()} ms, $w by $h pixels")
+}
+
+/// How long to stay open, or 0 for as long as nobody closes it.
+priv fn seconds() -> f64 needs { std.sys.Env } {
+    let text: str = std.sys.Env.var("FERRITIN_SECONDS") ?? ""
+    (std.text.parse_u64(text) ?? 0).to_f64()
+}

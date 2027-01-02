@@ -4,18 +4,39 @@
 <meta name="viewport" content="width=device-width">
 <title>Ferritin</title>
 <style>
-    body { background: #0d0a12; color: #ddd; font: 16px/1.5 system-ui; margin: 2rem; }
-    a { color: #ffa633; margin-right: 1rem; }
-    canvas { display: block; margin: 1rem 0; }
+    body { background: #0d0a12; color: #ddd; font: 16px/1.5 system-ui; margin: 2rem auto; max-width: 640px; padding: 0 1rem; }
+    h1 { font-size: 1.5rem; margin: 0; }
+    p { margin: .5rem 0; }
+    a { color: #ffa633; }
+    nav { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0; }
+    nav a { border-radius: 6px; padding: .25rem .75rem; text-decoration: none; }
+    nav a:hover { background: #2a2233; }
+    nav a[aria-current] { background: #ffa633; color: #0d0a12; }
+    canvas { border-radius: 6px; display: block; outline: none; }
+    pre { color: #998; font-size: 13px; white-space: pre-wrap; }
 </style>
-<nav><a href="?triangle">Triangle</a><a href="?cube">Cube</a></nav>
+<h1>Ferritin</h1>
+<p>Programs in Blood that draw with the graphics chip: with Metal on a Mac, and with WebGPU here, from the same code.
+    <a href="https://github.com/sithtoast/ferritin">See how</a></p>
+<!-- Each opens the page anew, as a program that has started only ends with its page. -->
+<nav>
+    <a href="?cube" title="Two cubes, one through the other. Drag them or hold the arrow keys to turn them, use the wheel to come nearer, and space to stop them. M locks the mouse, to look around by moving it.">Cube</a>
+    <a href="?swarm" title="Ten thousand small cubes, all drawn at once.">Swarm</a>
+    <a href="?smoke" title="Smoke that can be seen through, and sparks that light it up.">Smoke</a>
+    <a href="?glow" title="Triangles that are drawn small, blurred, and then drawn again on top.">Glow</a>
+    <a href="?triangle" title="One triangle that turns, which is where it all starts.">Triangle</a>
+</nav>
 <canvas></canvas>
+<p id="about"></p>
 <pre></pre>
 <script type="module">
     import { run } from './ferritin.js'
-    const name = location.search == '?cube' ? 'cube' : 'triangle', lines = document.querySelector('pre')
+    const one = name => document.querySelector(name), links = [...document.querySelectorAll('nav a')]
+    const link = links.find(a => a.search == location.search) ?? links[0], lines = one('pre')
+    link.setAttribute('aria-current', 'page')
+    one('#about').textContent = link.title
     // Not with `append`: an extension can have replaced that with one that only takes elements, and then the program stops.
     const say = text => { lines.textContent += text + '\n' }
-    run('examples.wasm', name, document.querySelector('canvas'), say).catch(e => say(e.message))
+    run('examples.wasm', link.search.slice(1), one('canvas'), say).catch(e => say(e.message))
 </script>
 </html>
