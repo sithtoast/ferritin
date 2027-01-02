@@ -11,10 +11,10 @@ priv struct VkShot { view: u64 = 0, framebuffer: u64 = 0, drawn: u64 = 0 }
 
 /// What a window shows: pictures to draw on, in step with the display. Release it with `close`, before its window and its device.
 ///
-/// All pictures have the same `deep`, if there is depth, as one is drawn at a time. `w` and `h` are the size of the pictures,
+/// All pictures have the same `deep`, if there is depth, and the same `many`, for smooth edges, as one is drawn at a time. `w` and `h` are the size of the pictures,
 /// `inside_w` and `inside_h` what the window said when they were made, and `stale` says that they no longer fit. Windows can
 /// say another size than the pictures have, to a program that doesn't count in real pixels. `bright` ones are of `Rgba16Float`.
-pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv bright: bool, priv deep: VkPicture, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv pools: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
+pub linear struct VkSurface { priv window: u64, priv instance: u64, priv chip: u64, priv pass: u64, priv depth: bool, priv bright: bool, priv deep: VkPicture, priv many: VkPicture = VkPicture {}, priv smooth: bool = false, priv base: VkBase, priv surface: u64, priv chain: u64, priv shots: Vec<VkShot>, priv commands: u64, priv there: u64, priv pools: u64, priv w: u32, priv h: u32, priv inside_w: u32, priv inside_h: u32, priv stale: bool }
 
 /// The window is no longer the size of its pictures.
 priv const VK_OUT_OF_DATE: i32 = -1000001004
@@ -49,8 +49,8 @@ pub fn VkDevice.surface_with_depth(d: VkDevice, window: u64) -> VkSurface needs 
 /// has no such pictures for the window, which can also be because HDR is off, and always on Linux. Draw in the usual way then.
 /// If someone turns HDR off later, `begin` fails in the same way, until it's on again.
 pub fn VkDevice.surface_with(d: VkDevice, window: u64, showing: Showing) -> VkSurface needs { Vulkan } fails { Error } {
-    let Showing { depth, bright } = showing
-    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(if bright { VK_BRIGHT_WINDOW } else { VK_WINDOW }, depth)], depth, bright, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
+    let Showing { depth, bright, smooth } = showing
+    let s: VkSurface = VkSurface { window, instance: d.instance, chip: d.chip, pass: d.passes[vk_pass(if bright { VK_BRIGHT_WINDOW } else { VK_WINDOW }, depth, smooth)], depth, bright, smooth, deep: VkPicture {}, base: d.base, surface: 0, chain: 0, shots: [], commands: 0, there: 0, pools: 0, w: 0, h: 0, inside_w: 0, inside_h: 0, stale: true }
     let why: str = try { vk_ready_surface(mut s, d.family)?; "" } catch { Error { what } => what }
     if !why.is_empty() { s.close(); fail Error { what: why } }
     move s
@@ -138,7 +138,9 @@ priv fn vk_drop_pictures(mut s: VkSurface) needs { Vulkan } {
     }
     s.shots.clear()
     vk_drop_picture(s.base.device, s.deep)
+    vk_drop_picture(s.base.device, s.many)
     s.deep = VkPicture {}
+    s.many = VkPicture {}
 }
 
 /// Makes pictures of the size that the window has now. There are none if it has no size.
@@ -174,16 +176,13 @@ priv fn vk_make_pictures(mut s: VkSurface) needs { Vulkan } fails { Error } {
     let got: i32 = Vulkan.chain_images(device, chain, mut n, mut images)
     vk_check(got, "get a window's pictures")?
     if got != 0 { fail Error { what: "the window has too many pictures" } }
-    if s.depth { vk_new_depth(s.chip, device, s.w, s.h, mut s.deep)? }
+    vk_new_scratch(s.chip, device, format, s.w, s.h, Extra { depth: s.depth, smooth: s.smooth }, mut s.deep, mut s.many)?
     for i in 0..n.to_u64() {
         // It's in the list before it's whole, so that what there is of it is let go of if something fails.
         s.shots.push(VkShot {})
         let shot: VkShot = VkShot {}
         let result: i32 = Vulkan.create_view(device, VkViewInfo { image: images[i], format }, 0, mut shot.view)
-        if result >= 0 {
-            let views: u64 = Vulkan.put_words(s.base.room, [shot.view, s.deep.view], 16)
-            result = Vulkan.create_framebuffer(device, VkFramebufferInfo { pass: s.pass, count: if s.depth { 2 } else { 1 }, views, w: s.w, h: s.h }, 0, mut shot.framebuffer)
-        }
+        if result >= 0 { result = vk_new_framebuffer(s.base, s.pass, shot.view, s.deep.view, s.many.view, s.w, s.h, mut shot.framebuffer) }
         if result >= 0 { result = Vulkan.create_semaphore(device, VkSignalInfo { s: 9 }, 0, mut shot.drawn) }
         s.shots[i] = shot
         vk_check(result, "get a window's pictures ready to draw on")?
@@ -223,7 +222,7 @@ pub fn VkSurface.begin(mut s: VkSurface, clear: Color, patience: u64 = 1000) -> 
     let shot: VkShot = s.shots[index.to_u64()]
     vk_check(vk_start(base, s.commands, s.pass, shot.framebuffer, s.w, s.h, clear), "begin a picture")?
     let shown: VkShown = VkShown { chain: s.chain, index, there: s.there, drawn: shot.drawn }
-    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: vk_colours(s).0, deep: s.depth, w: s.w, h: s.h, ready: false, shared: VkShared { pools: s.pools } })
+    .Some(VkFrame { base, shown, commands: s.commands, image: 0, buffer: 0, format: vk_colours(s).0, deep: s.depth, smooth: s.smooth, w: s.w, h: s.h, ready: false, shared: VkShared { pools: s.pools } })
 }
 
 /// Has the chip draw the picture, and then the display show it. `pools` are those of the frame.

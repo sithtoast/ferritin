@@ -2,6 +2,8 @@
 
 // By the numbers that `src/web.blood` gives them. The first three can be drawn on.
 const FORMATS = ['bgra8unorm', 'bgra8unorm-srgb', 'rgba16float', 'r8unorm', 'rg8unorm'], DEPTH = 'depth32float'
+// How many places of each pixel are looked at for smooth edges. WebGPU has no other number, besides 1.
+const SAMPLES = 4
 const blend = (srcFactor, dstFactor, one, rest) => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor: one, dstFactor: rest } })
 const MIXES = [undefined, blend('src-alpha', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'),
     blend('one', 'one-minus-src-alpha', 'one', 'one-minus-src-alpha'), blend('src-alpha', 'one', 'zero', 'one')]
@@ -20,7 +22,7 @@ struct Corner { @builtin(position) at: vec4f, @location(0) place: vec2f }
 // Runs the function `name` of the program at `url`, which draws on `canvas`. `say` takes its lines of text.
 export async function run(url, name, canvas, say = console.log) {
     if (!WebAssembly.Suspending) throw new Error("This browser can't halt WebAssembly. Chrome 137, Firefox 153 and Safari 27 can.")
-    let memory, chip, device, layout, nothing, samplers, context, deep, sheet, trouble = ''
+    let memory, chip, device, layout, nothing, samplers, context, deep, smooth, sheet, many, trouble = ''
     // What the program has made, by number. 0 and 1 say something else.
     const all = [null, null], free = []
     const keep = one => { const i = free.pop() ?? all.length; all[i] = one; return i }
@@ -40,10 +42,11 @@ export async function run(url, name, canvas, say = console.log) {
 
     // Each frame fills places of its own, and they go to the chip right before it does.
     const places = [], spare = []
-    const begin = (view, sheet, r, g, b, a) => {
+    // With `many`, it draws on that, and `view` gets the averages at the end.
+    const begin = (view, sheet, many, r, g, b, a) => {
         const coder = device.createCommandEncoder()
         const pass = coder.beginRenderPass({
-            colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a } }],
+            colorAttachments: [{ ...many ? { view: many.createView(), resolveTarget: view, storeOp: 'discard' } : { view, storeOp: 'store' }, loadOp: 'clear', clearValue: { r, g, b, a } }],
             depthStencilAttachment: sheet && { view: sheet.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
         })
         open++
@@ -70,6 +73,9 @@ export async function run(url, name, canvas, say = console.log) {
         f.pass.setBindGroup(0, f.group, [(f.used - 1) % PLACES * PLACE])
         return f.pass
     }
+
+    // What's only there while the chip draws, `w` by `h` pixels: how far away they are, or several colours for each.
+    const scratch = (w, h, format, smooth) => device.createTexture({ size: [w, h], format, sampleCount: smooth ? SAMPLES : 1, usage: GPUTextureUsage.RENDER_ATTACHMENT })
 
     const halves = {}
     const halve = format => {
@@ -144,7 +150,7 @@ export async function run(url, name, canvas, say = console.log) {
             // A program can close its device and open another, but not have two.
             places.length = 0
             for (const format in halves) delete halves[format]
-            sheet = undefined
+            sheet = many = undefined
 
             // Where `ferritin.shading.wgsl` has everything.
             const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
@@ -171,7 +177,7 @@ export async function run(url, name, canvas, say = console.log) {
         now: () => performance.now(),
         close(i) {
             const one = drop(i)
-            for (const part of [one.one, one.deep, one]) if (part?.destroy) gone.push(part)
+            for (const part of [one.one, one.deep, one.many, one]) if (part?.destroy) gone.push(part)
             sweep()
         },
 
@@ -181,14 +187,14 @@ export async function run(url, name, canvas, say = console.log) {
             if (bad) { trouble = ''; return wrong(`the browser refuses line ${bad.lineNum} of the shaders: ${bad.message}`) }
             return keep({ module, code })
         },
-        async pipeline(shaders, v, vn, f, fn, format, mix, depth) {
+        async pipeline(shaders, v, vn, f, fn, format, mix, depth, smooth) {
             const { module, code } = all[shaders]
             const find = (stage, name) => code.includes(`@${stage} fn main_${name}(`) ? { module, entryPoint: 'main_' + name } : wrong(`there is no ${stage} shader called ${name}`)
             const vertex = find('vertex', text(v, vn)), fragment = find('fragment', text(f, fn))
             if (!vertex || !fragment) return 0
             fragment.targets = [{ format: FORMATS[format], blend: MIXES[mix] }]
             const depthStencil = depth ? { format: DEPTH, depthCompare: depth & 2 ? 'less' : 'always', depthWriteEnabled: !!(depth & 4) } : undefined
-            try { return keep(await device.createRenderPipelineAsync({ layout: layout.all, vertex, fragment, depthStencil })) } catch (e) { return wrong(e.message) }
+            try { return keep(await device.createRenderPipelineAsync({ layout: layout.all, vertex, fragment, depthStencil, multisample: { count: smooth ? SAMPLES : 1 } })) } catch (e) { return wrong(e.message) }
         },
 
         buffer: size => keep(device.createBuffer({ size: size >>> 0, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST })),
@@ -196,12 +202,12 @@ export async function run(url, name, canvas, say = console.log) {
         write_floats: (one, to, at, n) => write(one, to, floats(at, n)),
         write_words: (one, to, at, n) => write(one, to, new Uint32Array(memory.buffer, at >>> 0, n >>> 0)),
 
-        texture(w, h, kind, depth, smaller, read) {
+        texture(w, h, kind, depth, smaller, smooth, read) {
             const format = FORMATS[kind], { TEXTURE_BINDING, COPY_DST, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage
             const usage = TEXTURE_BINDING | COPY_DST | (kind < 3 || smaller ? RENDER_ATTACHMENT : 0) | (read ? COPY_SRC : 0)
             const mipLevelCount = smaller ? 32 - Math.clz32(Math.max(w, h)) : 1
             const one = device.createTexture({ size: [w, h], format, usage, mipLevelCount })
-            return keep({ one, view: one.createView(), deep: depth ? device.createTexture({ size: [w, h], format: DEPTH, usage: RENDER_ATTACHMENT }) : undefined })
+            return keep({ one, view: one.createView(), deep: depth ? scratch(w, h, DEPTH, smooth) : undefined, many: smooth ? scratch(w, h, format, true) : undefined })
         },
         put_bytes: put(1),
         put_shorts: put(2),
@@ -235,11 +241,14 @@ export async function run(url, name, canvas, say = console.log) {
             buffer.destroy()
         },
 
-        window(at, n, w, h, depth) {
+        window(at, n, w, h, depth, edges) {
             context = canvas.getContext('webgpu')
             if (!context) return wrong('the page has no picture for WebGPU')
             context.configure({ device, format: FORMATS[0], alphaMode: 'opaque' })
             deep = depth
+            smooth = edges
+            for (const one of [sheet, many]) one?.destroy()
+            sheet = many = undefined
             document.title = text(at, n)
             canvas.style.width = `min(${w}px, 100%)`
             canvas.style.aspectRatio = `${w} / ${h}`
@@ -258,13 +267,12 @@ export async function run(url, name, canvas, say = console.log) {
             size()
             const { width, height } = canvas
             if (!width || !height) return 1
-            if (deep && (sheet?.width != width || sheet?.height != height)) {
-                sheet?.destroy()
-                sheet = device.createTexture({ size: [width, height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT })
-            }
-            return begin(context.getCurrentTexture().createView(), sheet, r, g, b, a)
+            const fits = one => one?.width == width && one?.height == height
+            if (deep && !fits(sheet)) { sheet?.destroy(); sheet = scratch(width, height, DEPTH, smooth) }
+            if (smooth && !fits(many)) { many?.destroy(); many = scratch(width, height, FORMATS[0], true) }
+            return begin(context.getCurrentTexture().createView(), sheet, many, r, g, b, a)
         },
-        begin_on: (i, r, g, b, a) => trouble ? 0 : begin(all[i].one.createView({ mipLevelCount: 1 }), all[i].deep, r, g, b, a),
+        begin_on: (i, r, g, b, a) => trouble ? 0 : begin(all[i].one.createView({ mipLevelCount: 1 }), all[i].deep, all[i].many, r, g, b, a),
         use_pipeline: (f, one) => all[f].pass.setPipeline(all[one]),
         // A copy, as the program goes on with its memory.
         set_floats(f, at, n) { all[f].last = floats(at, n).slice() },

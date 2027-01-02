@@ -60,7 +60,7 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     defer device.close()
     let shaders = device.compile(SHADERS)?
     defer shaders.close()
-    let pipeline = device.pipeline_with_depth(shaders, "corner", "paint", .Bgra8, ferritin.Depth {})?
+    let pipeline = device.pipeline_with(shaders, "corner", "paint", .Bgra8, ferritin.How { depth: .Some(ferritin.Depth {}), smooth: true })?
     defer pipeline.close()
     let corners = device.buffer(CORNERS.len() * 4)?
     defer corners.close()
@@ -71,7 +71,7 @@ priv fn show() needs { ferritin.Mac, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     let each = device.buffer(CUBES * 16)?
     defer each.close()
     each.write_floats(0, places())?
-    let surface = device.surface_with_depth(.Bgra8)?
+    let surface = device.surface_with(.Bgra8, ferritin.Extra { depth: true, smooth: true })?
     defer surface.close()
     let window = ferritin.open_window(surface, "Swarm", 640, 480)?
     defer window.close()

@@ -7,7 +7,7 @@ namespace ferritin
 /// The number that `ferritin.js` has for a format. `R16` and `Rg16` fail: browsers don't have them in a way that shaders could read
 /// smoothly.
 priv fn web_format(format: TextureFormat, w: u32, h: u32, most: u32, extra: Extra) -> u32 fails { Error } {
-    if extra.depth && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
+    if (extra.depth || extra.smooth) && !format.is_drawable() { fail Error { what: "a texture of ${texture_name(format)} can't be drawn on" } }
     if w == 0 || h == 0 || w > most || h > most { fail Error { what: "a texture can't be $w by $h pixels" } }
     match format {
         .Bgra8 => 0, .Bgra8Srgb => 1, .Rgba16Float => 2, .R8 => 3, .Rg8 => 4
@@ -117,7 +117,7 @@ pub shareable extern service Page {
     @target(os: "wasm")
     priv fn shaders(code: [u8]) -> u32 = "ferritin_web_shaders"
     @target(os: "wasm")
-    priv fn pipeline(shaders: u32, vertex: [u8], fragment: [u8], format: u32, mix: u32, depth: u32) -> u32 = "ferritin_web_pipeline"
+    priv fn pipeline(shaders: u32, vertex: [u8], fragment: [u8], format: u32, mix: u32, depth: u32, smooth: u32) -> u32 = "ferritin_web_pipeline"
     @target(os: "wasm")
     priv fn buffer(size: u32) -> u32 = "ferritin_web_buffer"
     @target(os: "wasm")
@@ -127,7 +127,7 @@ pub shareable extern service Page {
     @target(os: "wasm")
     priv fn write_words(buffer: u32, at: u32, words: [u32]) = "ferritin_web_write_words"
     @target(os: "wasm")
-    priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, read: u32) -> u32 = "ferritin_web_texture"
+    priv fn texture(w: u32, h: u32, format: u32, deep: u32, smaller: u32, smooth: u32, read: u32) -> u32 = "ferritin_web_texture"
     /// Rows of pixels for a part of a texture, which are `row` bytes apart.
     @target(os: "wasm")
     priv fn put_bytes(texture: u32, x: u32, y: u32, w: u32, h: u32, row: u32, from: [u8]) = "ferritin_web_put_bytes"
@@ -143,7 +143,7 @@ pub shareable extern service Page {
     @target(os: "wasm")
     priv fn read(texture: u32, mut into: [u8]) = "ferritin_web_read"
     @target(os: "wasm")
-    priv fn window(title: [u8], w: u32, h: u32, deep: u32) -> u32 = "ferritin_web_window"
+    priv fn window(title: [u8], w: u32, h: u32, deep: u32, smooth: u32) -> u32 = "ferritin_web_window"
     @target(os: "wasm")
     priv fn width() -> u32 = "ferritin_web_width"
     @target(os: "wasm")
@@ -234,16 +234,16 @@ priv fn say_lines(bytes: [u8]) needs { Page } {
 @derive(Copy)
 pub struct WebDevice { one: u32 = 0, most: u32 = 0 }
 @derive(Copy)
-pub struct WebPipeline { one: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false }
+pub struct WebPipeline { one: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, smooth: bool = false }
 @derive(Copy)
 pub struct WebBuffer { one: u32 = 0, size: u64 = 0 }
 @derive(Copy)
-pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false }
+pub struct WebTexture { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.TextureFormat = .Bgra8, deep: bool = false, smaller: bool = false, smooth: bool = false }
 /// `onto` is the texture that it draws on, or 0.
 @derive(Copy)
-pub struct WebFrame { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, onto: u32 = 0 }
+pub struct WebFrame { one: u32 = 0, w: u32 = 0, h: u32 = 0, format: ferritin.Format = .Bgra8, deep: bool = false, smooth: bool = false, onto: u32 = 0 }
 /// The picture in the page.
-pub struct WebWindow { deep: bool = false, heard: ferritin.Heard = ferritin.nothing_heard() }
+pub struct WebWindow { deep: bool = false, smooth: bool = false, heard: ferritin.Heard = ferritin.nothing_heard() }
 
 priv fn page_trouble() -> ferritin.Error needs { Page } {
     let all: Vec<u8> = Vec.filled(2000, 0)
@@ -268,7 +268,7 @@ pub fn WebDevice.pipeline_with(_d: WebDevice, shaders: u32, vertex: str, fragmen
     let mix: u32 = match how.mix { .Replace => 0, .Over => 1, .OverMultiplied => 2, .Add => 3 }
     // 1 for what has depth, 2 to hide what's behind, and 4 to keep how near it is.
     let depth: u32 = match how.depth { .None => 0, .Some(p) => 1 | (if p.hide { 2 } else { 0 }) | (if p.keep { 4 } else { 0 }) }
-    WebPipeline { one: made(Page.pipeline(shaders, std.bytes.of_str(vertex), std.bytes.of_str(fragment), onto, mix, depth))?, format, deep: depth != 0 }
+    WebPipeline { one: made(Page.pipeline(shaders, std.bytes.of_str(vertex), std.bytes.of_str(fragment), onto, mix, depth, one_if(how.smooth)))?, format, deep: depth != 0, smooth: how.smooth }
 }
 
 pub fn WebDevice.buffer(_d: WebDevice, size: u64) -> WebBuffer needs { Page } fails { ferritin.Error } {
@@ -294,18 +294,19 @@ pub fn WebBuffer.fits(b: WebBuffer, at: u64, size: u64) fails { ferritin.Error }
 
 pub fn WebDevice.texture_with(d: WebDevice, w: u32, h: u32, format: ferritin.TextureFormat, extra: ferritin.Extra) -> WebTexture needs { Page } fails { ferritin.Error } {
     let kind: u32 = ferritin.web_format(format, w, h, d.most, extra)?
-    let one: u32 = made(Page.texture(w, h, kind, one_if(extra.depth), one_if(extra.smaller), 0))?
-    WebTexture { one, w, h, format, deep: extra.depth, smaller: extra.smaller }
+    let one: u32 = made(Page.texture(w, h, kind, one_if(extra.depth), one_if(extra.smaller), one_if(extra.smooth), 0))?
+    WebTexture { one, w, h, format, deep: extra.depth, smaller: extra.smaller, smooth: extra.smooth }
 }
 /// A picture in memory is a texture that can be read back.
-pub fn WebDevice.target(d: WebDevice, w: u32, h: u32, deep: bool) -> WebTexture needs { Page } fails { ferritin.Error } {
+pub fn WebDevice.target(d: WebDevice, w: u32, h: u32, extra: ferritin.Extra) -> WebTexture needs { Page } fails { ferritin.Error } {
+    if extra.smaller { fail ferritin.Error { what: "only a texture can have smaller copies" } }
     if w == 0 || h == 0 || w > d.most || h > d.most { fail ferritin.Error { what: "a picture can't be $w by $h pixels" } }
-    WebTexture { one: made(Page.texture(w, h, 0, one_if(deep), 0, 1))?, w, h, deep }
+    WebTexture { one: made(Page.texture(w, h, 0, one_if(extra.depth), 0, one_if(extra.smooth), 1))?, w, h, deep: extra.depth, smooth: extra.smooth }
 }
 pub fn WebTexture.begin(t: WebTexture, clear: ferritin.Color) -> WebFrame needs { Page } fails { ferritin.Error } requires t.format.is_drawable() {
     let one: u32 = made(Page.begin_on(t.one, clear.r, clear.g, clear.b, clear.a))?
     let format: ferritin.Format = match t.format { .Rgba16Float => .Rgba16Float, .Bgra8Srgb => .Bgra8Srgb, _ => .Bgra8 }
-    WebFrame { one, w: t.w, h: t.h, format, deep: t.deep, onto: t.one }
+    WebFrame { one, w: t.w, h: t.h, format, deep: t.deep, smooth: t.smooth, onto: t.one }
 }
 /// How many of something are in a whole row, when it takes `size` bytes.
 pub fn WebTexture.row(t: WebTexture, size: u64) -> u64 { t.w.to_u64() * t.format.pixel_bytes() / size }
@@ -337,15 +338,15 @@ pub fn WebTexture.read(t: WebTexture) -> Vec<u8> needs { Page } {
 /// Takes the picture in the page, `w` wide and `h` high, or less if the page has no room. A page has one.
 priv fn open_web_window(title: str, w: u32, h: u32, showing: ferritin.Showing) -> WebWindow needs { Page } fails { ferritin.Error } {
     if showing.bright { fail ferritin.Error { what: "a page can't show light that's brighter than white so far" } }
-    let _ = made(Page.window(std.bytes.of_str(title), w, h, one_if(showing.depth)))?
-    WebWindow { deep: showing.depth }
+    let _ = made(Page.window(std.bytes.of_str(title), w, h, one_if(showing.depth), one_if(showing.smooth)))?
+    WebWindow { deep: showing.depth, smooth: showing.smooth }
 }
 /// It waits until the browser wants a picture, and stands still while nobody can see the page.
 pub fn WebWindow.begin(w: WebWindow, clear: ferritin.Color) -> Option<WebFrame> needs { Page } fails { ferritin.Error } {
     match Page.begin(clear.r, clear.g, clear.b, clear.a) {
         0 => { fail page_trouble() }
         1 => .None
-        one => .Some(WebFrame { one, w: Page.width(), h: Page.height(), deep: w.deep })
+        one => .Some(WebFrame { one, w: Page.width(), h: Page.height(), deep: w.deep, smooth: w.smooth })
     }
 }
 
@@ -371,7 +372,7 @@ pub fn WebWindow.lock_mouse(_w: WebWindow, on: bool) needs { Page } { Page.lock_
 pub fn WebWindow.hide_mouse(_w: WebWindow, on: bool) needs { Page } { Page.hide_mouse(one_if(on)) }
 pub fn WebWindow.is_mouse_locked(w: WebWindow) -> bool { w.heard.locked }
 
-pub fn WebFrame.use_pipeline(f: WebFrame, p: WebPipeline) needs { Page } requires p.format == f.format && p.deep == f.deep { Page.use_pipeline(f.one, p.one) }
+pub fn WebFrame.use_pipeline(f: WebFrame, p: WebPipeline) needs { Page } requires p.format == f.format && p.deep == f.deep && p.smooth == f.smooth { Page.use_pipeline(f.one, p.one) }
 pub fn WebFrame.set_floats(f: WebFrame, floats: [f32]) needs { Page } { Page.set_floats(f.one, floats) }
 pub fn WebFrame.set_buffer(f: WebFrame, index: u64, b: WebBuffer) needs { Page } { Page.set_buffer(f.one, index.to_u32(), b.one) }
 pub fn WebFrame.set_texture(f: WebFrame, index: u64, t: WebTexture) needs { Page } requires t.one != f.onto { Page.set_texture(f.one, index.to_u32(), t.one) }

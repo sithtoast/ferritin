@@ -1,0 +1,159 @@
+/// Smooth edges with `ferritin.any`, on macOS, Windows, Linux and in browsers alike. On other systems these pass without drawing
+/// anything.
+namespace ferritin
+
+priv const ANY_SMOOTH: str = "
+#include <metal_stdlib>
+using namespace metal;
+// Where it ends, as numbers from -1 to 1, how far away it is, and its colour.
+struct Look { float right, bottom, far, more; packed_float4 color; };
+vertex float4 corner_of_it(uint i [[vertex_id]], constant Look &look [[buffer(4)]]) {
+    return float4(i == 1 || i == 3 || i == 4 ? look.right : -1, i == 2 || i == 3 || i == 5 ? look.bottom : 1, look.far, 1);
+}
+fragment float4 tint(constant Look &look [[buffer(4)]]) { return float4(look.color); }
+vertex float4 whole(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+fragment float4 seen(float4 at [[position]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(at.xy)); }
+"
+
+/// Draws a rectangle from the top left of a picture of 4 by 4, `w` wide and `h` high.
+priv fn any_rectangle(mut f: any.Frame, w: f32, h: f32, far: f32, color: [f32; 4]) needs { any.Chip } requires f.ready {
+    f.set_floats([w / 2.0 - 1.0, 1.0 - h / 2.0, far, 0.0, color[0], color[1], color[2], color[3]])
+    f.draw(0, 6)
+}
+
+/// What a texture of 4 by 4 has in it.
+priv fn any_seen(d: any.Device, s: any.Shaders, t: any.Texture) -> Vec<u8> needs { any.Chip } fails { Error } {
+    let p = d.pipeline(s, "whole", "seen", .Bgra8)?
+    defer p.close()
+    let out = d.target(4, 4)?
+    defer out.close()
+    let .Some(f) = out.begin(Color { r: 1.0 })? else { fail Error { what: "there was no frame" } }
+    f.use_pipeline(p)
+    f.set_texture(0, t)
+    f.draw(0, 3)
+    f.finish()?
+    out.read()
+}
+
+/// How much of a pixel something covers that ends `end` pixels from the left or the top, in quarters.
+priv fn quarters(end: f32, at: u64) -> u64 { (std.num.min(std.num.max(end - at.to_f32(), 0.0f32), 1.0f32) * 4.0f32).to_u64() }
+
+/// Blue that red covers in so many quarters, in the order of `vk_pixel`: blue, green, red.
+priv fn red_over_blue(q: u64) -> (u8, u8, u8, u8) { ((255 - 255 * q / 4).to_u8(), 0, (255 * q / 4).to_u8(), 255) }
+
+test "with either chip, smooth edges have as much colour as is covered, in memory and on textures" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile_once(ANY_SMOOTH)?
+        defer s.close()
+        for (format, kind) in [(Format.Bgra8, TextureFormat.Bgra8), (.Bgra8Srgb, .Bgra8Srgb), (.Rgba16Float, .Rgba16Float)] {
+            for (depth, smooth) in [(false, false), (false, true), (true, false), (true, true)] {
+                let p = d.pipeline_with(s, "corner_of_it", "tint", format, How { depth: if depth { .Some(Depth {}) } else { .None }, smooth })?
+                defer p.close()
+                let t = d.texture_with(4, 4, kind, Extra { depth, smooth })?
+                defer t.close()
+                let out = d.target_with(4, 4, Extra { depth, smooth })?
+                defer out.close()
+                // The same pictures again and again, as a window does it. Pictures in memory only have the first format.
+                for in_memory in [true, false] {
+                    if in_memory && format != .Bgra8 { continue }
+                    for end in [1.25f32, 1.5, 1.75, 2.0, 2.25, 4.0] {
+                        for down in [false, true] {
+                            let .Some(f) = (if in_memory { out.begin(Color { b: 1.0 })? } else { t.begin(Color { b: 1.0 })? }) else { assert false; return }
+                            assert f.size() == (4, 4)
+                            f.use_pipeline(p)
+                            any_rectangle(mut f, if down { 4.0 } else { end }, if down { end } else { 4.0 }, 0.5, [1.0, 0.0, 0.0, 1.0])
+                            f.finish()?
+                            let all = if in_memory { out.read() } else { any_seen(d, s, t)? }
+                            for i in 0u64..16 {
+                                let q: u64 = quarters(end, if down { i / 4 } else { i % 4 })
+                                let (x, y) = (i % 4, i / 4)
+                                // Without it, a pixel is covered if its middle is, and all systems leave open what's right at the edge.
+                                if smooth { assert close_to(vk_pixel(all, 4, x, y), red_over_blue(q)) }
+                                else if q != 2 { assert vk_pixel(all, 4, x, y) == red_over_blue(if q > 2 { 4 } else { 0 }) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "with either chip, smooth edges go by depth, and mix, whichever is drawn first" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile_once(ANY_SMOOTH)?
+        defer s.close()
+        let solid = d.pipeline_with(s, "corner_of_it", "tint", .Bgra8, How { depth: .Some(Depth {}), smooth: true })?
+        defer solid.close()
+        let light = d.pipeline_with(s, "corner_of_it", "tint", .Bgra8, How { depth: .Some(Depth { keep: false }), mix: .Add, smooth: true })?
+        defer light.close()
+        let t = d.target_with(4, 4, Extra { depth: true, smooth: true })?
+        defer t.close()
+        for near_first in [true, false] {
+            let .Some(f) = t.begin(Color {})? else { assert false; return }
+            f.use_pipeline(solid)
+            // The near one covers three quarters of the second column, and the far one all of it.
+            for near in [near_first, !near_first] {
+                if near { any_rectangle(mut f, 1.75, 4.0, 0.25, [1.0, 0.0, 0.0, 1.0]) } else { any_rectangle(mut f, 4.0, 4.0, 0.75, [0.0, 0.0, 1.0, 1.0]) }
+            }
+            // Between the two, so it's only seen where the near one isn't.
+            f.use_pipeline(light)
+            any_rectangle(mut f, 4.0, 4.0, 0.5, [0.0, 1.0, 0.0, 1.0])
+            f.finish()?
+            let all = t.read()
+            for y in 0u64..4 {
+                assert vk_pixel(all, 4, 0, y) == (0, 0, 255, 255)
+                assert close_to(vk_pixel(all, 4, 1, y), (64, 64, 191, 255))
+                assert vk_pixel(all, 4, 2, y) == (255, 255, 0, 255)
+            }
+        }
+    }
+}
+
+test "with either chip, a texture with smooth edges can have smaller copies, and be as wide as any" {
+    if nothing_to_draw_with() { return }
+    provide { any.Chip } {
+        let d = any.open()?
+        defer d.close()
+        let s = d.compile_once(ANY_SMOOTH)?
+        defer s.close()
+        let p = d.pipeline_with(s, "corner_of_it", "tint", .Bgra8, How { smooth: true })?
+        defer p.close()
+        let t = d.texture_with(4, 4, .Bgra8, Extra { smaller: true, smooth: true })?
+        defer t.close()
+        // Frames on it go in turn with writing and with smaller copies.
+        for end in [1.25f32, 1.5, 1.75] {
+            t.write_colors([0xff00_ff00u32; 16])?
+            let .Some(f) = t.begin(Color { b: 1.0 })? else { assert false; return }
+            f.use_pipeline(p)
+            any_rectangle(mut f, end, 4.0, 0.5, [1.0, 0.0, 0.0, 1.0])
+            f.finish()?
+            t.fill_smaller()?
+            let q: u64 = quarters(end, 1)
+            assert close_to(vk_pixel(any_seen(d, s, t)?, 4, 1, 2), red_over_blue(q))
+        }
+        let most: u32 = d.most_pixels()
+        for (w, h) in [(most, 1u32), (1, most)] {
+            let wide = d.target_with(w, h, Extra { depth: true, smooth: true })?
+            defer wide.close()
+            let deep = d.pipeline_with(s, "corner_of_it", "tint", .Bgra8, How { depth: .Some(Depth {}), smooth: true })?
+            defer deep.close()
+            let .Some(f) = wide.begin(Color { b: 1.0 })? else { assert false; return }
+            f.use_pipeline(deep)
+            any_rectangle(mut f, 4.0, 4.0, 0.5, [0.0, 1.0, 0.0, 1.0])
+            f.finish()?
+            let all = wide.read()
+            assert vk_pixel(all, w.to_u64(), 0, 0) == (0, 255, 0, 255)
+            assert vk_pixel(all, w.to_u64(), w.to_u64() - 1, h.to_u64() - 1) == (0, 255, 0, 255)
+        }
+        assert (try { d.texture_with(4, 4, .R8, Extra { smooth: true })?.close(); "" } catch { e => e.what }) == "a texture of R8 can't be drawn on"
+        assert (try { d.target_with(4, 4, Extra { smaller: true })?.close(); "" } catch { e => e.what }) == "only a texture can have smaller copies"
+        assert (try { d.target_with(0, 4, Extra { smooth: true })?.close(); "" } catch { e => e.what }) == "a picture can't be 0 by 4 pixels"
+    }
+}
